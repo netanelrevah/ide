@@ -170,7 +170,6 @@ Known, accepted advisories (all fixed only by upstream bumps):
   GTK stack pulled by Tauri, not built on Windows.
 - `zvariant`, `zvariant_derive`, `zbus_names` RUSTSEC-2026-0370/0371/0372 — unmaintained
   because merged into zbus 6; Linux-only D-Bus stack of `tauri-plugin-single-instance`.
-- `tokio 1.53` RUSTSEC-2026-0386 — `AsyncFd` is Unix-only.
 - `block-buffer 0.10` GHSA-qwgh-2vcv-g2f7 — fix only in 0.12 (incompatible), needs
   upstream hashing crates to move.
 
