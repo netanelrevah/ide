@@ -569,68 +569,71 @@ fn restore_session(app: &AppHandle) -> tauri::Result<()> {
 /// tao's show only marks it visible: on a visible window its calls don't activate (probed). A maximized window
 /// (tao's `maximize()` while hidden sets `WS_MAXIMIZE`) is given the work area, which tao fits its client into.
 fn show_without_focus(window: &WebviewWindow, minimized: bool) -> tauri::Result<()> {
-    use std::ffi::c_void;
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn GetForegroundWindow() -> *mut c_void;
-        fn SetWindowPos(
-            window: *mut c_void,
-            after: *mut c_void,
-            x: i32,
-            y: i32,
-            width: i32,
-            height: i32,
-            flags: u32,
-        ) -> i32;
-        fn ShowWindow(window: *mut c_void, command: i32) -> i32;
-    }
-    const SWP_NOSIZE: u32 = 0x1;
-    const SWP_NOMOVE: u32 = 0x2;
-    const SWP_NOACTIVATE: u32 = 0x10;
-    const SWP_SHOWWINDOW: u32 = 0x40;
-    const SW_SHOWMINNOACTIVE: i32 = 7;
-    const HWND_NOTOPMOST: *mut c_void = -2isize as *mut c_void;
-    let handle = window.hwnd()?.0;
-    let monitor = if window.is_maximized()? {
-        window.current_monitor()?
-    } else {
-        None
-    };
-    unsafe {
-        if minimized {
-            ShowWindow(handle, SW_SHOWMINNOACTIVE);
-        } else if let Some(area) = monitor.as_ref().map(tauri::Monitor::work_area) {
-            let (width, height) = (area.size.width as i32, area.size.height as i32);
-            SetWindowPos(
-                handle,
-                GetForegroundWindow(),
-                area.position.x,
-                area.position.y,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetForegroundWindow() -> *mut c_void;
+            fn SetWindowPos(
+                window: *mut c_void,
+                after: *mut c_void,
+                x: i32,
+                y: i32,
+                width: i32,
+                height: i32,
+                flags: u32,
+            ) -> i32;
+            fn ShowWindow(window: *mut c_void, command: i32) -> i32;
+        }
+        const SWP_NOSIZE: u32 = 0x1;
+        const SWP_NOMOVE: u32 = 0x2;
+        const SWP_NOACTIVATE: u32 = 0x10;
+        const SWP_SHOWWINDOW: u32 = 0x40;
+        const SW_SHOWMINNOACTIVE: i32 = 7;
+        const HWND_NOTOPMOST: *mut c_void = -2isize as *mut c_void;
+        let handle = window.hwnd()?.0;
+        let monitor = if window.is_maximized()? {
+            window.current_monitor()?
         } else {
+            None
+        };
+        unsafe {
+            if minimized {
+                ShowWindow(handle, SW_SHOWMINNOACTIVE);
+            } else if let Some(area) = monitor.as_ref().map(tauri::Monitor::work_area) {
+                let (width, height) = (area.size.width as i32, area.size.height as i32);
+                SetWindowPos(
+                    handle,
+                    GetForegroundWindow(),
+                    area.position.x,
+                    area.position.y,
+                    width,
+                    height,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            } else {
+                SetWindowPos(
+                    handle,
+                    GetForegroundWindow(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+            // Placed under a topmost foreground window (the taskbar, the updater), Windows makes it topmost too.
             SetWindowPos(
                 handle,
-                GetForegroundWindow(),
+                HWND_NOTOPMOST,
                 0,
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
-        // Placed under a topmost foreground window (the taskbar, the updater), Windows makes it topmost too.
-        SetWindowPos(
-            handle,
-            HWND_NOTOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
     }
     // tao's minimized flag follows `IsIconic` here; without it tao's show would strip `WS_MINIMIZE`.
     if minimized {
