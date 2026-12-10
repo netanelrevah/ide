@@ -6,10 +6,17 @@ fn arguments(pipeline: Vec<Vec<String>>) -> Vec<String> {
     argv[4..].to_vec()
 }
 
+/// The temp folder as git writes it: long (a runner's can be 8.3-short, `RUNNER~1`), links resolved, no `\\?\`.
+fn create_test_root(name: &str) -> std::path::PathBuf {
+    let temp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let root = std::path::PathBuf::from(temp.to_string_lossy().trim_start_matches(r"\\?\")).join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    root
+}
+
 #[test]
 fn worktree_paths_as_git_writes_them_none_outside_a_repository() {
-    let root = std::env::temp_dir().join("ide-git-worktree-paths");
-    let _ = std::fs::remove_dir_all(&root);
+    let root = create_test_root("ide-git-worktree-paths");
     std::fs::create_dir_all(&root).unwrap();
     assert_eq!(read_worktree_paths(&root), Vec::<String>::new());
     assert!(read_output(&root, &["init", "--quiet"]).is_some());
@@ -18,11 +25,10 @@ fn worktree_paths_as_git_writes_them_none_outside_a_repository() {
 
 #[test]
 fn a_worktree_is_added_in_a_new_folder_and_removed_refused_with_changes_unless_forced() {
-    let root = std::env::temp_dir().join("ide-git-worktree-add");
+    let root = create_test_root("ide-git-worktree-add");
     let checkout = root.join("project-worktrees").join("feature");
     let checkout_path = checkout.to_string_lossy().replace('\\', "/");
     let project = root.join("project");
-    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&project).unwrap();
     let run = |pipeline: Vec<Vec<String>>| read_output(&project, &pipeline[0][1..]).is_some();
     assert!(read_output(&project, &["init", "--quiet"]).is_some());
