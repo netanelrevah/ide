@@ -1,9 +1,10 @@
 use super::*;
 use crate::herdr::tests::remove_core_state;
 
-/// Runs `test` against its own core (never the user's), then stops that core and removes its state.
+/// Runs `test` against its own core (never the user's), then stops that core and removes its state. A short session
+/// name: on macOS the core's socket path holds it twice, within 103 bytes.
 fn with_core(name: &str, test: impl AsyncFnOnce(Arc<Terminals>)) {
-    let session = format!("ide-test-{name}-{}", std::process::id());
+    let session = format!("ide-{name}-{}", std::process::id());
     let terminals = Arc::new(Terminals {
         session: Some(session.clone()),
         ..Terminals::default()
@@ -24,7 +25,7 @@ fn with_core(name: &str, test: impl AsyncFnOnce(Arc<Terminals>)) {
 fn a_shell_belongs_to_the_window_showing_it_until_its_project_detaches_then_kill_forgets_it() {
     let (project, other) = (std::env::temp_dir(), std::env::current_dir().unwrap());
     let (project, other) = (project.to_str().unwrap(), other.to_str().unwrap());
-    with_core("terminals", async |terminals| {
+    with_core("owner", async |terminals| {
         let id = terminals
             .open(
                 project,
