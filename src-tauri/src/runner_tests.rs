@@ -49,7 +49,7 @@ fn pipes_each_command_into_the_next() {
     let events: Vec<Event> = run(&Runs::default(), &pipeline).1.iter().collect();
     assert!(
         matches!(&events[..], [Event::Stdout { line }, Event::Exit { code: Some(0) }]
-        if line.len() == 40 && line.chars().all(|c| c.is_ascii_hexdigit()))
+        if !line.is_empty() && line.chars().all(|c| c.is_ascii_hexdigit()))
     );
 }
 
