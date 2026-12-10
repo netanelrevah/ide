@@ -1,0 +1,122 @@
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/fira-code/400.css";
+@import "@fontsource/fira-code/500.css";
+
+:root {
+  color-scheme: dark;
+
+  --bg-chrome: #16191d;
+  /* Behind the panes' cards, a step darker than them. */
+  --bg-app: #101215;
+  --bg-utility: #16191d;
+  --bg-panel: #16191d;
+  --bg-editor: #16191d;
+  --bg-input: #1d1f23;
+  --bg-section: #1d1f23;
+  --bg-hover: #23272e;
+  --bg-control-hover: #2c313a;
+  --bg-selected: #2c313a;
+  --bg-current-line: rgba(171, 178, 191, 0.08);
+  --bg-selection: rgba(103, 118, 150, 0.38);
+  --bg-search-match: rgba(97, 175, 239, 0.22);
+  --bg-menu: #1d1f23;
+  --bg-menu-hover: #2c313a;
+
+  --border-subtle: #1e2227;
+  --border: #23272e;
+  --border-strong: #2c313a;
+  --border-pane: #2c313a;
+  --border-control: #3e4452;
+
+  --text-strong: #e6e6e6;
+  --text: #abb2bf;
+  --text-menu: #d7dae0;
+  --text-group: #9da5b4;
+  --text-secondary: #9da5b4;
+  --text-muted: #8b919d;
+  --text-dim: #7f848e;
+  --text-faint: #5c6370;
+
+  --own-work: #e5c07b;
+  --untracked: #d19a66;
+  --computed: #61afef;
+  --computed-light: #8ccaf7;
+  --computed-edge: #4aa5f0;
+  --passing: #98c379;
+  --change-bar: #109868;
+  --problem: #e05561;
+  --problem-text: #e06c75;
+  --review: #c678dd;
+  --set-state: #d7dae0;
+  --on-set-state: #16191d;
+  --neutral-marker: #667187;
+
+  --badge-tauri: #3fc1b0;
+  --badge-rust: #e3814a;
+  --badge-go: #4fb8d6;
+  --badge-python: #e2c25b;
+  --badge-none: #6d7684;
+  --window-close: #c42b1c;
+
+  --syntax-keyword: #c678dd;
+  --syntax-string: #98c379;
+  --syntax-number: #d19a66;
+  --syntax-comment: #7f848e;
+  --syntax-function: #61afef;
+  --syntax-property: #e06c75;
+  --syntax-meta: #e5c07b;
+
+  --ansi-black: #3f4451;
+  --ansi-red: #e05561;
+  --ansi-green: #8cc265;
+  --ansi-yellow: #d18f52;
+  --ansi-blue: #4aa5f0;
+  --ansi-magenta: #c162de;
+  --ansi-cyan: #42b3c2;
+  --ansi-white: #d7dae0;
+  --ansi-bright-black: #4f5666;
+  --ansi-bright-red: #ff616e;
+  --ansi-bright-green: #a5e075;
+  --ansi-bright-yellow: #f0a45d;
+  --ansi-bright-blue: #4dc4ff;
+  --ansi-bright-magenta: #de73ff;
+  --ansi-bright-cyan: #4cd1e0;
+  --ansi-bright-white: #e6e6e6;
+
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "FiraCode Nerd Font Mono", "FiraCode Nerd Font", "Fira Code", ui-monospace, monospace;
+
+  --radius-3: 3px;
+  --radius-4: 4px;
+  --radius-5: 5px;
+  --radius-6: 6px;
+  --radius-7: 7px;
+  --radius-8: 8px;
+  --pane-gap: 6px;
+  --shadow-menu: 0 12px 28px -8px rgba(0, 0, 0, 0.85);
+  --shadow-pane: -14px 0 28px -16px rgba(0, 0, 0, 0.85);
+}
+
+body {
+  margin: 0;
+  background: var(--bg-app);
+  color: var(--text);
+  font: 13px / 20px var(--font-sans);
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-control);
+  border-radius: var(--radius-4);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--neutral-marker);
+}

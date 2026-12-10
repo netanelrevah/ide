@@ -1,0 +1,46 @@
+[package]
+name = "ide"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Exact pins (supply-chain): bump deliberately, only to releases at least 14 days old.
+[build-dependencies]
+tauri-build = { version = "=2.7.2", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.3", features = ["tray-icon"] }
+tauri-plugin-single-instance = "=2.5.3"
+serde = { version = "=1.0.230", features = ["derive"] }
+rfd = { version = "=0.17.2", default-features = false, features = ["gtk3"] }
+portable-pty = { version = "=0.9.0", default-features = false }
+toml = "=1.1.8"
+notify-debouncer-mini = "=0.7.0"
+# Already in the tree (Tauri's); pinned at the locked versions for herdr-core's connection.
+serde_json = "=1.0.157"
+tokio = { version = "=1.53.2", features = ["io-util", "net", "process", "rt", "sync", "time"] }
+# Already in the tree (Tauri's); pinned at the locked versions for the agents' MCP server.
+hyper = { version = "=1.12.0", features = ["server", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+http-body-util = "=0.1.5"
+getrandom = "=0.4.3"
+
+[target.'cfg(windows)'.dependencies]
+# Already in the tree (Tauri's): the project window's subclass that keeps a lone Alt out of the system menu, and the
+# login environment spawns get.
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Environment",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+# `npm run update`'s canary build for this machine: release, minus what costs build time and buys only a few percent at
+# runtime (most of the `ide` crate is Tauri's and tokio's generics, optimized on one core).
+[profile.update]
+inherits = "release"
+lto = "off"
+incremental = true
+codegen-units = 256

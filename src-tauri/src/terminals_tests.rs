@@ -1,0 +1,89 @@
+use super::*;
+use crate::herdr::tests::remove_core_state;
+
+/// Runs `test` against its own core (never the user's), then stops that core and removes its state.
+fn with_core(name: &str, test: impl AsyncFnOnce(Arc<Terminals>)) {
+    let session = format!("ide-test-{name}-{}", std::process::id());
+    let terminals = Arc::new(Terminals {
+        session: Some(session.clone()),
+        ..Terminals::default()
+    });
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            test(terminals.clone()).await;
+            let herdr = terminals.herdr().await.unwrap();
+            herdr.call("server.stop", json!({})).await.unwrap();
+        });
+    remove_core_state(&session);
+}
+
+#[test]
+fn a_shell_belongs_to_the_window_showing_it_until_its_project_detaches_then_kill_forgets_it() {
+    let (project, other) = (std::env::temp_dir(), std::env::current_dir().unwrap());
+    let (project, other) = (project.to_str().unwrap(), other.to_str().unwrap());
+    with_core("terminals", async |terminals| {
+        let id = terminals
+            .open(
+                project,
+                other,
+                json!({"IDE_MCP_URL": "x"}),
+                80,
+                24,
+                "w1",
+                Channel::new(|_| Ok(())),
+            )
+            .await
+            .unwrap();
+        let in_other = [ProjectTerminal {
+            id: id.clone(),
+            checkout: other.into(),
+        }];
+        assert_eq!(terminals.of_project(project, "w1").await.unwrap(), in_other);
+        assert!(terminals.of_project(project, "w2").await.unwrap().is_empty());
+        terminals.detach("w1", Some(other));
+        assert!(terminals.of_project(project, "w2").await.unwrap().is_empty());
+        terminals.detach("w1", Some(project));
+        assert_eq!(terminals.of_project(project, "w2").await.unwrap(), in_other);
+        let listed = terminals.list().await.unwrap();
+        assert_eq!((listed[0].cwd.as_str(), &listed[0].window), (project, &None));
+        terminals.kill(&id).await.unwrap();
+        assert!(terminals.list().await.unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_core_restart_reattaches_the_shown_shell_without_an_exit() {
+    let project = std::env::temp_dir();
+    let project = project.to_str().unwrap();
+    with_core("restart", async |terminals| {
+        let (output, messages) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (raw, json) = (output.clone(), messages.clone());
+        let events = Channel::new(move |body| {
+            match body {
+                InvokeResponseBody::Raw(bytes) => raw.lock().unwrap().extend(bytes),
+                InvokeResponseBody::Json(message) => json.lock().unwrap().push(message),
+            }
+            Ok(())
+        });
+        let id = terminals
+            .open(project, project, json!({}), 80, 24, "w1", events)
+            .await
+            .unwrap();
+        let before = terminals.current().unwrap();
+        terminals.restart_core().await.unwrap();
+        let reattached = async {
+            while !String::from_utf8_lossy(&output.lock().unwrap()).contains("reattached") {
+                if terminals.current().is_some_and(|now| !Arc::ptr_eq(&now, &before)) {
+                    let _ = terminals.write(&id, b"echo reattached\r");
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), reattached).await.unwrap();
+        assert!(!messages.lock().unwrap().iter().any(|m| m.contains("\"exit\"")));
+        terminals.kill(&id).await.unwrap();
+    });
+}

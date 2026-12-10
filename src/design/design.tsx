@@ -1,0 +1,496 @@
+/* Design system page (dev only, http://localhost:1420/design.html): tokens read from tokens.css, the real
+   components in their states. It grows with the app — add a component here when it's built. */
+import { render } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import tokensCss from "../tokens.css?raw";
+import { Question } from "../ask";
+import { Git, outputIcon } from "../context/git-section";
+import { Editor, Header } from "../editor/editor";
+import type { Status } from "../git/git";
+import type { Project } from "../ipc/projects";
+import type { Terminal } from "../ipc/runner";
+import { PanelTabs, TerminalList } from "../panel/panel";
+import { Bar, modes } from "../search/search";
+import { ShellIcon } from "../shell-icon";
+import { openXterm } from "../utility/terminal";
+import { Tab } from "../utility/utility";
+import { TopBar } from "../window/topbar";
+
+const tokenValues = new Map(
+  [...tokensCss.matchAll(/^ {2}--([\w-]+): ([^;]+);$/gm)].map(([, name, value]) => [name!, value!]),
+);
+
+const ansiColours = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+
+const tokenUsages: [string, Record<string, string>][] = [
+  [
+    "Surfaces, darkest first (One Dark Pro Night Flat: one flat ground, src/themes/data/oneDarkProNightFlat.ts)",
+    {
+      "bg-chrome": "Top bar, output panels",
+      "bg-app": "Window ground behind the panes",
+      "bg-utility": "Utility pane around the terminal",
+      "bg-panel": "Pane headers, Context drawer, file status line",
+      "bg-editor": "Editing pane, terminal, quick look, locked second editor, popovers",
+      "bg-input": "Text inputs",
+      "bg-section": "Section headers inside a drawer, a band above their rows",
+      "bg-hover": "Row hover in lists and drawers",
+      "bg-control-hover": "Icon button and small button hover",
+      "bg-selected": "Selected tab or row",
+      "bg-current-line": "The editor's current line; see-through, the selection is drawn under it",
+      "bg-selection": "Selected text in the editor",
+      "bg-menu": "Tray panel menus",
+      "bg-menu-hover": "Menu item and ⋮ button hover",
+    },
+  ],
+  [
+    "Edges",
+    {
+      "border-subtle": "Dividers between sections inside a drawer",
+      border: "Top bar and tab bar edges, file status line",
+      "border-strong": "Bottom edge of pane headers",
+      "border-pane": "Between panes",
+      "border-control": "Outlines of controls: chips, kbd hints, inputs, small buttons",
+    },
+  ],
+  [
+    "Text, on every surface above",
+    {
+      "text-strong": "The active tab or item",
+      text: "Body copy and code",
+      "text-menu": "Menu items",
+      "text-group": "Group labels in the tray panel",
+      "text-secondary": "Section titles, keys, locations",
+      "text-muted": "Inactive tabs, hints, metadata",
+      "text-dim": "Counts, timestamps, placeholders, a deleted file's caret history entries",
+      "text-faint": "Breadcrumb separators",
+    },
+  ],
+  [
+    "Meaning: one each, never decoration",
+    {
+      "own-work": "Amber: your uncommitted work. Unsaved dot, git M, staged / modified",
+      computed: "Blue: a view the IDE computed, or running. Links, running shell dot, In progress",
+      "computed-light": "Blue fill: the Quick look label, formatted-line tags; text on it is --on-set-state",
+      "computed-edge": "Left edge of a formatted long line",
+      passing: "Green: passing tests and checks, + counts, Done",
+      "change-bar": "Git change bars in the editor margin (editorGutter.addedBackground)",
+      problem: "Red mark: error dot, warning ring, failed shell dot",
+      "problem-text": "Red text: failing tests and checks, − counts, git D",
+      review: "Violet: In review, merged pull requests",
+      "set-state": "Light neutral, a state you set: Lock on, HEAD, EDITING",
+      "on-set-state": "Text on --set-state and --computed-light",
+      "neutral-marker": "Grey marker: wrapped-line edge, idle shell ring, line numbers (3.6:1 on --bg-editor)",
+    },
+  ],
+  [
+    "Project badges: one colour per kind, on the tab's badge and its top edge; text on them is --on-set-state",
+    {
+      "badge-tauri": "Tauri app",
+      "badge-rust": "Rust crate",
+      "badge-go": "Go service",
+      "badge-python": "Python CLI",
+      "badge-none": "No manifest this IDE knows, or still detecting",
+      "window-close": "The window's close button on hover (the Windows convention)",
+    },
+  ],
+  [
+    "Code: syntax colours (One Dark Pro); everything else in code is --text",
+    {
+      "syntax-keyword": "Keywords, modifiers, self, true / false / null, escapes in strings",
+      "syntax-string": "Strings, characters, regular expressions",
+      "syntax-number": "Numbers",
+      "syntax-comment": "Comments",
+      "syntax-function": "Function and method names, macros",
+      "syntax-property": "Fields and properties",
+      "syntax-meta": "Attributes, annotations, decorators, preprocessor lines",
+    },
+  ],
+  [
+    "Terminal: the 16 ANSI colours, normal then bright (One Dark Pro Night Flat)",
+    Object.fromEntries([
+      ...ansiColours.map((colour) => [`ansi-${colour}`, `Normal ${colour}`]),
+      ...ansiColours.map((colour) => [`ansi-bright-${colour}`, `Bright ${colour}`]),
+    ]),
+  ],
+  [
+    "Fonts",
+    {
+      "font-sans": "The interface",
+      "font-mono": "Code, terminal, keys and counts; ligatures on (its default)",
+    },
+  ],
+  [
+    "Shape",
+    {
+      "radius-3": "Language tags, the × inside a tab",
+      "radius-4": "Tabs, kbd hints, badges, scrollbar thumbs",
+      "radius-5": "Chips, small buttons, Lock, menu items",
+      "radius-6": "Tray panel rows and icon buttons",
+      "radius-7": "Tray panel search and project badges",
+      "radius-8": "Menus",
+      "shadow-menu": 'Menus and the tray panel\'s "+"',
+      "shadow-pane": "The project picker's edge, over the panes",
+    },
+  ],
+];
+
+const noop = () => {};
+const succeed = async () => undefined;
+
+const sampleCode = `/// Parses one expression with precedence climbing.
+pub fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, ParseError> {
+    let mut lhs = match self.next() {
+        Some(Token::Number(n)) => Expr::Number(n),
+        other => return Err(ParseError::unexpected(other, "a number, an identifier or an opening parenthesis at this position")),
+    };
+    while self.peek().is_some_and(|op| op.binding_power() >= min_bp) { lhs = self.infix(lhs)?; }
+    Ok(lhs)
+}`;
+
+const sampleStatus: Status = {
+  branch: "feat/FER-142-spans",
+  staged: [{ status: "M", path: "src/parser.rs", added: 38, deleted: 12 }],
+  changes: [
+    { status: "M", path: "src/lexer.rs", added: 4, deleted: 1 },
+    { status: "D", path: "src/old_spans.rs", added: 0, deleted: 57 },
+    { status: "U", path: "src/error.rs" },
+  ],
+};
+const gitCallbacks = { onOpen: noop, onInit: noop, onGit: succeed, onStash: succeed, onShowOutputs: noop };
+
+const sampleProject: Project = {
+  kind: "Tauri app",
+  manifests: ["package.json", "src-tauri/Cargo.toml"],
+  configs: ["tsconfig.json", "biome.json"],
+};
+
+const sampleTerminals: Terminal[] = [
+  { id: "t4", cwd: "C:/data/quill", shell: "pwsh.exe", window: "project-1", started: 0 },
+  { id: "t9", cwd: "C:/data/ferrite", shell: "C:/Program Files/Git/bin/bash.exe", window: null, started: 1 },
+];
+
+const sampleBars = [
+  { mode: 0, query: "parse_expr", count: "2 / 5", open: false, unsupported: false },
+  {
+    mode: 2,
+    query: "parse_expr",
+    open: true,
+    command: "rg --json --path-separator / --ignore-case --regexp=parse_expr",
+    unsupported: false,
+  },
+  {
+    mode: 2,
+    query: "parse_expr",
+    open: true,
+    command: "rg --json --path-separator / --ignore-case --regexp=parse_expr --pre=cat",
+    unsupported: true,
+  },
+  { mode: 3, query: "foo($$$)", open: true, unsupported: false },
+];
+
+/* A colour, radius or shadow drawn as itself; a font family as "Ag" in it. */
+function Swatch({ value }: { value: string }) {
+  const style = /^(#|rgba?\()/.test(value)
+    ? { background: value }
+    : value.includes("rgba")
+      ? { boxShadow: value }
+      : /^\d+px$/.test(value)
+        ? { borderRadius: value }
+        : null;
+  return style ? (
+    <span class="swatch" style={style} />
+  ) : (
+    <span class="swatch" style={{ fontFamily: value, display: "grid", placeItems: "center" }}>
+      Ag
+    </span>
+  );
+}
+
+/* The editing pane's real width: 120ch of 13px code + the 40px gutter, measured in the loaded font. */
+function Measure() {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    document.fonts.ready.then(() => setWidth(ref.current!.offsetWidth + 40));
+  }, []);
+  return (
+    <p>
+      <span
+        ref={ref}
+        style={{ position: "absolute", visibility: "hidden", font: "13px var(--font-mono)", width: "120ch" }}
+      />
+      Editing pane: <code>120ch + 40px</code> = <b>{width}px</b> (design: 976px)
+    </p>
+  );
+}
+
+/* The editing pane on the sample code; nothing saves, and no git: an edited line shows its change bar. */
+function SampleEditor() {
+  return (
+    <div class="editing" style={{ height: "272px", border: "1px solid var(--border-pane)" }}>
+      <Header cwd="C:/data/ferrite" path="C:/data/ferrite/src/parser.rs" />
+      <Editor cwd="" doc={sampleCode} path="parser.rs" />
+    </div>
+  );
+}
+
+/* The app's xterm setup, fed a sample session instead of a shell. */
+function SampleTerminal() {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let term: { dispose(): void } | undefined;
+    document.fonts.ready.then(() => {
+      const xterm = openXterm(host.current!).term;
+      for (let i = 1; i <= 12; i++) xterm.writeln(`\x1b[2mline ${i} of scrollback\x1b[0m`);
+      xterm.writeln("PowerShell 7.6.9\r\nLoading personal and system profiles took 591ms.\r\n");
+      xterm.writeln("\x1b[1;36mgithub.com\\netanelrevah\\ide\x1b[0m via \x1b[1;32mv24.12.0\x1b[0m");
+      xterm.write("\x1b[1;32m❯\x1b[0m cargo test -- a != b => c");
+      term = xterm;
+    });
+    return () => term?.dispose();
+  }, []);
+  return <div class="terminal" ref={host} style={{ height: "150px" }} />;
+}
+
+function Design() {
+  return (
+    <>
+      <h1>ide design system</h1>
+      <p>
+        Tokens come from <code>src/tokens.css</code>: dark only, One Dark Pro Night Flat (Binaryify/OneDark-Pro), each
+        colour means one thing, fonts are local files. Components are the app's own, styled by its CSS. The rules are in
+        <code> .research/design-summary.md</code> §Visual system.
+      </p>
+
+      {tokenUsages.map(([title, usages]) => (
+        <section key={title}>
+          <h2>{title}</h2>
+          <div class="tokens">
+            {Object.entries(usages).map(([name, usage]) => (
+              <div class="token" key={name}>
+                <Swatch value={tokenValues.get(name)!} />
+                <b>--{name}</b>
+                <small>{usage}</small>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      <h2>Type</h2>
+      <div class="samples">
+        <div>
+          <small>code · 13/20 mono</small>
+          <span style={{ font: "13px/20px var(--font-mono)" }}>
+            {'fn ready(a: &str) -> bool { a != "" && a.len() >= 2 } // => === !== <= |>'}
+          </span>
+        </div>
+        <div>
+          <small>utility · 12/18 mono</small>
+          <span style={{ font: "13px/20px var(--font-mono)" }}>❯ cargo test --package ferrite -- --nocapture</span>
+        </div>
+        <div>
+          <small>interface · 13 sans</small>
+          <span>Attach source spans to parse errors</span>
+        </div>
+        <div>
+          <small>header · 11.5 sans 600</small>
+          <span class="section-header" style={{ border: 0, padding: 0 }}>
+            Context
+          </span>
+        </div>
+      </div>
+      <Measure />
+
+      <h2>Components</h2>
+      <h3>Top bar</h3>
+      <p>
+        One tab per project in the window: its main tech's icon, name, kind (hover for the manifests). The current tab
+        carries the kind's colour on its top edge and a chip per manifest, which opens it in a utility pane tab.
+        Right-click a tab to move it to another window. "+" opens a project; the window's own buttons sit at the right,
+        the empty strip drags the window. Beside them, the views: side by side on a full screen, stacked or tabs on a
+        split one. A dot after the kind is the status Claude Code (or another OSC 7501 program) reports in the project's
+        shells, the most urgent one: grey idle, blue working, ringed yellow waiting on you, green done, red failed. The
+        shell's tab carries its own.
+      </p>
+      <div style={{ height: "40px", border: "1px solid var(--border-pane)" }}>
+        <TopBar
+          statuses={{
+            "C:/data/quill": { state: "working", kind: null, app: "Claude Code" },
+            "C:/data/ferrite": { state: "blocked", kind: "permission", app: "Claude Code" },
+          }}
+          view="stacked"
+          full={false}
+          onView={() => {}}
+          current="C:/data/quill"
+          onSelect={() => {}}
+          onClose={() => {}}
+          onMove={() => {}}
+          onQuickLook={() => {}}
+          onOpenInEditor={() => {}}
+          showing={["C:/data/quill/package.json"]}
+          tabs={[
+            { cwd: "C:/data/quill", project: sampleProject },
+            { cwd: "C:/data/ferrite", project: { kind: "Rust crate", manifests: ["Cargo.toml"], configs: [] } },
+            { cwd: "C:/data/notes", project: null },
+          ]}
+        />
+      </div>
+
+      <h3>Editor</h3>
+      <p>
+        CodeMirror at 13px in a pane of <code>120ch + 40px</code>: the guide sits after column 120, longer lines wrap
+        there. The header is a breadcrumb. Edits save when the editor loses focus, like IntelliJ; a failed save says
+        why.
+      </p>
+      <div class="editing" style={{ height: "auto", border: "1px solid var(--border-pane)", borderBottom: 0 }}>
+        <Header
+          cwd="C:/data/ferrite"
+          path="C:/data/ferrite/src/parser.rs"
+          error="C:\data\ferrite\src\parser.rs: Access is denied. (os error 5)"
+        />
+      </div>
+      <SampleEditor />
+
+      <h3>Utility tabs</h3>
+      <p>A shell tab is its shell's icon; "git outputs" stays until closed.</p>
+      <div class="box utility" style={{ height: "auto" }}>
+        <div class="tabs" role="tablist">
+          <Tab name="pwsh" label={<ShellIcon name="pwsh" />} selected onSelect={noop} onClose={noop} />
+          <Tab name="bash" label={<ShellIcon name="bash" />} selected={false} onSelect={noop} onClose={noop} />
+          <Tab name="git outputs" label="git outputs" selected={false} onSelect={noop} onClose={noop} />
+          <button aria-label="New shell">+</button>
+        </div>
+        <div style={{ display: "grid", height: "80px" }}>
+          <button class="hint">Click to open Terminal</button>
+        </div>
+      </div>
+
+      <h3>Terminal</h3>
+      <p>xterm with the tokens' font and colours; bold is drawn at 500, the heaviest bundled weight.</p>
+      <div class="box utility" style={{ height: "auto", width: "640px" }}>
+        <SampleTerminal />
+      </div>
+
+      <h3>Shell icons</h3>
+      <div class="icons">
+        {["pwsh", "cmd", "bash", "zsh", "fish", "nu", "sh"].map((n) => (
+          <figure key={n}>
+            <ShellIcon name={n} />
+            {n}
+          </figure>
+        ))}
+      </div>
+
+      <h3>Context: Git</h3>
+      <p>
+        Context is the utility pane's first tabs: files, git (labelled with its change count, the branch as its hint);
+        they have no ×. Caret history has no tab: Alt+← / Alt+→ step through it; double Alt opens a box in the window's
+        middle, the current entry highlighted. It shows while the second Alt is held: ← / → step, an entry clicked goes
+        there, releasing Alt closes it. Esc goes back to where it opened. The git tab: staged and unstaged files with
+        their counts; the open file is highlighted; untracked files are U, without counts. Hovering a file (or a list's
+        label) shows + to stage it (or all), − to unstage. ⋮ groups the files under their directories. The commit box at
+        the bottom runs <code>git commit --message</code> (Ctrl+Enter too); Commit is disabled with nothing staged or no
+        message. A failed commit, stage or unstage keeps the message and shows git's error over the box until the next
+        one or an edit. Stashes list under the changes, each its message and age: a click shows its diff in git outputs,
+        hovering shows apply, pop and drop (drop asks); each finds the stash's index by its hash first. "Stash" on
+        Changes' label asks for a message and whether untracked files go too. Outside a repository it offers{" "}
+        <code>git init</code> (after a Yes / No question); a status git can't read shows its error in place of the
+        lists. The header's icon opens git outputs.
+      </p>
+      <div class="side-by-side">
+        <div class="layer" style={{ width: "456px", height: "420px", background: "var(--bg-panel)" }}>
+          <Git
+            status={sampleStatus}
+            open="src/parser.rs"
+            stashes={[
+              { hash: "a1", age: "2 hours ago", message: "On feat/FER-142-spans: half-done spans" },
+              { hash: "b2", age: "3 days ago", message: "WIP on main: 4f2c1e0 Lexer tokens" },
+            ]}
+            {...gitCallbacks}
+            actions={<button aria-label="Git outputs">{outputIcon}</button>}
+          />
+        </div>
+        <div class="layer" style={{ width: "280px", height: "120px", background: "var(--bg-panel)" }}>
+          <Git
+            status="fatal: not a git repository (or any of the parent directories): .git"
+            open=""
+            stashes={[]}
+            {...gitCallbacks}
+          />
+        </div>
+        <div class="layer" style={{ width: "280px", height: "120px", background: "var(--bg-panel)" }}>
+          <Git
+            status="fatal: detected dubious ownership in repository at 'C:/data/ferrite'"
+            open=""
+            stashes={[]}
+            {...gitCallbacks}
+          />
+        </div>
+      </div>
+
+      <h3>Tray: Terminals</h3>
+      <p>
+        Every live herdr-core shell: its project, shell and id, the window's projects it's shown in (with the live dot)
+        or Detached. A row shows its project (which reattaches it); × kills it, asking first when it's shown. herdr-core
+        missing shows its error instead.
+      </p>
+      <div class="side-by-side">
+        {["", "hc is not installed: get herdr-core from herdr.dev"].map((error) => (
+          <div key={error} class="panel" style={{ width: "380px", height: "auto" }}>
+            <PanelTabs tab="Terminals" onSelect={noop} />
+            <TerminalList
+              terminals={error ? [] : sampleTerminals}
+              windows={{ "project-1": ["C:/data/quill", "C:/data/ferrite"] }}
+              error={error}
+              onShow={noop}
+              onKill={noop}
+            />
+          </div>
+        ))}
+      </div>
+
+      <h3>Search bar</h3>
+      <p>
+        Under the editor. Its toggles: match case, whole word, regex, greyed where the mode can't use one. With the
+        focus and the search open, the command line it runs shows above it and the modes on its right (Tab / Shift+Tab
+        switch them, keeping the query); a mode missing a program is greyed, and shows what to install instead of
+        results. The command line is editable: a line with only the mode's own flags, in any order, sets the query and
+        the toggles; any other is red, the query greys out and nothing runs. Ctrl+Enter writes it into the shell.
+      </p>
+      <div class="search-pane" style={{ display: "flex", flexDirection: "column", gap: "12px", width: "760px" }}>
+        {sampleBars.map(({ mode, ...props }, index) => (
+          <div key={index}>
+            <Bar
+              {...props}
+              mode={modes[mode]!}
+              hasFile
+              onPath={["fd", "fzf", "rg"]}
+              options={{ matchCase: false, wholeWord: index === 0, regex: false }}
+              onQuery={noop}
+              onCommand={noop}
+              onKeyDown={noop}
+              onFocus={noop}
+              onBlur={noop}
+              onMode={noop}
+              onOption={noop}
+            />
+          </div>
+        ))}
+      </div>
+
+      <h3>Question</h3>
+      <p>
+        A Yes / No question before the IDE changes a project: modal over a dimmed window; Yes has the focus, Esc or a
+        press outside says No.
+      </p>
+      <dialog open style={{ position: "static" }}>
+        <Question title="Initialize a Git repository">
+          Run <code>git init</code> in <code>C:\data\ferrite</code>?
+        </Question>
+      </dialog>
+    </>
+  );
+}
+
+render(<Design />, document.getElementById("app")!);

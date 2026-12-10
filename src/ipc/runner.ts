@@ -1,0 +1,60 @@
+/* Typed wrappers for src-tauri/src/ipc/runner.rs, same names as the Rust commands. */
+import { Channel, invoke } from "@tauri-apps/api/core";
+
+/** Mirrors `runner::Event`; `exit` comes last, `code` is null when killed. */
+export type Event = { kind: "stdout" | "stderr"; line: string } | { kind: "exit"; code: number | null };
+
+/** Mirrors `runner::Started`: the run id, for `kill`, and the pipeline Rust built and runs. */
+export type Started = { id: number; pipeline: string[][] };
+/** Starts a run in the project `cwd`, of a command that builds its own pipeline (ipc/search.ts, ipc/git.ts). */
+export type Call = (cwd: string, onEvent: (e: Event) => void) => Promise<Started>;
+export const call =
+  (command: string, args: Record<string, unknown> = {}): Call =>
+  (cwd, onEvent) =>
+    invoke<Started>(command, { cwd, ...args, events: new Channel<Event>(onEvent) });
+/** What a program in the terminal (Claude Code) reports of itself. */
+export type ProgramStatus = {
+  state: "idle" | "working" | "blocked" | "done" | "error";
+  kind: "permission" | "question" | "auth" | null;
+  app: string | null;
+};
+/** Raw output, the program's status when it changes (null: cleared), or the exit event (last). Output is an
+    ArrayBuffer, or a number array once Tauri fell back from its custom protocol to postMessage for the page. */
+export type TerminalMessage =
+  | ArrayBuffer
+  | number[]
+  | { kind: "status"; status: ProgramStatus | null }
+  | Extract<Event, { kind: "exit" }>;
+/** Runs the user's shell in herdr-core, in `checkout`: project `cwd`'s folder or one of its worktrees; resolves to its
+    id (`t7`). */
+export const open_terminal = (
+  cwd: string,
+  checkout: string,
+  cols: number,
+  rows: number,
+  onMessage: (m: TerminalMessage) => void,
+) => invoke<string>("open_terminal", { cwd, checkout, cols, rows, events: new Channel(onMessage) });
+/** A live terminal's output at this size, from here on: its scrollback first. Rejects once it exited. */
+export const attach_terminal = (id: string, cols: number, rows: number, onMessage: (m: TerminalMessage) => void) =>
+  invoke<void>("attach_terminal", { id, cols, rows, events: new Channel(onMessage) });
+/** Mirrors `terminals::ProjectTerminal`: a shell to reattach and the checkout it runs in. */
+export type ProjectTerminal = { id: string; checkout: string };
+/** The project's live shells to reattach, in start order. */
+export const project_terminals = (cwd: string) => invoke<ProjectTerminal[]>("project_terminals", { cwd });
+/** Mirrors `terminals::Listed`: `window` is the label showing it (null: detached), `started` in Unix milliseconds. */
+export type Terminal = { id: string; cwd: string; shell: string; window: string | null; started: number };
+/** Every live terminal of herdr-core, in start order. */
+export const terminals = () => invoke<Terminal[]>("terminals");
+/** Those of `names` that `run` finds on PATH. */
+export const programs_on_path = (names: string[]) => invoke<string[]>("programs_on_path", { names });
+/** The shell `open_terminal` runs: a path or program name, e.g. `pwsh.exe`, `/bin/zsh`. */
+export const default_shell = () => invoke<string>("default_shell");
+export const write_terminal = (id: string, data: string) => invoke<void>("write_terminal", { id, data });
+export const resize_terminal = (id: string, cols: number, rows: number) =>
+  invoke<void>("resize_terminal", { id, cols, rows });
+export const kill_terminal = (id: string) => invoke<void>("kill_terminal", { id });
+/** A fresh herdr-core process; the shells keep running and their tabs reattach. */
+export const restart_terminal_core = () => invoke<void>("restart_terminal_core");
+/** `hc update`, its core restarted on the release; what it answered ("herdr-core 0.4.0 is the latest"). */
+export const update_terminal_core = () => invoke<string>("update_terminal_core");
+export const kill = (id: number) => invoke<void>("kill", { id });

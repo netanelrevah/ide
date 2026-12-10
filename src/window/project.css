@@ -1,0 +1,877 @@
+.project {
+  display: grid;
+  grid-template: 40px minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100vh;
+}
+.topbar {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-chrome);
+  user-select: none;
+}
+.projects {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.projects > .panes {
+  grid-area: 1 / 1;
+}
+.panes[inert] {
+  visibility: hidden;
+}
+.panes {
+  position: relative;
+  overflow-y: auto;
+}
+.editing {
+  position: relative;
+  background: var(--bg-editor);
+}
+.utility {
+  background: var(--bg-utility);
+}
+/* One code font for the editor and the terminal (xterm reads it from here). */
+.editing,
+.utility {
+  font: 13px / 20px var(--font-mono);
+  display: flex;
+  flex-direction: column;
+  height: calc((100vh - 40px) / 2);
+}
+/* An FHD screen, in every view: 12 px, so 120 columns fit half of it (918 px with the gutter and the gaps). */
+@media (max-device-width: 1920px) {
+  .editing,
+  .utility {
+    font: 12px / 18px var(--font-mono);
+  }
+}
+.editing > *,
+.utility > *,
+.layer > * {
+  flex: 1;
+}
+.layer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+}
+.layer[hidden] {
+  display: none;
+}
+
+/* From the editor card's 990 px (918 at FHD's 12 px; app.tsx's `wide`), stacked: the sidebar and the terminal over
+   the editor. */
+@media (min-width: 990px), (max-device-width: 1920px) and (min-width: 918px) {
+  /* Each pane a rounded card on the window's background, the gap between them in place of a pane line (herdr). */
+  .panes {
+    display: grid;
+    grid-template: minmax(0, 2fr) minmax(0, 3fr) / auto;
+    justify-content: start;
+    gap: var(--pane-gap);
+    padding: var(--pane-gap);
+    overflow: hidden;
+  }
+  .editing,
+  .utility {
+    height: auto;
+    min-height: 0;
+  }
+  /* The utility pane is two cards: the sidebar and the terminal. */
+  .editing,
+  .sidebar,
+  .views {
+    border: 1px solid var(--border-pane);
+    border-radius: var(--radius-8);
+    background: var(--bg-utility);
+    overflow: hidden;
+  }
+  :is(.editing, .sidebar, .views):focus-within {
+    border-color: var(--border-control);
+  }
+  .editing {
+    grid-area: 2 / 1;
+    width: calc(120ch + 40px);
+    background: var(--bg-editor);
+  }
+  .utility {
+    grid-area: 1 / 1;
+    background: none;
+  }
+  .tabbed {
+    gap: var(--pane-gap);
+  }
+  .sidebar {
+    flex: 1;
+  }
+  .tabbed > .views {
+    flex: 0 0 calc(80ch + 34px);
+  }
+}
+/* Side by side, p│t│e: from the editor's 978 px + the terminal's 650 + the sidebar's 28 columns (218) + the gaps. */
+@media (min-width: 1904px) {
+  .panes {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto;
+  }
+  .editing {
+    grid-area: 1 / 2;
+  }
+}
+/* Tabs: one card at a time, the other kept (a hidden terminal keeps its size); Alt+F12 switches. */
+[data-view="tabs"] .panes {
+  display: grid;
+  grid-template: minmax(0, 1fr) / auto;
+}
+[data-view="tabs"] :is(.editing, .utility) {
+  grid-area: 1 / 1;
+  height: auto;
+}
+[data-view="tabs"][data-shown="editing"] .utility,
+[data-view="tabs"][data-shown="utility"] .editing {
+  display: none;
+}
+
+.topbar svg {
+  pointer-events: none;
+}
+.topbar .brand {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 12px;
+  border-inline-end: 1px solid var(--border);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+/* Room for the traffic lights, over the bar's start. */
+.topbar.mac .brand {
+  padding-inline-start: 78px;
+}
+.topbar nav {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+}
+.all-projects {
+  anchor-name: --all-projects;
+}
+/* Crowded (topbar.tsx `useCrowded`): the hamburger and the current project's tab only. */
+.topbar nav:not(.crowded) .all-projects,
+.topbar nav.crowded .project-tab:not([aria-current="page"], .all-projects, .add-project) {
+  display: none;
+}
+.all-projects-menu {
+  position-anchor: --all-projects;
+  top: anchor(bottom);
+  inset-inline-start: anchor(start);
+}
+.all-projects-menu [aria-current="page"] {
+  color: var(--text-strong);
+}
+.topbar .drag {
+  flex: 1;
+  min-width: 32px;
+}
+.dragged {
+  opacity: 0.5;
+  cursor: grabbing;
+}
+.project-tab {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 12px;
+  border: 0;
+  border-inline-end: 1px solid var(--border);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.project-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.project-tab[aria-current="page"] {
+  background: var(--bg-panel);
+  color: var(--text-strong);
+}
+.project-tab[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--accent);
+}
+.project-tab > button:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.project-tab .close {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-inline-end: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-3);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+.project-tab:is(:hover, :focus-within, [aria-current="page"]) .close {
+  opacity: 1;
+}
+.project-tab .close:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-strong);
+}
+:is(.project-tab, .all-projects-menu) .badge {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+  font: 500 10px var(--font-mono);
+}
+.project-tab .name {
+  font-weight: 500;
+}
+.project-tab .kind {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.project-tab .config-chip {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.project-tab .config-chip:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-strong);
+}
+.project-tab .config-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.project-tab .config-chip .icon {
+  width: 14px;
+  height: 14px;
+}
+.project-tab.menu-open {
+  anchor-name: --tab;
+}
+.tab-menu {
+  position-anchor: --tab;
+  top: anchor(bottom);
+  inset-inline-start: anchor(start);
+}
+.add-project {
+  anchor-name: --add-project;
+}
+.project-picker {
+  position-anchor: --add-project;
+  inset: auto;
+  top: anchor(bottom);
+  inset-inline-start: anchor(start);
+  width: 420px;
+  height: 520px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-8);
+  box-shadow: var(--shadow-pane);
+}
+.project-picker .panel {
+  height: 100%;
+}
+.window-buttons,
+.view-buttons {
+  flex: none;
+  display: flex;
+}
+:is(.window-buttons, .view-buttons) button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+}
+:is(.window-buttons, .view-buttons) button:hover {
+  background: var(--bg-control-hover);
+  color: var(--text-strong);
+}
+.view-buttons button {
+  width: 36px;
+}
+.view-buttons [aria-pressed="true"] {
+  color: var(--text-strong);
+}
+.keymap-help {
+  inset: 0;
+  height: fit-content;
+  margin: auto;
+}
+.window-buttons button:last-child:hover {
+  background: var(--window-close);
+}
+
+/* The pane header's height, so the two panes' header lines meet. */
+.tabs {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+}
+.tabs button {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+}
+.tabs > button:hover,
+.tab:hover {
+  background: var(--bg-hover);
+}
+.tab:has([aria-selected="true"]) {
+  background: var(--bg-selected);
+}
+.tab [aria-selected="true"] {
+  color: var(--text-strong);
+}
+.tab {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-4);
+}
+.tab > button:first-child {
+  padding-inline-end: 6px;
+}
+.tab > button:last-child {
+  margin-inline-end: 6px;
+  padding: 0 3px;
+  border-radius: var(--radius-3);
+  line-height: 16px;
+  opacity: 0.6;
+}
+.tab > button:last-child:is(:hover, :focus-visible) {
+  background: var(--bg-control-hover);
+  opacity: 1;
+}
+.icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+.icon.mask {
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+/* The sidebar (when there's one) beside the views: the strip over them, they take each other's place. */
+.tabbed {
+  display: flex;
+  min-height: 0;
+}
+.views {
+  flex: 1;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+}
+.views > :not(.tabs) {
+  grid-area: 2 / 1;
+}
+/* The shown shell's header (utility.tsx), as the editor's `.pane-header`: the pages' tabs past it, at the end. */
+.shell-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-inline-end: auto;
+  padding-inline-start: 8px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* The sidebar (utility.tsx `Sidebar`): Spaces over Git, a line between to drag; stacked, tabs show one of them. */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font: 13px var(--font-sans);
+}
+.spaces {
+  flex: 0 1 var(--spaces-height, 50%);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 6px;
+  overflow: auto;
+}
+.sidebar-half:not(.spaces) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.sidebar-split {
+  flex: none;
+  height: 5px;
+  border-top: 1px solid var(--border-pane);
+  cursor: row-resize;
+}
+.sidebar-halves {
+  display: none;
+}
+[data-view="stacked"] .sidebar {
+  .sidebar-halves {
+    display: flex;
+  }
+  .sidebar-split,
+  .sidebar-half:not(.shown) {
+    display: none;
+  }
+  .spaces {
+    flex: 1;
+  }
+}
+:is(.sidebar-section, .sidebar-shells, .sidebar-checkout) {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+/* A level in per step: the project's shells and its worktrees under it, a worktree's shells under the worktree. */
+.sidebar-checkout {
+  padding-left: 24px;
+}
+.sidebar-worktree-row + .sidebar-checkout {
+  padding-left: 48px;
+}
+.sidebar :is(.sidebar-row, .sidebar-section .tab) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  border-radius: var(--radius-4);
+}
+.sidebar .sidebar-row,
+.sidebar-section .tab > button:first-child {
+  min-width: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  white-space: nowrap;
+  text-align: start;
+  cursor: pointer;
+}
+.sidebar-section .tab > button:first-child {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+}
+.sidebar-section .tab > button:last-child {
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+}
+.sidebar :is(.sidebar-row, .sidebar-section .tab):hover {
+  background: var(--bg-hover);
+}
+/* The editor's checkout filled; the shown shell (the utility pane's, a separate choice) a bar, so one row reads as
+   current. */
+.sidebar [aria-current="page"] {
+  background: var(--bg-selected);
+  color: var(--text-strong);
+}
+.sidebar-section .tab:has([aria-selected="true"]) {
+  background: none;
+  box-shadow: inset 2px 0 var(--accent);
+}
+.sidebar-section .tab > button[aria-selected="true"] {
+  color: var(--text-strong);
+}
+/* spaces.tsx: a checkout row's hover buttons: a new shell, the project's worktree menu, a worktree's bin and ×. */
+:is(.sidebar-project-row, .sidebar-worktree-row) {
+  display: flex;
+  align-items: center;
+
+  & > .sidebar-row {
+    flex: 1;
+  }
+}
+.sidebar-project-row.menu-open {
+  anchor-name: --worktree-add;
+}
+.sidebar .sidebar-worktree {
+  padding-left: 32px;
+  color: var(--text-muted);
+}
+:is(.sidebar-add, .sidebar-close) {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+}
+.sidebar-close {
+  margin-inline-start: auto;
+
+  & + & {
+    margin-inline-start: 0;
+  }
+}
+.sidebar-project-row:not(:hover, .menu-open) .sidebar-add,
+.sidebar-worktree-row:not(:hover) :is(.sidebar-add, .sidebar-close) {
+  visibility: hidden;
+}
+.worktree-menu {
+  position-anchor: --worktree-add;
+  top: anchor(bottom);
+  inset-inline-end: anchor(end);
+}
+.sidebar [aria-selected="true"] {
+  color: var(--text-strong);
+}
+.sidebar .badge {
+  font: 500 10px var(--font-mono);
+}
+
+/* A program's status (program-status.tsx): grey idle, blue working, a ringed yellow when it waits on the user, green
+   done, red failed. In the sidebar it sits at the row's end. */
+.program-status {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline-start: 6px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  vertical-align: middle;
+}
+:is(.sidebar, .project-tab) .program-status {
+  margin-inline-start: auto;
+}
+.program-status[data-state="working"] {
+  background: var(--computed);
+}
+.program-status[data-state="blocked"] {
+  background: var(--own-work);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--own-work) 30%, transparent);
+}
+.program-status[data-state="done"] {
+  background: var(--passing);
+}
+.program-status[data-state="error"] {
+  background: var(--problem);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .program-status[data-state="working"] {
+    animation: working 1s ease-in-out infinite alternate;
+  }
+}
+@keyframes working {
+  to {
+    opacity: 0.3;
+  }
+}
+.output {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  background: var(--bg-chrome);
+}
+.run {
+  flex: none;
+  border: 1px solid var(--border-pane);
+  border-radius: var(--radius-4);
+}
+.run header {
+  display: flex;
+  gap: 12px;
+  padding: 4px 8px;
+  background: var(--bg-panel);
+  white-space: nowrap;
+}
+.run b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.run i {
+  margin-inline-start: auto;
+  color: var(--text-dim);
+  font-style: normal;
+}
+.run pre {
+  margin: 0;
+  padding: 4px 8px;
+  font: inherit;
+  overflow-x: auto;
+}
+.run pre > * {
+  display: block;
+}
+.output .stderr,
+.output .fail {
+  color: var(--problem-text);
+}
+.editor {
+  min-height: 0;
+}
+.pane-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.crumbs {
+  display: flex;
+  gap: 6px;
+}
+.crumbs > span + span::before {
+  content: "›";
+  margin-inline-end: 6px;
+  color: var(--text-faint);
+}
+.crumbs > span:last-child {
+  color: var(--text-strong);
+}
+.pane-header .problem {
+  margin-inline-start: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--problem-text);
+  font: 11.5px var(--font-sans);
+}
+/* Under the editor (editor.tsx StatusLine), its parts at the end, as IntelliJ's. */
+.status-line {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  height: 24px;
+  padding: 0 14px;
+  border-top: 1px solid var(--border-pane);
+  background: var(--bg-panel);
+  color: var(--text-dim);
+  font: 12px / 23px var(--font-sans);
+  white-space: nowrap;
+  overflow: hidden;
+  .language-server {
+    anchor-name: --language-server;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .language-server:is(.exited, .failed) {
+    color: var(--problem-text);
+  }
+}
+.language-server-output {
+  position-anchor: --language-server;
+  bottom: calc(anchor(top) + 4px);
+  inset-inline-start: anchor(start);
+  max-width: 120ch;
+  pre {
+    max-height: 50vh;
+    margin: 0;
+    padding: 6px 10px;
+    overflow: auto;
+    color: var(--text);
+    font: 11.5px var(--font-mono);
+    white-space: pre-wrap;
+  }
+}
+/* CodeMirror's squiggle is a data: SVG, which the CSP's img-src (default-src 'self') blocks. */
+.editor .cm-lintRange {
+  background: none;
+  text-decoration: underline wavy var(--text-dim);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
+.editor .cm-lintRange-error {
+  text-decoration-color: var(--problem);
+}
+.editor .cm-lintRange-warning {
+  text-decoration-color: var(--ansi-yellow);
+}
+.editor .cm-scroller::-webkit-scrollbar {
+  width: 0;
+}
+/* No right padding: the views' width leaves 8px past the 80 columns, then xterm's 14px overlay scrollbar, over no
+   text. Hidden overflow: the screen drawn down to the bottom (terminal.tsx) would scroll the panes. */
+.terminal {
+  min-height: 0;
+  overflow: hidden;
+  padding: 8px 0 8px 12px;
+  background: var(--bg-editor);
+}
+.terminal .xterm .xterm-viewport {
+  background: var(--bg-editor);
+}
+.hint {
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: 13px var(--font-sans);
+  cursor: pointer;
+}
+.hint:hover,
+.hint:focus-visible {
+  color: var(--text);
+}
+dialog:has(> .question) {
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-8);
+  background: var(--bg-menu);
+  color: var(--text);
+  box-shadow: var(--shadow-menu);
+  transition:
+    opacity 0.12s,
+    scale 0.12s,
+    overlay 0.12s allow-discrete,
+    display 0.12s allow-discrete;
+}
+dialog:has(> .question)::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+  transition: opacity 0.12s;
+}
+@starting-style {
+  dialog[open]:has(> .question),
+  dialog[open]:has(> .question)::backdrop {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+.question {
+  width: 360px;
+  padding: 16px 18px 14px;
+  font: 13px / 20px var(--font-sans);
+}
+.question h2 {
+  margin: 0 0 6px;
+  color: var(--text-strong);
+  font-size: 14px;
+  font-weight: 600;
+}
+.question p {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.question code {
+  padding: 0 4px;
+  border-radius: var(--radius-3);
+  background: var(--bg-hover);
+  color: var(--text);
+  font: 12px var(--font-mono);
+}
+.question input[type="text"] {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-4);
+  background: none;
+  color: var(--text);
+  font: 12px var(--font-sans);
+}
+.question-error {
+  display: block;
+  color: var(--problem-text);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.question menu {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+}
+.question button {
+  height: 26px;
+  padding: 0 14px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-5);
+  background: none;
+  color: var(--text);
+  font: 500 12px var(--font-sans);
+  cursor: pointer;
+}
+.question button:hover {
+  background: var(--bg-control-hover);
+}
+.question button.primary {
+  border-color: var(--computed);
+  background: var(--computed);
+  color: var(--on-set-state);
+}
+.question button.primary:hover {
+  background: var(--computed-light);
+}
+.question button:focus-visible {
+  outline: 2px solid var(--computed-light);
+  outline-offset: 2px;
+}

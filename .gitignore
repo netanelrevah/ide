@@ -1,0 +1,18 @@
+*.log
+/.env
+/.env.*
+/.scratch/
+/.design/
+/.research/
+/.tasks/
+/.plans/
+
+# NPM
+node_modules/
+dist/
+/test-results/
+/playwright-report/
+
+# Tauri / Cargo
+/src-tauri/target/
+/src-tauri/gen/

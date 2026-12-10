@@ -1,0 +1,102 @@
+// Hide the console window in release builds on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod dialog;
+mod files;
+mod git;
+mod git_config;
+mod herdr;
+mod ipc;
+mod language_servers;
+mod mcp_server;
+mod project;
+mod runner;
+mod search;
+mod terminals;
+mod tray;
+mod watcher;
+
+use std::sync::Arc;
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+
+fn main() {
+    #[cfg(target_os = "macos")]
+    {
+        if std::env::args().nth(1).as_deref() == Some(runner::DUMP_ENVIRONMENT) {
+            return runner::dump_environment();
+        }
+        runner::adopt_login_environment();
+    }
+    tauri::Builder::default()
+        // Registered first so a second launch exits before building anything.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            tray::on_launch(app, &args, cwd.as_ref())
+        }))
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            app.manage(tray::Placements::load(app.handle()));
+            let token = mcp_server::Token::load(&app.path().app_data_dir()?.join("mcp-token"))?;
+            let serving = token.0.clone();
+            let handle = app.handle().clone();
+            let relay = Arc::new(mcp_server::Relay::new(move |project, request| {
+                let windows = handle.state::<tray::Windows>();
+                let window = windows.0.lock().expect("windows lock").window_holding(project);
+                let window = window.ok_or_else(|| format!("{project} is open in no IDE window"))?;
+                handle
+                    .emit_to(&window, "mcp-request", request)
+                    .map_err(|e| e.to_string())
+            }));
+            let relaying = relay.clone();
+            tauri::async_runtime::spawn(async move {
+                match tokio::net::TcpListener::bind(("127.0.0.1", mcp_server::PORT)).await {
+                    Ok(listener) => mcp_server::serve(listener, serving, relaying).await,
+                    Err(e) => eprintln!("MCP server: port {}: {e}", mcp_server::PORT),
+                }
+            });
+            app.manage(token);
+            app.manage(relay);
+            tray::setup(app.handle())?;
+            tray::on_launch(
+                app.handle(),
+                &std::env::args().collect::<Vec<_>>(),
+                &std::env::current_dir()?,
+            );
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            WindowEvent::Focused(false) if window.label() == "main" => tray::hide_panel_on_blur(window),
+            WindowEvent::Focused(focused) if window.label() != "main" => tray::remember_focus(window, *focused),
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() != "main" => tray::remember_place(window),
+            // A closed window's shells live on in herdr-core until its projects open again.
+            WindowEvent::Destroyed => {
+                window
+                    .state::<tray::Windows>()
+                    .edit(window.app_handle(), |windows| windows.remove(window.label()));
+                window.state::<Arc<terminals::Terminals>>().detach(window.label(), None);
+                window
+                    .state::<language_servers::LanguageServers>()
+                    .stop_window(window.label());
+            }
+            _ => {}
+        })
+        .manage(tray::Windows::default())
+        .manage(runner::Runs::default())
+        .manage(language_servers::LanguageServers::default())
+        .manage(Arc::new(terminals::Terminals::default()))
+        .manage(watcher::Watchers::default())
+        .invoke_handler(ipc::handler())
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        // A quit drops herdr-core's connection, which detaches the shells.
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                app.state::<runner::Runs>().kill_all();
+                app.state::<language_servers::LanguageServers>().kill_all();
+            }
+        });
+}

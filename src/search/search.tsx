@@ -1,0 +1,620 @@
+/* Search bar, under the editor: one query in four modes, the radios on its right. In file runs its own search over the
+   editor's text; the others run real tools and show the command line they run, so they teach them. While it searches,
+   the pane is a preview (the editor itself for In file) over the results' tree over the bar; Enter opens, Esc cancels
+   back to the open file as it was. A mode whose programs aren't on PATH shows what to install instead. */
+import type { EditorSelection, Text } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import type { ComponentChildren, Ref } from "preact";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { toggled } from "../context/section";
+import { type At, Preview, setSearchMatches } from "../editor/editor";
+import { searched_folders, set_searched } from "../ipc/files";
+import { kill, programs_on_path, write_terminal } from "../ipc/runner";
+import { type Options, read_search_command_line, searches } from "../ipc/search";
+import { commandKey, platformKeys, useBinding } from "../keymap";
+import { useRemembered } from "../remembered";
+import { Folder, LineRow, Matches, matchedTree, type Result, rowSelection, type Selection, selectionOf } from "./tree";
+
+/** `command`: Rust's search for it, which builds the pipeline; `install`: each program the pipeline runs → the command
+    that installs it; `result`: an output line's row. */
+export type Tool = {
+  command: keyof typeof searches;
+  install: Record<string, string>;
+  result: (line: string) => Result | undefined;
+};
+
+type RgMatch = {
+  type: string;
+  data: {
+    path: { text?: string };
+    lines: { text?: string };
+    line_number: number;
+    submatches: { start: number; end: number }[];
+  };
+};
+
+/* rg's `match` events; its columns count bytes, the editor's count characters. Non-UTF-8 paths and lines come as
+   base64 `bytes`, and are left out. */
+function rgResult(line: string): Result | undefined {
+  const { type, data }: RgMatch = JSON.parse(line);
+  if (type !== "match" || data.path.text === undefined || data.lines.text === undefined) return;
+  const bytes = new TextEncoder().encode(data.lines.text);
+  const characters = (byte: number) => new TextDecoder().decode(bytes.slice(0, byte)).length;
+  const marks = data.submatches.map(({ start, end }): [number, number] => [characters(start), characters(end)]);
+  return {
+    path: data.path.text,
+    line: data.line_number,
+    column: marks[0]![0] + 1,
+    text: data.lines.text.trimEnd(),
+    marks,
+  };
+}
+
+type AstGrepMatch = {
+  file: string;
+  lines: string;
+  range: { start: { line: number; column: number }; end: { line: number; column: number } };
+};
+
+/* ast-grep's matches: lines and columns from 0, columns in characters; the row shows the first line. */
+function astGrepResult(line: string): Result {
+  const { file, lines, range }: AstGrepMatch = JSON.parse(line);
+  const text = lines.split("\n")[0]!.trimEnd();
+  const { start, end } = range;
+  const marks: [number, number][] = [[start.column, end.line === start.line ? end.column : text.length]];
+  return { path: file.replaceAll("\\", "/"), line: start.line + 1, column: start.column + 1, text, marks };
+}
+
+const filesTool: Tool = {
+  command: "call_fd_fzf",
+  install: { fd: "winget install sharkdp.fd", fzf: "winget install junegunn.fzf" },
+  result: (line) => ({ path: line }),
+};
+
+/** `tool`: what runs the search, none for In file's own; `options`: the toggles it takes. */
+export type Mode = { name: string; keys: string; placeholder: string; options: (keyof Options)[]; tool?: Tool };
+const allOptions: (keyof Options)[] = ["matchCase", "wholeWord", "regex"];
+export const modes: Mode[] = [
+  { name: "In file", keys: "Ctrl+F", placeholder: "Search the file", options: allOptions },
+  {
+    name: "Files",
+    keys: "Shift Shift, Ctrl+Alt+F",
+    placeholder: "Find a file",
+    options: ["matchCase"],
+    tool: filesTool,
+  },
+  {
+    name: "In files",
+    keys: "Shift Shift Tab, Ctrl+Shift+F",
+    placeholder: "Search the text",
+    options: allOptions,
+    tool: { command: "call_rg", install: { rg: "winget install BurntSushi.ripgrep.MSVC" }, result: rgResult },
+  },
+  {
+    name: "Structure",
+    keys: "Shift Shift Tab Tab",
+    placeholder: "Search the code's structure",
+    options: [],
+    tool: {
+      command: "call_ast_grep",
+      install: { "ast-grep": "winget install ast-grep.ast-grep" },
+      result: astGrepResult,
+    },
+  },
+];
+const [IN_FILE, FILES, IN_FILES] = [0, 1, 2];
+const programs = modes.flatMap((mode) => Object.keys(mode.tool?.install ?? {}));
+const missingPrograms = (tool?: Tool, onPath?: string[]) =>
+  tool && onPath ? Object.keys(tool.install).filter((program) => !onPath.includes(program)) : [];
+const RESULTS_KEPT = 200;
+const optionButtons: [keyof Options, string, string, string][] = [
+  ["matchCase", "Aa", "Match case", "C"],
+  ["wholeWord", "W", "Whole word", "W"],
+  ["regex", ".*", "Regex", "R"],
+];
+
+// PowerShell's quoting, the default shell: single quotes, a quote inside doubled.
+const quoted = (argument: string) => (/^[\w./:=-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "''")}'`);
+const commandLine = (pipeline: string[][]) => pipeline.map((argv) => argv.map(quoted).join(" ")).join(" | ");
+
+/* An edited command line as PowerShell splits it: spaces between arguments, `|` between commands, an argument's
+   parts in single quotes (a quote inside doubled), double quotes (taken as they are) or bare. */
+function splitCommandLine(line: string) {
+  const pipeline: string[][] = [[]];
+  let argument: string | undefined;
+  const end = () => {
+    if (argument !== undefined) pipeline.at(-1)!.push(argument);
+    argument = undefined;
+  };
+  for (const [part, space, pipe, single, double] of line.matchAll(
+    /(\s+)|(\|)|'((?:[^']|'')*)'?|"([^"]*)"?|[^\s|'"]+/g,
+  )) {
+    if (space || pipe) end();
+    else argument = (argument ?? "") + (single?.replaceAll("''", "'") ?? double ?? part);
+    if (pipe) pipeline.push([]);
+  }
+  end();
+  return pipeline;
+}
+
+/* What to install for `tool`'s `missing` programs. */
+function Install({ tool, missing }: { tool: Tool; missing: string[] }) {
+  return (
+    <div class="install">
+      Not on PATH: {missing.join(", ")}. To install:
+      {missing.map((program) => (
+        <code key={program}>{tool.install[program]}</code>
+      ))}
+    </div>
+  );
+}
+
+/* `tool`'s search for `query`: the pipeline Rust runs for it, the results and error lines, with the output lines the
+   tool can't read; a new search kills the previous run, and so does the RESULTS_KEPT-th result. The pipeline stays
+   shown until the next one starts. */
+function useRun(cwd: string, tool: Tool, options: Options, query?: string) {
+  const [pipeline, setPipeline] = useState<string[][]>();
+  const [results, setResults] = useState<Result[]>([]);
+  const [errors, setErrors] = useState<string[]>([]);
+  useEffect(() => {
+    setResults([]);
+    setErrors([]);
+    if (query === undefined) return setPipeline(undefined);
+    let [done, replaced] = [false, false];
+    const kept: Result[] = [];
+    const stop = () => {
+      if (done) return;
+      done = true;
+      void started.then(({ id }) => kill(id));
+    };
+    const started = searches[tool.command](cwd, query, options, (event) => {
+      if (done) return;
+      if (event.kind === "exit") {
+        done = true;
+        return;
+      }
+      const unread = () => setErrors((all) => [...all, event.line]);
+      if (event.kind === "stderr") unread();
+      else {
+        let result: Result | undefined;
+        try {
+          result = tool.result(event.line);
+        } catch {
+          return unread();
+        }
+        if (!result) return;
+        kept.push(result);
+        setResults([...kept]);
+        if (kept.length === RESULTS_KEPT) stop();
+      }
+    });
+    started.then(
+      (run) => replaced || setPipeline(run.pipeline),
+      (error) => {
+        done = true;
+        setErrors([String(error)]);
+      },
+    );
+    return () => {
+      replaced = true;
+      stop();
+    };
+  }, [cwd, tool, options, query]);
+  return { pipeline, results, errors };
+}
+
+type Range = { from: number; to: number };
+
+/* In file's own search: the query as the options read it, an invalid regex matching nothing. */
+function findMatches(doc: Text, query: string, { matchCase, wholeWord, regex }: Options) {
+  if (!query) return [];
+  let pattern: RegExp;
+  try {
+    const source = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    pattern = new RegExp(wholeWord ? `\\b(?:${source})\\b` : source, matchCase ? "g" : "gi");
+  } catch {
+    return [];
+  }
+  const ranges: Range[] = [];
+  for (const match of doc.toString().matchAll(pattern)) {
+    if (match[0] === "") continue;
+    ranges.push({ from: match.index, to: match.index + match[0].length });
+    if (ranges.length === RESULTS_KEPT) break;
+  }
+  return ranges;
+}
+
+/* A match's row: its first line, the match marked up to the line's end. */
+function resultOf(doc: Text, path: string, { from, to }: Range): Result {
+  const line = doc.lineAt(from);
+  const [start, end] = [from - line.from, Math.min(to, line.to) - line.from];
+  return { path, line: line.number, column: start + 1, text: line.text, marks: [[start, end]] };
+}
+
+type BarProps = {
+  mode: Mode;
+  hasFile: boolean;
+  onPath?: string[];
+  query: string;
+  options: Options;
+  /** In file's "3 / 12". */
+  count?: string;
+  /** The bar has the focus and the pane is open: the command line and the radios show. */
+  open: boolean;
+  /** The command line, the run's or the user's; none before the first run (it can't be edited then). */
+  command?: string;
+  /** The edited command line isn't one the mode runs: the query field greys out, nothing runs. */
+  unsupported: boolean;
+  input?: Ref<HTMLInputElement>;
+  onQuery: (query: string) => void;
+  onCommand: (line: string) => void;
+  onKeyDown: (event: KeyboardEvent) => void;
+  onFocus: () => void;
+  onBlur: () => void;
+  onMode: (index: number) => void;
+  onOption: (option: keyof Options) => void;
+};
+
+/* The query field and the command line keep the focus and the keys: the buttons don't take it. */
+export function Bar(props: BarProps) {
+  const { mode, hasFile, onPath, query, options, count, open, command, unsupported, input, ...on } = props;
+  const keepFocus = (event: MouseEvent) => event.preventDefault();
+  // Focus moving between the two fields keeps the bar open.
+  const onBlur = (event: FocusEvent) =>
+    (event.relatedTarget as Element | null)?.matches(".command-line, .search-bar input") || on.onBlur();
+  return (
+    <>
+      {open && mode.tool && missingPrograms(mode.tool, onPath).length === 0 && (
+        <input
+          class="command-line"
+          aria-label="Command line"
+          title="The flags the mode shows, in any order. Ctrl+Enter: write it into the shell"
+          spellcheck={false}
+          value={command ?? ""}
+          readOnly={command === undefined}
+          aria-invalid={unsupported}
+          onInput={(event) => on.onCommand(event.currentTarget.value)}
+          onKeyDown={on.onKeyDown}
+          onFocus={on.onFocus}
+          onBlur={onBlur}
+        />
+      )}
+      <div class="search-bar">
+        <input
+          ref={input}
+          class={unsupported ? "unsupported" : undefined}
+          value={query}
+          placeholder={mode.placeholder}
+          aria-label="Search"
+          onInput={(event) => on.onQuery(event.currentTarget.value)}
+          onKeyDown={on.onKeyDown}
+          onFocus={on.onFocus}
+          onBlur={onBlur}
+        />
+        {count && <span class="count">{count}</span>}
+        {optionButtons.map(([option, label, name, key]) => (
+          <button
+            key={option}
+            class="option"
+            tabIndex={-1}
+            aria-label={name}
+            title={`${name} (Alt+${key})`}
+            aria-pressed={options[option]}
+            disabled={!mode.options.includes(option)}
+            onMouseDown={keepFocus}
+            onClick={() => on.onOption(option)}
+          >
+            {label}
+          </button>
+        ))}
+        {open && (
+          <div class="modes" role="tablist" aria-label="Search in">
+            {modes.map((each, index) => (
+              <button
+                key={each.name}
+                role="tab"
+                tabIndex={-1}
+                title={platformKeys(each.keys)}
+                aria-selected={each === mode}
+                disabled={index === IN_FILE && !hasFile}
+                class={missingPrograms(each.tool, onPath).length > 0 ? "missing" : undefined}
+                onMouseDown={keepFocus}
+                onClick={() => on.onMode(index)}
+              >
+                {each.name}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+type SearchProps = {
+  cwd: string;
+  /** The project is on screen: the window-wide keys are its. */
+  active: boolean;
+  /** The open file, absolute; "" for none. */
+  path: string;
+  /** A move to a place in a file: opening one closes the search. */
+  goTo?: object;
+  view?: EditorView;
+  /** Why the last file closed. */
+  error: string;
+  /** Each changed path's git status letter: the tree colours its rows by it. */
+  statuses: Map<string, string>;
+  onOpen: (path: string, at?: At) => void;
+  /** The editor. */
+  children: ComponentChildren;
+};
+
+/* Double Shift and Ctrl+Alt+F search Files, Ctrl+Shift+F In files, from anywhere in the window; Ctrl+F In file, from
+   the editing pane. A selection fills the query. With no file open it searches Files, and Esc clears the query. */
+export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen, children }: SearchProps) {
+  const [query, setQuery] = useState("");
+  const [modeIndex, setModeIndex] = useRemembered(`search-mode:${cwd}`, FILES, (index) =>
+    modes[index] ? index : FILES,
+  );
+  const [options, setOptions] = useState<Options>({ matchCase: false, wholeWord: false, regex: false });
+  const [searching, setSearching] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [selected, setSelected] = useState<Selection>();
+  const [expanded, setExpanded] = useRemembered<string[]>(`files-expanded:${cwd}`, []);
+  const [onPath, setOnPath] = useState<string[]>();
+  const [searched, setSearched] = useState<string[]>([]);
+  // The command line as the user edits it; the run's again once the query, an option or the mode changes.
+  const [edited, setEdited] = useState<{ line: string; unsupported: boolean }>();
+  const input = useRef<HTMLInputElement>(null);
+  const rows = useRef<HTMLElement>(null);
+  // Where the editor was when the search opened, for Esc.
+  const before = useRef<{ selection: EditorSelection; scrollTop: number }>();
+  const shown = searching || !path;
+  const mode = modes[modeIndex === IN_FILE && !view ? FILES : modeIndex]!;
+  const inFile = shown && mode === modes[IN_FILE];
+  const missing = missingPrograms(mode.tool, onPath);
+  const ready = shown && query !== "" && onPath !== undefined && missing.length === 0 && !edited?.unsupported;
+  const run = useRun(cwd, mode.tool ?? filesTool, options, ready && mode.tool ? query : undefined);
+  const command = edited?.line ?? (run.pipeline && commandLine(run.pipeline));
+  const relative = (absolute: string) => absolute.slice(cwd.length + 1).replaceAll("\\", "/");
+  const found = useMemo(() => {
+    if (!inFile || !view) return { ranges: [], results: [] };
+    const ranges = findMatches(view.state.doc, query, options);
+    return { ranges, results: ranges.map((range) => resultOf(view.state.doc, relative(path), range)) };
+  }, [inFile, view, query, options]);
+  const results = inFile ? found.results : run.results;
+
+  const start = () => {
+    if (!shown && view) before.current = { selection: view.state.selection, scrollTop: view.scrollDOM.scrollTop };
+    setSearching(true);
+  };
+  const openSearch = (index: number) => {
+    const main = view?.state.selection.main;
+    const picked = main && view!.state.sliceDoc(main.from, main.to);
+    if (picked && !picked.includes("\n")) {
+      editQuery(picked);
+      input.current!.value = picked;
+    }
+    start();
+    setModeIndex(index);
+    input.current!.focus();
+    input.current!.select();
+  };
+  const cancel = () => {
+    if (!path) return editQuery("");
+    if (inFile && before.current) {
+      view!.dispatch({ selection: before.current.selection });
+      view!.scrollDOM.scrollTop = before.current.scrollTop;
+    }
+    setSearching(false);
+  };
+  const select = (selection: Selection) => {
+    setSelected(selection);
+    if (!inFile || !selection.at) return;
+    const line = view!.state.doc.line(selection.at.line);
+    const from = line.from + selection.at.column - 1;
+    view!.dispatch({
+      selection: { anchor: from, head: from + selection.at.length },
+      effects: EditorView.scrollIntoView(from, { y: "center" }),
+    });
+  };
+  // Closes first, so the editor is shown when it scrolls to the place; a file's row opens at its first match.
+  const openRow = (selection: Selection) => {
+    setSearching(false);
+    const first = results.find((result) => result.path === selection.path && result.line !== undefined);
+    if (!inFile) onOpen(`${cwd}/${selection.path}`, selection.at ?? (first && selectionOf(first).at));
+  };
+  const toggle = (folder: string) => query || setExpanded((all) => toggled(all, folder));
+  const show = (absolute: string) => {
+    const parts = relative(absolute).split("/");
+    const folders = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
+    setExpanded((all) => [...new Set([...all, ...folders])]);
+    setSelected(selectionOf({ path: parts.join("/") }));
+  };
+
+  useBinding(active, { keys: "Shift Shift", where: "anywhere", name: "Search files", action: () => openSearch(FILES) });
+  useBinding(active, {
+    keys: "Ctrl+Alt+KeyF",
+    where: "anywhere",
+    name: "Search files",
+    action: () => openSearch(FILES),
+  });
+  useBinding(active, {
+    keys: "Ctrl+Shift+KeyF",
+    where: "anywhere",
+    name: "Search in files",
+    action: () => openSearch(IN_FILES),
+  });
+  useBinding(active, {
+    keys: "Ctrl+KeyF",
+    where: "editing",
+    name: "Search in the file",
+    action: () => view && openSearch(IN_FILE),
+  });
+  useEffect(() => void programs_on_path(programs).then(setOnPath), []);
+  useEffect(() => void searched_folders(cwd).then(setSearched), [cwd]);
+  useEffect(() => setSearching(false), [path, goTo]);
+  useEffect(() => setEdited(undefined), [mode, shown]);
+  useEffect(() => {
+    if (path) show(path);
+  }, [path]);
+  // An editor arriving (its file read) takes the keys, but not from a shell: a restored one took them back.
+  useLayoutEffect(() => {
+    if (shown) input.current!.focus();
+    else if (!document.activeElement?.closest(".xterm")) view?.focus();
+  }, [shown, view]);
+  const firstKey = results[0] && selectionOf(results[0]).key;
+  useEffect(() => {
+    if (results[0] && !inFile) setSelected(selectionOf(results[0]));
+  }, [firstKey]);
+  // Before the paint, so a key right after the query steps from the new first match.
+  useLayoutEffect(() => {
+    if (!inFile) return;
+    const from = before.current?.selection.main.from ?? 0;
+    const index = Math.max(
+      0,
+      found.ranges.findIndex((range) => range.from >= from),
+    );
+    if (found.results[index]) select(selectionOf(found.results[index]));
+  }, [found]);
+  useEffect(() => view?.dispatch({ effects: setSearchMatches.of(found.ranges) }), [view, found]);
+
+  const stepTo = (step: number) => {
+    const all = [...rows.current!.querySelectorAll<HTMLElement>("[data-key]")];
+    const index = all.findIndex((row) => row.dataset.key === selected?.key);
+    const next = all[Math.min(Math.max(index + step, 0), all.length - 1)];
+    if (!next) return;
+    select(rowSelection(next));
+    next.scrollIntoView({ block: "nearest" });
+  };
+  const cycle = (step: number) => {
+    let index = modes.indexOf(mode);
+    do index = (index + step + modes.length) % modes.length;
+    while (index === IN_FILE && !view);
+    setModeIndex(index);
+  };
+  const toggleOption = (option: keyof Options) => {
+    setEdited(undefined);
+    setOptions((all) => ({ ...all, [option]: !all[option] }));
+  };
+  const editQuery = (text: string) => {
+    setEdited(undefined);
+    setQuery(text);
+  };
+  // Rust reads the line back into the query and the mode's options; the last answer to the last line counts.
+  const editing = useRef("");
+  const editCommand = (line: string) => {
+    editing.current = line;
+    setEdited((before) => ({ line, unsupported: before?.unsupported ?? false }));
+    void read_search_command_line(mode.tool!.command, splitCommandLine(line)).then((values) => {
+      if (editing.current !== line) return;
+      setEdited({ line, unsupported: !values });
+      if (!values) return;
+      setQuery(values.query);
+      setOptions((all) => ({ ...all, ...Object.fromEntries(mode.options.map((option) => [option, values[option]])) }));
+    });
+  };
+  // Into the shell shown in the utility pane, without Enter: the user runs it there.
+  const writeToShell = () => {
+    const shell = input.current!.closest(".panes")?.querySelector<HTMLElement>(".layer[data-shell]:not([hidden])");
+    if (!command || !shell?.dataset.shell) return;
+    void write_terminal(shell.dataset.shell, command);
+    shell.querySelector("textarea")?.focus();
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    const foldingFrom = { ArrowRight: "false", ArrowLeft: "true" }[event.key];
+    const folderOpen = rows.current?.querySelector(`[aria-current="true"]`)?.getAttribute("aria-expanded");
+    const option = event.altKey ? optionButtons.find(([, , , key]) => event.code === `Key${key}`)?.[0] : undefined;
+    if (event.key === "Tab") cycle(event.shiftKey ? -1 : 1);
+    else if (event.key === "Enter" && commandKey(event)) writeToShell();
+    else if (event.key === "Escape") cancel();
+    else if (!shown) return;
+    else if (step) stepTo(step);
+    else if (event.key === "Enter" && inFile) setSearching(false);
+    else if (event.key === "Enter" && selected) {
+      if (selected.folder) toggle(selected.path);
+      else openRow(selected);
+    } else if (foldingFrom && foldingFrom === folderOpen && !query) toggle(selected!.path);
+    else if (option && mode.options.includes(option)) toggleOption(option);
+    else return;
+    event.preventDefault();
+  };
+
+  const toggleSearched = (folder: string) =>
+    set_searched(cwd, folder, !searched.includes(folder)).then(() => setSearched((all) => toggled(all, folder)));
+  const tree = {
+    cwd,
+    expanded,
+    selected: selected?.key,
+    select,
+    toggle,
+    onOpen: openRow,
+    searched,
+    toggleSearched,
+    statuses,
+  };
+  const index = results.findIndex((result) => selectionOf(result).key === selected?.key);
+  return (
+    <div class={inFile ? "layer search-pane in-file" : "layer search-pane"}>
+      <div class="layer" hidden={shown && !inFile} onFocusIn={() => setSearching(false)}>
+        {children}
+      </div>
+      {shown &&
+        !inFile &&
+        (selected && !selected.folder ? (
+          <Preview cwd={cwd} path={`${cwd}/${selected.path}`} at={selected.at} onOpen={() => openRow(selected)} />
+        ) : (
+          <div class="preview" />
+        ))}
+      {shown && error && <p class="section-note problem">{error}</p>}
+      {shown && (
+        <section class="search-tree" ref={rows} aria-label="Results">
+          {mode.tool && missing.length > 0 ? (
+            <Install tool={mode.tool} missing={missing} />
+          ) : inFile ? (
+            results.map((result) => (
+              <LineRow key={`${result.line}:${result.column}`} result={result} depth={0} tree={tree} />
+            ))
+          ) : !query ? (
+            <Folder path="" depth={0} tree={tree} ignored={false} />
+          ) : (
+            <Matches folder={matchedTree(results)} path="" depth={0} tree={tree} />
+          )}
+          {query && results.length === RESULTS_KEPT && (
+            <p class="section-note">The first {RESULTS_KEPT} only: narrow the search for the rest.</p>
+          )}
+          {run.errors.length > 0 && <pre class="errors">{run.errors.join("\n")}</pre>}
+        </section>
+      )}
+      <Bar
+        mode={mode}
+        hasFile={!!view}
+        onPath={onPath}
+        query={query}
+        options={options}
+        count={
+          inFile && query
+            ? results.length
+              ? `${index + 1} / ${results.length}${results.length === RESULTS_KEPT ? "+" : ""}`
+              : "No results"
+            : undefined
+        }
+        open={focused && shown}
+        command={command}
+        unsupported={!!edited?.unsupported}
+        input={input}
+        onQuery={editQuery}
+        onCommand={editCommand}
+        onKeyDown={onKeyDown}
+        onFocus={() => {
+          setFocused(true);
+          start();
+        }}
+        onBlur={() => setFocused(false)}
+        onMode={setModeIndex}
+        onOption={toggleOption}
+      />
+    </div>
+  );
+}

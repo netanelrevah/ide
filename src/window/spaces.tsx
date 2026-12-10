@@ -1,0 +1,306 @@
+/* The sidebar's Spaces (.plans/done/spaces-sidebar.md): the window's projects, each with the worktrees the user opened
+   (herdr's way: git lists more, they wait in the project's "+" menu), and the shown project's shells under their
+   checkouts. */
+import { Fragment } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { coalesce, parseWorktrees, type Worktree } from "../git/git";
+import { git } from "../git/git-output";
+import { answerYesOnEnter, ask } from "../ask";
+import { call_git_worktree_add, call_git_worktree_list, call_git_worktree_remove } from "../ipc/git";
+import { onGitChanged } from "../ipc/watcher";
+import { badge, icon, techOf } from "../panel/panel";
+import { StatusDot } from "../utility/program-status";
+import type { Shells } from "../utility/utility";
+import { dragProject, type MoveProject, name, slashed, type Statuses, type Tab } from "./topbar";
+
+// localStorage, per project, so the opened ones go along when the project moves to another window.
+const openedKey = (cwd: string) => `opened-worktrees:${cwd}`;
+const readOpened = (cwd: string): string[] => JSON.parse(localStorage.getItem(openedKey(cwd)) ?? "[]");
+const worktreeName = (w: Worktree) => w.branch ?? w.head.slice(0, 7);
+const branchIcon = icon(
+  "M5 2.5v7M5 9.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3M11 3a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3M11 6c0 3-6 2-6 3.5",
+);
+const shellIcon = icon("M2.5 4l3.5 4-3.5 4M8 12h5.5");
+
+/* Asks for a new branch until git takes it, git's error under the name; its checkout in a folder beside the project's,
+   `<project>-worktrees/<branch>` (git makes the folder). Resolves to its path, undefined on No. */
+function createWorktree(cwd: string, branch = "", error = ""): Promise<string | undefined> {
+  return ask(
+    "New worktree",
+    <>
+      A new branch from HEAD, checked out in <code>{name(cwd)}-worktrees</code>.
+      <input
+        type="text"
+        aria-label="Branch"
+        placeholder="Branch"
+        value={branch}
+        autofocus
+        onInput={(e) => (branch = e.currentTarget.value.trim())}
+        onKeyDown={answerYesOnEnter}
+      />
+      {error && <span class="question-error">{error}</span>}
+    </>,
+  ).then((yes) => {
+    if (!yes || !branch) return undefined;
+    const path = `${slashed(cwd)}-worktrees/${branch.replaceAll("/", "-")}`;
+    return git(cwd, call_git_worktree_add(path, branch)).then(
+      () => path,
+      (e: Error) => createWorktree(cwd, branch, e.message),
+    );
+  });
+}
+
+/* Asks, then removes the checkout at `path`; git refuses one with changes, so its error asks again to force it.
+   Resolves true once it's gone. */
+const removeWorktree = (cwd: string, path: string) =>
+  ask(
+    "Remove the worktree",
+    <>
+      Delete <code>{path}</code>? Its branch stays.
+    </>,
+  ).then(
+    (yes) =>
+      yes &&
+      git(cwd, call_git_worktree_remove(path, false)).then(
+        () => true,
+        (e: Error) =>
+          ask(
+            "Remove it anyway",
+            <>
+              {e.message}
+              <br />
+              Remove it with its changes, losing them?
+            </>,
+          ).then(
+            (force) =>
+              force &&
+              git(cwd, call_git_worktree_remove(path, true)).then(
+                () => true,
+                () => false,
+              ),
+          ),
+      ),
+  );
+
+export type Worktrees = ReturnType<typeof useWorktrees>;
+
+/* The window's projects' worktrees, listed once for all the panes' sidebars: per project, git's other checkouts
+   (`of(cwd).opened` the user opened, `.closed` the rest). An opened one git stops listing (removed, its folder
+   deleted) is forgotten. Re-listed when git's view changes; outside a repository, none. */
+export function useWorktrees(cwds: string[]) {
+  const [listed, setListed] = useState<Record<string, Worktree[]>>({});
+  const [opened, setOpened] = useState<Record<string, string[]>>({});
+  const setOpenedOf = (cwd: string, paths: string[]) => {
+    localStorage.setItem(openedKey(cwd), JSON.stringify(paths));
+    setOpened((all) => ({ ...all, [cwd]: paths }));
+  };
+  useEffect(() => {
+    const stops = cwds.map((cwd) => {
+      const refresh = coalesce(() =>
+        git(cwd, call_git_worktree_list).then(
+          (lines) => {
+            const worktrees = parseWorktrees(lines);
+            setListed((all) => ({ ...all, [cwd]: worktrees }));
+            setOpenedOf(
+              cwd,
+              readOpened(cwd).filter((path) => worktrees.some((w) => w.path === path)),
+            );
+          },
+          () => setListed((all) => ({ ...all, [cwd]: [] })),
+        ),
+      );
+      refresh();
+      return onGitChanged(cwd, refresh);
+    });
+    return () => {
+      for (const stop of stops) stop();
+    };
+  }, [cwds]);
+  return {
+    // `running`: checkouts with shells, shown as opened ones; `gone` those of them git no longer lists (removed under
+    // a running shell, as Linux allows).
+    of: (cwd: string, running: string[] = []) => {
+      const main = slashed(cwd).toLowerCase();
+      const others = (listed[cwd] ?? []).filter((w) => w.path.toLowerCase() !== main);
+      const isOpened = (w: Worktree) => [...(opened[cwd] ?? []), ...running].includes(w.path);
+      const gone = running.filter((path) => path !== cwd && !others.some((w) => w.path === path));
+      const repository = (listed[cwd] ?? []).length > 0;
+      return { opened: others.filter(isOpened), closed: others.filter((w) => !isOpened(w)), gone, repository };
+    },
+    open: (cwd: string, path: string) => setOpenedOf(cwd, [...readOpened(cwd), path]),
+    forget: (cwd: string, path: string) =>
+      setOpenedOf(
+        cwd,
+        readOpened(cwd).filter((p) => p !== path),
+      ),
+  };
+}
+
+/* The window's projects, each with its opened worktrees under it; a click switches, a worktree's makes it the editor's
+   checkout (the project's row, its folder), the current project's marked. The pane's own project (`shells.cwd`) lists
+   every checkout's shells under it: worktrees are parallel work on one repository, so they all show at once, any of
+   them a click away. A checkout's row, hovered, starts a shell there; the project's branch lists its other worktrees
+   to open and "New worktree…"; × on one forgets it (the worktree stays), the bin removes it, neither while it has
+   shells. */
+export function ProjectList({
+  tabs,
+  statuses,
+  current,
+  worktrees,
+  shells,
+  checkouts,
+  onCheckout,
+  onMove,
+}: {
+  tabs: Tab[];
+  statuses: Statuses;
+  current: string;
+  worktrees: Worktrees;
+  shells: Shells;
+  /** Each project's editor checkout. */
+  checkouts: Record<string, string>;
+  onCheckout: (cwd: string, checkout: string) => void;
+  onMove: MoveProject;
+}) {
+  const menu = useRef<HTMLDivElement>(null);
+  const [menuFor, setMenuFor] = useState("");
+  const worktreesOf = (cwd: string) => worktrees.of(cwd, cwd === shells.cwd ? shells.checkouts : []);
+  const newShell = (checkout: string, label: string) => (
+    <button
+      class="sidebar-add"
+      aria-label={`New shell in ${label}`}
+      title="New shell"
+      onClick={() => shells.add(checkout)}
+    >
+      {shellIcon}
+    </button>
+  );
+  return (
+    <section class="sidebar-section" aria-label="Projects">
+      {tabs.map((t) => {
+        const { opened, gone, repository } = worktreesOf(t.cwd);
+        const rows = [
+          ...opened.map((w) => ({ path: w.path, label: worktreeName(w), gone: false })),
+          ...gone.map((path) => ({ path, label: name(path), gone: true })),
+        ];
+        const own = t.cwd === shells.cwd;
+        const marked = (checkout: string) => (t.cwd === current && checkouts[t.cwd] === checkout ? "page" : undefined);
+        return (
+          <Fragment key={t.cwd}>
+            <div class={t.cwd === menuFor ? "sidebar-project-row menu-open" : "sidebar-project-row"}>
+              <button
+                class="sidebar-row sidebar-project"
+                aria-current={marked(t.cwd)}
+                onClick={() => onCheckout(t.cwd, t.cwd)}
+                onPointerDown={(e) => dragProject(e, t.cwd, onMove)}
+              >
+                <span class="badge">{badge(techOf(t.project))}</span>
+                <span class="name">{name(t.cwd)}</span>
+                <StatusDot status={statuses[t.cwd]} />
+              </button>
+              {own && newShell(t.cwd, name(t.cwd))}
+              {repository && (
+                <button
+                  class="sidebar-add"
+                  aria-label={`Open a worktree of ${name(t.cwd)}`}
+                  title="Open or create a worktree"
+                  onClick={() => {
+                    setMenuFor(t.cwd);
+                    menu.current!.showPopover();
+                  }}
+                >
+                  {branchIcon}
+                </button>
+              )}
+            </div>
+            {own && <div class="sidebar-checkout">{shells.of(t.cwd, name(t.cwd))}</div>}
+            {rows.map((w) => (
+              <Fragment key={w.path}>
+                <div class="sidebar-worktree-row">
+                  <button
+                    class="sidebar-row sidebar-worktree"
+                    title={w.gone ? `${w.path}: git no longer lists it` : w.path}
+                    aria-current={marked(w.path)}
+                    aria-disabled={w.gone || undefined}
+                    onClick={() => !w.gone && onCheckout(t.cwd, w.path)}
+                  >
+                    {w.gone ? (
+                      <span role="img" aria-label="Gone">
+                        {icon("M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M3.4 3.4l9.2 9.2")}
+                      </span>
+                    ) : (
+                      branchIcon
+                    )}
+                    <span class="name">{w.label}</span>
+                  </button>
+                  {own && !w.gone && newShell(w.path, w.label)}
+                  {!shells.checkouts.includes(w.path) && (
+                    <>
+                      <button
+                        class="sidebar-close"
+                        aria-label={`Remove ${w.label}`}
+                        title="Remove the worktree (git worktree remove)"
+                        onClick={() =>
+                          removeWorktree(t.cwd, w.path).then((removed) => {
+                            if (!removed) return;
+                            worktrees.forget(t.cwd, w.path);
+                            if (checkouts[t.cwd] === w.path) onCheckout(t.cwd, t.cwd);
+                          })
+                        }
+                      >
+                        {icon("M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5")}
+                      </button>
+                      <button
+                        class="sidebar-close"
+                        aria-label={`Close ${w.label}`}
+                        title="Close (the worktree stays)"
+                        onClick={() => worktrees.forget(t.cwd, w.path)}
+                      >
+                        ×
+                      </button>
+                    </>
+                  )}
+                </div>
+                {own && <div class="sidebar-checkout">{shells.of(w.path, w.label)}</div>}
+              </Fragment>
+            ))}
+          </Fragment>
+        );
+      })}
+      <div
+        class="menu worktree-menu"
+        popover="auto"
+        ref={menu}
+        role="menu"
+        aria-label="Worktrees"
+        onToggle={(e) => e.newState === "closed" && setMenuFor("")}
+      >
+        {worktreesOf(menuFor).closed.map((w) => (
+          <button
+            key={w.path}
+            class="menu-item"
+            role="menuitem"
+            title={w.path}
+            onClick={() => {
+              menu.current!.hidePopover();
+              worktrees.open(menuFor, w.path);
+            }}
+          >
+            {worktreeName(w)}
+          </button>
+        ))}
+        <button
+          class="menu-item"
+          role="menuitem"
+          onClick={() => {
+            const cwd = menuFor;
+            menu.current!.hidePopover();
+            createWorktree(cwd).then((path) => path && worktrees.open(cwd, path));
+          }}
+        >
+          New worktree…
+        </button>
+      </div>
+    </section>
+  );
+}

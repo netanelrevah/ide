@@ -1,0 +1,78 @@
+use super::*;
+
+#[test]
+fn reads_inside_refuses_outside() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    assert!(read(root, Path::new("Cargo.toml")).unwrap().contains("[package]"));
+    assert!(read(root, &root.join("src/main.rs")).is_ok());
+    assert_eq!(
+        inside(root, Path::new("../package.json")).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
+fn writes_inside_refuses_outside() {
+    let root = std::env::temp_dir().join("ide-files-write");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "").unwrap();
+    write(&root, Path::new("a.txt"), "saved\r\n", None).unwrap();
+    assert_eq!(read(&root, Path::new("a.txt")).unwrap(), "saved\r\n");
+    assert_eq!(
+        write(&root, Path::new(".."), "x", None).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
+fn writes_only_over_what_was_read() {
+    let root = std::env::temp_dir().join("ide-files-expected");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "changed on disk").unwrap();
+    assert!(write(&root, Path::new("a.txt"), "mine", Some("as read")).is_err());
+    assert_eq!(read(&root, Path::new("a.txt")).unwrap(), "changed on disk");
+    write(&root, Path::new("a.txt"), "mine", Some("changed on disk")).unwrap();
+    assert_eq!(read(&root, Path::new("a.txt")).unwrap(), "mine");
+}
+
+#[test]
+fn missing_keeps_only_paths_that_are_not_files_inside() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let paths = ["Cargo.toml", "src", "gone.rs", "../package.json"]
+        .map(String::from)
+        .to_vec();
+    assert_eq!(missing(root, paths), ["src", "gone.rs", "../package.json"]);
+}
+
+#[test]
+fn searched_folders_are_ignore_lines_the_file_kept_out_of_git() {
+    let root = std::env::temp_dir().join("ide-files-searched");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join(".git/info")).unwrap();
+    std::fs::create_dir_all(root.join(".tasks")).unwrap();
+    std::fs::create_dir_all(root.join(".plans")).unwrap();
+    set_searched(&root, ".tasks", true).unwrap();
+    set_searched(&root, ".plans", true).unwrap();
+    set_searched(&root, ".tasks", false).unwrap();
+    assert_eq!(searched(&root), [".plans"]);
+    assert_eq!(
+        std::fs::read_to_string(root.join(".git/info/exclude")).unwrap(),
+        "\n/.ignore\n"
+    );
+    assert!(set_searched(&root, "gone", true).is_err());
+    assert!(set_searched(&root, ".tasks/\n*", true).is_err());
+}
+
+#[test]
+fn lists_folders_first_inside_refuses_outside() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let entries = list(root, Path::new("")).unwrap();
+    let first_file = entries.iter().position(|(_, folder)| !folder).unwrap();
+    assert!(entries[..first_file].contains(&("src".into(), true)));
+    assert!(entries[first_file..].iter().all(|(_, folder)| !folder));
+    assert!(entries.contains(&("Cargo.toml".into(), false)));
+    assert_eq!(
+        list(root, Path::new("..")).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+}

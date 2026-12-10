@@ -1,0 +1,292 @@
+.section-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  margin: 0;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--bg-section);
+  font: 600 11px / 16px var(--font-sans);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-strong);
+
+  & .icon {
+    width: 13px;
+    height: 13px;
+  }
+  & .detail {
+    font: 11px var(--font-mono);
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text-dim);
+  }
+  & button {
+    margin-inline-start: auto;
+    height: 20px;
+    padding: 0 8px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-5);
+    background: none;
+    color: var(--text);
+    font: 11px var(--font-sans);
+    text-transform: none;
+    letter-spacing: 0;
+    cursor: pointer;
+
+    &:hover,
+    &[aria-pressed="true"] {
+      background: var(--bg-control-hover);
+    }
+    &:has(> .icon) {
+      padding: 0 3px;
+    }
+    & + button {
+      margin-inline-start: 0;
+    }
+    &:disabled {
+      opacity: 0.4;
+      cursor: default;
+      background: none;
+    }
+  }
+}
+.context-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+
+  & + .context-section {
+    border-top: 1px solid var(--border-strong);
+  }
+}
+.caret-box {
+  position: fixed;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: min(480px, calc(100vw - 32px));
+  max-height: min(380px, calc(100vh - 24px));
+  overflow: hidden;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-8);
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-menu);
+}
+.section-body {
+  flex: 1;
+  overflow-y: auto;
+}
+.section-note {
+  margin: 8px 14px;
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: pre-wrap;
+
+  & .hint {
+    padding: 0;
+    font-size: inherit;
+    color: var(--computed);
+  }
+}
+.section-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* Inset, rounded: the hover and the selection a pill inside the pane. */
+  width: calc(100% - 8px);
+  height: 24px;
+  margin-inline: 4px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: var(--radius-4);
+  background: none;
+  color: var(--text);
+  font: 13px var(--font-sans);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--bg-hover);
+  }
+  &.ignored {
+    color: var(--text-faint);
+  }
+  &[aria-current="true"] {
+    background: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  &:disabled {
+    background: none;
+    color: var(--text-dim);
+    text-decoration: line-through;
+    cursor: default;
+  }
+  & .row-secondary {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  & .row-meta {
+    margin-inline-start: auto;
+    font: 11.5px var(--font-mono);
+  }
+  & .twisty {
+    flex: none;
+    width: 10px;
+    margin-inline-end: -2px;
+    color: var(--text-dim);
+  }
+  & .icon {
+    flex: none;
+    width: 14px;
+    height: 14px;
+  }
+  & .added {
+    color: var(--passing);
+  }
+  & .deleted {
+    color: var(--problem-text);
+  }
+}
+.stage {
+  visibility: hidden;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-4);
+  background: var(--bg-panel);
+  color: var(--text);
+  font: 13px / 1 var(--font-mono);
+  cursor: pointer;
+
+  :is(.git-row, .git-list-header):is(:hover, :focus-within) & {
+    visibility: visible;
+  }
+  &:hover {
+    background: var(--bg-control-hover);
+    color: var(--text-strong);
+  }
+}
+.git-list-header {
+  display: flex;
+  align-items: center;
+  padding: 8px 12px 4px 14px;
+  font-size: 11px;
+  color: var(--text-muted);
+
+  & .stage {
+    margin-inline-start: auto;
+  }
+  & .stage + .stage {
+    margin-inline-start: 4px;
+  }
+  & .stash {
+    width: auto;
+    padding: 0 5px;
+    font: 11px var(--font-sans);
+  }
+}
+.git-row {
+  position: relative;
+
+  & > .stage,
+  & .stash-actions {
+    position: absolute;
+    top: 3px;
+    inset-inline-end: 10px;
+  }
+  & .stash-actions {
+    display: flex;
+    gap: 4px;
+  }
+  /* The hover buttons stand where the age is. */
+  &:is(:hover, :focus-within):has(.stash-actions) .row-meta {
+    visibility: hidden;
+  }
+  & .stash-message {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.commit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 10px 14px;
+  border-top: 1px solid var(--border-strong);
+
+  & textarea {
+    height: 52px;
+    padding: 4px 6px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-4);
+    background: none;
+    color: var(--text);
+    font: 12px var(--font-sans);
+    resize: vertical;
+  }
+  & .git-error {
+    margin: 0;
+    max-height: 6lh;
+    overflow-y: auto;
+    color: var(--problem-text);
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
+  & .commit {
+    height: 24px;
+    border: 1px solid var(--computed);
+    border-radius: var(--radius-5);
+    background: var(--computed);
+    color: var(--on-set-state);
+    font: 500 12px var(--font-sans);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--computed-light);
+    }
+    &:disabled {
+      border-color: var(--border-control);
+      background: none;
+      color: var(--text-dim);
+      cursor: default;
+    }
+  }
+}
+.git-menu {
+  top: calc(anchor(bottom) + 4px);
+  inset-inline-end: anchor(end);
+  min-width: 200px;
+
+  & .check {
+    width: 12px;
+    color: var(--computed);
+  }
+}
+.git-status {
+  flex: none;
+  width: 14px;
+  font: 500 12px var(--font-mono);
+  color: var(--own-work);
+
+  &:is(.A, .U) {
+    color: var(--passing);
+  }
+  &.D {
+    color: var(--problem-text);
+  }
+}

@@ -1,0 +1,10 @@
+# cargo deny check advisories sources: CI fails on a known vulnerability or a source other than crates.io.
+
+[advisories]
+# Unmaintained or unsound crates fail only when they're ours; Tauri's transitive ones warn.
+unmaintained = "workspace"
+unsound = "workspace"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

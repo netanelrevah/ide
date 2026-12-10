@@ -1,0 +1,200 @@
+# Contributing
+
+IDE is a Tauri 2 desktop app (Rust, edition 2024) with a Preact 10 + TypeScript 6 (strict) UI bundled by Vite 8.
+Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md) and
+[CODE_STYLE.rust.md](CODE_STYLE.rust.md) first (copies; edit the root ones), then the conventions below. When you change a pattern, change it everywhere and update this file.
+
+## Conventions
+
+### Bridge
+
+- Rust `#[tauri::command]` functions live only in `src-tauri/src/ipc/<module>.rs`, thin wrappers over the module's
+  logic, registered in `ipc::handler()` (`src-tauri/src/ipc/mod.rs`).
+- They're called only through typed wrappers in `src/ipc/<module>.ts` (the only `invoke` callers). Command names are
+  snake_case and identical on both sides, wrappers included.
+- Grant webview permissions in `src-tauri/capabilities/`: least privilege, only what a feature needs.
+- A command that takes a project (`root`, `cwd`) checks it against the calling window's projects first
+  (`tray::Windows::check_project`): the webview names it, Rust decides.
+- No command runs an argv from the webview: a program runs only through its own `call_<tool>` command
+  (`ipc/runner.rs` `call_command!`), whose pipeline Rust builds; the webview sends values only.
+
+### TypeScript (Biome)
+
+- Formatting is Biome's (`biome.json`, 120 columns): run `npm run format`, never hand-align.
+- Biome lints with its recommended rules, minus `noNonNullAssertion` (`ref.current!` is the idiom) and
+  `useButtonType` (only a `<form>` needs it), plus:
+  - no comma operator: `() => { a(); b(); }`, never `() => (a(), b())`;
+  - no `&&` / ternary as a statement: `if (ready) start();`.
+
+### Rust (rustfmt)
+
+- Formatting is rustfmt's (`src-tauri/rustfmt.toml`, 120 columns): run `cargo fmt --manifest-path src-tauri/Cargo.toml`.
+
+### CSS
+
+- One stylesheet per component, named after its `.tsx` (`context.tsx` → `context.css`), linked in `index.html` and
+  `design.html` after `project.css` so it can override the shared rules. A component's rules nest under its root.
+- Panes: the **editing pane** (left) and the **utility pane** (terminal or other things), classes `.editing` /
+  `.utility`.
+- The custom properties live in `src/tokens.css`.
+- Pane widths in `ch` of the pane's own code font (`calc(120ch + …)`), never px.
+- Icons: a shell's is one colour, a Devicon "plain" SVG (Simple Icons where Devicon has none) as an `.icon.mask` over
+  `currentColor`; a tech's (file, config chip) is Devicon's coloured original, a black logo masked in a colour that
+  shows. Assets ship as files (`assetsInlineLimit: 0`), the CSP blocks `data:` URIs.
+
+## Layout
+
+```
+src/                  UI (Preact + TS): a folder per feature; a module several features use stays here
+  main.tsx            Entry: renders <App />
+  app.tsx             App shell: tray panel, or project window (top bar, editing pane, utility pane)
+  index.html          The app's page; design.html: dev-only design system page (design/design.tsx)
+  tokens.css          Design tokens (colours, fonts, shapes) + local fonts; linked first
+  ask.tsx             ask(): a Yes / No question in a modal <dialog>, styled like the IDE
+  remembered.ts       useRemembered: a project's state in localStorage, shared by the windows
+  shell-icon.tsx      A shell's tab icon (Devicon plain, Simple Icons, drawn cmd, ">_"), a tech's icon
+  ipc/                Typed `invoke` wrappers, one file per src-tauri/src/ipc module
+  panel/              Tray panel: Projects (recents, search, open) | Terminals (every IDE shell: Show, Kill; restart, update the core)
+  window/             Project window: topbar.tsx (project tabs, "+", own buttons, drag strip), project.css (layout, panes)
+  context/            Context's utility tabs (context.tsx): git-section.tsx, and section.tsx (the rows it shares with
+                      the search tree); watches its project (ipc/watcher.ts); caret-history.tsx (the held-Alt box)
+  editor/             Editing pane (editing-pane.tsx): the editor (editor.tsx: CodeMirror 6, 120 columns, save,
+                      highlighting, git change bars, diff against HEAD, search match marks) and its status line
+                      (caret, the file's git state from Context, language, indentation, line ending) over the search bar;
+                      language-servers.tsx: `@codemirror/lsp-client` per checkout and language, its keys (F12,
+                      Shift+F12, Alt+Shift+F) and status part; file-uri.ts: paths ↔ `file:///` URIs
+  utility/            Utility pane: one tab bar over Context's tabs, the shells and git outputs (utility.tsx;
+                      with the sidebar, the shown shell's header leads it); terminal.tsx: xterm.js
+  git/                git.ts: git's machine output parsed (pure; git.test.ts runs in Node); git-output.tsx: git()
+                      runs and logs a git operation (ipc/git.ts), Git outputs shows each run
+  search/             The search bar under the editor (search.tsx) and its results' tree (tree.tsx): modes In file
+                      (Ctrl+F, matched in the page), Files (double Shift, Ctrl+Alt+F: fd | fzf), In files
+                      (Ctrl+Shift+F: rg), Structure (ast-grep); each tool its own RPC (ipc/search.ts). While it
+                      searches the preview goes over the tree; the command line Rust runs and the modes show while
+                      the bar has focus. The line is editable: Rust reads it back (search.rs read_search_pipeline,
+                      the builders run backwards) into the query and toggles, or refuses it and nothing runs; Ctrl+Enter
+                      writes it into the shown shell. A tool whose programs aren't on PATH (ipc/runner.ts
+                      programs_on_path) shows its install command; Esc keeps the open file
+tests/ui/             Playwright UI tests; mock-tauri.ts answers `invoke` in the page
+src-tauri/            Rust shell
+  src/main.rs         Tauri builder, single instance
+  src/ipc/            Webview commands, one file per module; mod.rs registers them
+  src/tray.rs         Tray icon, panel, project windows (`ide <path>`), recent projects
+  src/runner.rs       One-shot runs (git, tasks): pipelines, output lines over pipes; a fresh environment per run
+                      (the registry's over the IDE's, as new terminals get), so installs show without a restart
+  src/language_servers.rs  Language servers (ty, rust-analyzer): spawned per checkout and language, Content-Length
+                      frames relayed both ways, the last stderr lines kept; stopped with their tab, window and the app
+  src/search.rs       The search's pipelines, built here and never from the webview: only these programs and
+                      flags, the user's text always one option's value
+  src/git.rs          Git's runs, one per operation the IDE uses, built here: paths after `--`, no optional locks
+  src/herdr.rs        herdr-core's wire over an `hc connect` child: JSON-RPC calls and framed streams
+  src/terminals.rs    The shells in herdr-core, labelled with their project, and which window shows each
+  src/dialog.rs       Native file dialogs, on the main thread (rfd's async one, on its own thread, crashed the IDE)
+  src/files.rs        Reads, writes and lists project files; refuses paths outside the project
+  src/watcher.rs      One recursive watch per project root (notify, 200 ms debounce): `git-changed` / `files-changed`
+                      events; notify drops an overflow silently, so the webview also refreshes on focus
+  src/project.rs      Project detection: the kind (Tauri app, Rust crate, Go service, Python CLI) from the manifests
+  tauri.conf.json     Window, CSP, bundle config
+  capabilities/       Webview permissions
+  icons/              Generated by `npm run tauri icon <1024px.png>`
+```
+
+## Prerequisites
+
+- Node + npm, Rust (stable) with the MSVC toolchain and WebView2 (Windows).
+
+## Develop
+
+```
+npm ci
+npm run app          # Vite on :1420 + the native window, as com.netanelrevah.ide.dev (tauri.dev.conf.json)
+npm run app:restore  # the same, reopening the windows open when it last ran (an update's --restore-session)
+npm run build        # tsc --noEmit && vite build  ← must pass before pushing
+npm run format       # Biome rewrites the TS to the house format (biome.json)
+npm run check        # Biome: fails on unformatted code or a lint error
+npm run lint         # Biome's lint findings only; add '--' --reporter=summary for counts per rule
+npm test             # src/*.test.ts with Node's built-in runner (pure modules only: no Tauri, no DOM)
+npm run test:ui      # tests/ui: Playwright in Edge on the Vite dev server, Rust mocked (tests/ui/mock-tauri.ts)
+```
+
+`npm run app` runs under its own identifier, so it shares nothing with the installed IDE: its own app data (recents,
+placements), WebView profile and single-instance lock. Both run at once; the dev one starts with no
+recents. Plain `npm run tauri dev` would run as the installed app and clash with it.
+
+A UI test sets a `Scenario` (the window's projects, files, recents, each run's stdout / stderr) and reads `window.calls` for what the UI asked
+Rust; `window.emit` stands in for Rust's events. A command the mock doesn't answer resolves to undefined: add a
+case to `tests/ui/mock-tauri.ts` when a test needs one. The Rust side (window registry, `open`) is `cargo test`'s.
+
+## Install / update
+
+```
+npm version patch --no-git-tag-version   # the one version: package.json (tauri.conf.json reads it)
+npm run update                           # builds, installs silently, reopens the IDE as it was
+```
+
+`update` builds with the `update` profile (`src-tauri/Cargo.toml`: release without LTO, incremental; a canary for this
+machine, so faster builds beat the last few percent of speed), then runs
+`src-tauri/target/update/bundle/nsis/ide_<version>_x64-setup.exe /S /UPDATE /R /ARGS --restore-session`: a per-user install into `%LOCALAPPDATA%\ide`, no admin. It closes the installed IDE (only that
+exe: a dev IDE and herdr-core live on), replaces it and starts it again with the same windows, tabs and stacking;
+the shells survive in herdr-core. `/UPDATE` skips the shortcuts, so the first install runs the setup by hand.
+
+## Terminals
+
+Shells run in herdr-core (`hc`, a prerequisite: on PATH or `%LOCALAPPDATA%\Programs\herdr-core\hc.exe`), so quitting,
+crashing or rebuilding the IDE detaches them; the project reattaches when it opens again. The installed and the dev
+IDE share the user's core and config with the herdr app, but each IDE shell carries the label `ide.cwd=<project>` and
+no `herdr.space`, so the app hides them and the IDE lists only its own; which window shows one is kept in the IDE
+process. A core restart (the tray's Restart core and Update core, `hc update`) keeps the shells running: the connection
+drops, comes back, and every shown tab reattaches. Shells start with `keep: true`, so a shell lost with its holder (or
+a machine restart) gets a fresh one in its last folder and the tab reattaches on `restarted`. Only an exit, a shell
+tab's × or the tray's Kill end a tab. Stopping the core is hc's business (`hc server stop`), as it ends the herdr app's
+terminals too. Rust tests run their own core (`HC_SESSION=ide-test-…`), never the user's.
+
+## Adding / bumping dependencies
+
+```
+npm install --before=<today-14d> <pkg>@<range>          # 14-day cooldown, exact pin
+cargo update --manifest-path src-tauri/Cargo.toml -p <crate> --precise <x.y.z>
+```
+
+Then audit:
+
+```
+npm run audit                                     # npm audit + npm audit signatures
+cargo audit --file src-tauri/Cargo.lock           # RustSec; also query OSV.dev with the lockfile (adds GHSA)
+```
+
+Known, accepted advisories (all fixed only by upstream bumps):
+
+- `glib 0.18` RUSTSEC-2024-0429, `proc-macro-error` RUSTSEC-2024-0370 — Linux-only
+  GTK stack pulled by Tauri, not built on Windows.
+- `zvariant`, `zvariant_derive`, `zbus_names` RUSTSEC-2026-0370/0371/0372 — unmaintained
+  because merged into zbus 6; Linux-only D-Bus stack of `tauri-plugin-single-instance`.
+- `tokio 1.53` RUSTSEC-2026-0386 — `AsyncFd` is Unix-only.
+- `block-buffer 0.10` GHSA-qwgh-2vcv-g2f7 — fix only in 0.12 (incompatible), needs
+  upstream hashing crates to move.
+
+## Design system
+
+All in the repo, nothing on the web. Tokens: `src/tokens.css`. Rules:
+`.research/design-summary.md` §Visual system. To look at it: `npm run app`
+(or `npx vite`), then open http://localhost:1420/design.html — it shows every token
+and the real components in their states. When you build or change a component, add
+it to `src/design/design.tsx`.
+
+## Before pushing
+
+1. `npm run check`, `npm run build`, `npm test`, `npm run test:ui`, `cargo fmt --check`,
+   `cargo clippy --locked --all-targets -- --deny warnings` and `cargo test --locked` (in `src-tauri/`) are green.
+2. `npm run audit` is clean; Cargo advisories reviewed.
+3. No throwaway scripts or `.md` notes in the repo (use `.scratch/`).
+
+CI (`.github/workflows/ci.yml`) runs step 1 on every master push and PR, the Rust half on Linux, Windows and macOS
+(macOS skips PRs while the repo is private); `ci-ok` is the check to require. `audit.yml` runs `npm run audit` and
+`cargo deny check advisories sources` (`src-tauri/deny.toml`) on changes and weekly. Actions are pinned to commits;
+Dependabot (`.github/dependabot.yml`) bumps them and the packages, 14 days after a release.
+
+## Releasing
+
+Bump `version` in `package.json`, push, then tag `v<version>` and push the tag: `release.yml` builds the Windows
+installer and the macOS app/dmg (unsigned) into a draft GitHub Release; check it and publish it by hand.

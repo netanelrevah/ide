@@ -1,0 +1,193 @@
+// File watcher: one recursive OS watch per project root (ReadDirectoryChangesW on Windows), plus the folders of git's
+// global files (`crate::git_config`), its debounced batches sorted here into events for the webview: `git-changed`
+// (payload: the root), `files-changed` (the folders whose entries changed) and `ignore-changed` (the folders whose
+// ignore rules changed). notify drops a buffer overflow silently, so the webview also refreshes on window focus.
+use crate::git_config;
+use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
+use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+/// A watched root: the windows watching it, once per watch (a project moving windows shows in both for a moment), its
+/// watch, and git's files outside it that decide what's ignored in it, with the folders watched for them.
+struct Watched {
+    windows: Vec<String>,
+    debouncer: Debouncer<RecommendedWatcher>,
+    outside_files: Vec<PathBuf>,
+    outside_folders: HashSet<PathBuf>,
+}
+
+#[derive(Default)]
+pub struct Watchers(Mutex<HashMap<String, Watched>>);
+
+/// `folders: None`: every folder may have changed. For `ignore-changed`, "" means every folder.
+#[derive(Clone, Serialize)]
+struct FoldersChanged {
+    cwd: String,
+    folders: Option<Vec<String>>,
+}
+
+impl Watchers {
+    pub fn watch(&self, app: AppHandle, window: &str, cwd: String) -> notify_debouncer_mini::notify::Result<()> {
+        {
+            let mut watched = self.0.lock().unwrap();
+            if let Some(Watched { windows, .. }) = watched.get_mut(&cwd) {
+                windows.push(window.into());
+                return Ok(());
+            }
+            let root = cwd.clone();
+            let mut debouncer = new_debouncer(Duration::from_millis(200), move |batch: DebounceEventResult| {
+                let emit = |event: &str, folders: Option<Vec<String>>| {
+                    let _ = app.emit(
+                        event,
+                        FoldersChanged {
+                            cwd: root.clone(),
+                            folders,
+                        },
+                    );
+                };
+                let Ok(events) = batch else {
+                    emit("files-changed", None);
+                    emit("ignore-changed", Some(vec!["".into()]));
+                    let _ = app.emit("git-changed", &root);
+                    return;
+                };
+                let paths: Vec<_> = events.into_iter().map(|event| event.path).collect();
+                let mut sorted = sort(Path::new(&root), &paths);
+                let watchers = app.state::<Watchers>();
+                if watchers.changed_outside(&root, &paths) && !sorted.ignores.contains(&String::new()) {
+                    sorted.ignores.push("".into());
+                }
+                if sorted.ignores.contains(&String::new()) {
+                    watchers.watch_outside(&root); // a config change may have moved core.excludesFile
+                }
+                if !sorted.folders.is_empty() {
+                    emit("files-changed", Some(sorted.folders));
+                }
+                if !sorted.ignores.is_empty() {
+                    emit("ignore-changed", Some(sorted.ignores));
+                }
+                if sorted.git {
+                    let _ = app.emit("git-changed", &root);
+                }
+            })?;
+            debouncer.watcher().watch(Path::new(&cwd), RecursiveMode::Recursive)?;
+            watched.insert(
+                cwd.clone(),
+                Watched {
+                    windows: vec![window.into()],
+                    debouncer,
+                    outside_files: vec![],
+                    outside_folders: HashSet::new(),
+                },
+            );
+        }
+        self.watch_outside(&cwd);
+        Ok(())
+    }
+
+    /// Locates git's global files for `root` again and watches the folders of the ones outside it (non-recursive, so
+    /// a home folder costs one folder's events). A folder that doesn't exist yet is tried again on the next config
+    /// change.
+    fn watch_outside(&self, root: &str) {
+        let files: Vec<_> = git_config::global_config_files()
+            .into_iter()
+            .chain(git_config::excludes_file(Path::new(root)))
+            .filter(|file| !file.starts_with(root))
+            .collect();
+        let mut watched = self.0.lock().unwrap();
+        let Some(entry) = watched.get_mut(root) else {
+            return;
+        };
+        for folder in files.iter().filter_map(|file| file.parent()) {
+            if !entry.outside_folders.contains(folder)
+                && entry
+                    .debouncer
+                    .watcher()
+                    .watch(folder, RecursiveMode::NonRecursive)
+                    .is_ok()
+            {
+                entry.outside_folders.insert(folder.to_path_buf());
+            }
+        }
+        entry.outside_files = files;
+    }
+
+    fn changed_outside(&self, root: &str, paths: &[PathBuf]) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .get(root)
+            .is_some_and(|entry| paths.iter().any(|path| entry.outside_files.contains(path)))
+    }
+
+    /// Drops one of `window`'s watches of `cwd`; another window's stay.
+    pub fn unwatch(&self, window: &str, cwd: &str) {
+        // Dropped outside the lock: the debouncer's thread takes it too.
+        let _gone = {
+            let mut watched = self.0.lock().unwrap();
+            if watched.get_mut(cwd).is_some_and(|Watched { windows, .. }| {
+                if let Some(index) = windows.iter().position(|label| label == window) {
+                    windows.swap_remove(index);
+                }
+                windows.is_empty()
+            }) {
+                watched.remove(cwd)
+            } else {
+                None
+            }
+        };
+    }
+}
+
+/// A batch's paths inside the root, by what they change. Paths through `target` or `node_modules` change nothing.
+#[derive(Debug, Default, PartialEq)]
+struct Sorted {
+    /// The folders whose entries changed: project-relative, `/`-separated, "" for the root.
+    folders: Vec<String>,
+    /// Git's view: `.git/` or the working tree.
+    git: bool,
+    /// The folders whose ignore rules changed: one holding a changed `.gitignore`, "" for every folder
+    /// (`.git/info/exclude`, or `.git/config`, which may set `core.excludesFile`).
+    ignores: Vec<String>,
+}
+
+fn sort(root: &Path, paths: &[PathBuf]) -> Sorted {
+    let mut sorted = Sorted::default();
+    let add_once = |list: &mut Vec<String>, folder: &str| {
+        if !list.iter().any(|known| known == folder) {
+            list.push(folder.into());
+        }
+    };
+    for path in paths {
+        let Ok(relative) = path.strip_prefix(root) else {
+            continue;
+        };
+        let names: Vec<_> = relative
+            .components()
+            .map(|name| name.as_os_str().to_string_lossy())
+            .collect();
+        if names.first().is_some_and(|name| name == ".git") {
+            sorted.git = true;
+            if names[1..] == ["config"] || names[1..] == ["info", "exclude"] {
+                add_once(&mut sorted.ignores, "");
+            }
+        } else if !names.iter().any(|name| name == "target" || name == "node_modules") {
+            sorted.git = true;
+            let folder = names[..names.len().saturating_sub(1)].join("/");
+            if names.last().is_some_and(|name| name == ".gitignore") {
+                add_once(&mut sorted.ignores, &folder);
+            }
+            add_once(&mut sorted.folders, &folder);
+        }
+    }
+    sorted
+}
+
+#[cfg(test)]
+#[path = "watcher_tests.rs"]
+mod tests;

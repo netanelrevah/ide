@@ -1,0 +1,143 @@
+// Git's runs, each built here and never from the webview: only the operations the IDE uses, with these flags. A path
+// comes after `--` (or inside `HEAD:./…`), so none reads as an option. `--no-optional-locks`: a status's index.lock
+// would wake the watcher, which runs the status again.
+use std::ffi::OsStr;
+use std::path::Path;
+use std::process::Command;
+
+pub fn build_status_pipeline() -> Vec<Vec<String>> {
+    git([
+        "status",
+        "--porcelain=v1",
+        "--branch",
+        "--untracked-files=all",
+        "--no-renames",
+    ])
+}
+
+pub fn build_diff_numstat_pipeline(staged: bool) -> Vec<Vec<String>> {
+    git(["diff"]
+        .into_iter()
+        .chain(staged.then_some("--cached"))
+        .chain(["--numstat", "--no-renames"]))
+}
+
+pub fn build_diff_head_pipeline(path: &str) -> Vec<Vec<String>> {
+    git(["diff", "--no-ext-diff", "--unified=0", "HEAD", "--", path])
+}
+
+/// Fails for a file not in the index (untracked, ignored, outside a repository).
+pub fn build_ls_files_pipeline(path: &str) -> Vec<Vec<String>> {
+    git(["ls-files", "--error-unmatch", "--", path])
+}
+
+/// `path`: project-relative, `/`-separated.
+pub fn build_show_head_pipeline(path: &str) -> Vec<Vec<String>> {
+    git(["show", &format!("HEAD:./{path}")])
+}
+
+pub fn build_check_ignore_pipeline(paths: &[String]) -> Vec<Vec<String>> {
+    git(["check-ignore", "--"]
+        .into_iter()
+        .chain(paths.iter().map(String::as_str)))
+}
+
+pub fn build_init_pipeline() -> Vec<Vec<String>> {
+    git(["init"])
+}
+
+/// `path: None` stages everything.
+pub fn build_add_pipeline(path: Option<&str>) -> Vec<Vec<String>> {
+    match path {
+        Some(path) => git(["add", "--", path]),
+        None => git(["add", "--all"]),
+    }
+}
+
+/// `path: None` unstages everything; `reset` also works before the first commit.
+pub fn build_reset_pipeline(path: Option<&str>) -> Vec<Vec<String>> {
+    match path {
+        Some(path) => git(["reset", "--quiet", "--", path]),
+        None => git(["reset", "--quiet"]),
+    }
+}
+
+/// Commits what's staged; `--message` takes the next argument whole, so a message never reads as an option.
+pub fn build_commit_pipeline(message: &str) -> Vec<Vec<String>> {
+    git(["commit", "--message", message])
+}
+
+/// A stash per line: its hash, age and message, tab-separated, newest first.
+pub fn build_stash_list_pipeline() -> Vec<Vec<String>> {
+    git(["stash", "list", "--format=%H%x09%cr%x09%gs"])
+}
+
+/// Stashes the staged and unstaged changes; `message: None` leaves git's own ("WIP on main: …").
+pub fn build_stash_push_pipeline(message: Option<&str>, untracked: bool) -> Vec<Vec<String>> {
+    git(["stash", "push"]
+        .into_iter()
+        .chain(untracked.then_some("--include-untracked"))
+        .chain(message.into_iter().flat_map(|message| ["--message", message])))
+}
+
+/// `arguments` (`show --patch`, `apply`, `pop`, `drop`) on the stash `index` places from the newest.
+pub fn build_stash_pipeline(arguments: &[&str], index: u32) -> Vec<Vec<String>> {
+    let stash = format!("stash@{{{index}}}");
+    git(["stash"]
+        .into_iter()
+        .chain(arguments.iter().copied())
+        .chain([stash.as_str()]))
+}
+
+/// The repository's checkouts, the main one first: a `worktree <path>` line opens each, then `HEAD <hash>` and
+/// `branch refs/heads/<name>` or `detached`.
+pub fn build_worktree_list_pipeline() -> Vec<Vec<String>> {
+    git(["worktree", "list", "--porcelain"])
+}
+
+/// A new checkout at `path` on a new branch `branch`, made from HEAD.
+pub fn build_worktree_add_pipeline(path: &str, branch: &str) -> Vec<Vec<String>> {
+    git(["worktree", "add", "-b", branch, "--", path])
+}
+
+/// git refuses a checkout with changes unless `force`, which loses them.
+pub fn build_worktree_remove_pipeline(path: &str, force: bool) -> Vec<Vec<String>> {
+    git(["worktree", "remove"]
+        .into_iter()
+        .chain(force.then_some("--force"))
+        .chain(["--", path]))
+}
+
+/// The paths of `cwd`'s checkouts, as git writes them (forward slashes on Windows); none outside a repository.
+pub fn read_worktree_paths(cwd: &Path) -> Vec<String> {
+    read_output(cwd, &build_worktree_list_pipeline()[0][1..])
+        .map(|output| {
+            output
+                .lines()
+                .filter_map(|line| line.strip_prefix("worktree "))
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `git <arguments>` in `cwd`, run with no window, its stdout when it succeeds: for answers Rust needs itself.
+pub fn read_output(cwd: &Path, arguments: &[impl AsRef<OsStr>]) -> Option<String> {
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
+    let output = command.args(arguments).current_dir(cwd).output().ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn git<'a>(arguments: impl IntoIterator<Item = &'a str>) -> Vec<Vec<String>> {
+    let prefix = ["git", "--no-optional-locks", "-c", "core.quotePath=false"];
+    vec![prefix.into_iter().chain(arguments).map(String::from).collect()]
+}
+
+#[cfg(test)]
+#[path = "git_tests.rs"]
+mod tests;

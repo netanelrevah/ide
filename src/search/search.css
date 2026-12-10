@@ -1,0 +1,188 @@
+/* The search pane (src/search/search.tsx): the preview, the results' tree (two thirds of the pane; a third under In
+   file's whole editor), the command line, the bar. */
+.search-pane {
+  &.in-file > .search-tree {
+    flex-basis: 33%;
+  }
+  > .search-tree {
+    flex: 0 0 67%;
+    font: 13px / 20px var(--font-sans);
+    overflow-y: auto;
+    border-top: 1px solid var(--border-pane);
+  }
+  > .problem {
+    flex: none;
+    color: var(--problem-text);
+  }
+  mark {
+    background: none;
+    color: var(--computed);
+  }
+  .line-number {
+    min-width: 3ch;
+    color: var(--text-dim);
+    font: 12px var(--font-mono);
+    text-align: end;
+  }
+  /* Git's status, as IntelliJ colours it: modified, added, untracked, renamed, deleted (a folder that lost files is
+     modified). */
+  .section-row {
+    font: 12px var(--font-mono);
+    &[data-status="M"] {
+      color: var(--own-work);
+    }
+    &[data-status="A"] {
+      color: var(--passing);
+    }
+    &[data-status="U"] {
+      color: var(--untracked);
+    }
+    &[data-status="R"] {
+      color: var(--computed);
+    }
+    &[data-status="D"] {
+      color: var(--problem-text);
+    }
+  }
+  .section-row .text {
+    overflow: hidden;
+    white-space: pre;
+    text-overflow: ellipsis;
+  }
+  code {
+    display: block;
+    color: var(--text-dim);
+    font: 12px / 20px var(--font-mono);
+    white-space: pre-wrap;
+  }
+  /* Read as the code lines are until it's edited; a line the mode can't run in the problem colour. */
+  .command-line {
+    padding: 4px 10px 0;
+    border: none;
+    border-top: 1px solid var(--border-strong);
+    outline: none;
+    background: none;
+    color: var(--text-dim);
+    font: 12px / 20px var(--font-mono);
+    &[aria-invalid="true"] {
+      color: var(--problem-text);
+    }
+  }
+  .install {
+    padding: 4px 10px;
+    color: var(--text-secondary);
+
+    code {
+      color: var(--text);
+    }
+  }
+  .errors {
+    max-height: 120px;
+    margin: 4px 0 0;
+    padding: 4px 10px;
+    overflow: auto;
+    color: var(--text-muted);
+    font: 12px / 18px var(--font-mono);
+  }
+}
+.preview {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font: 13px / 20px var(--font-mono);
+}
+.preview > .editor {
+  flex: 1;
+}
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  font: 13px / 20px var(--font-sans);
+
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-5);
+    outline: none;
+    background: var(--bg-input);
+    color: var(--text-strong);
+    font: inherit;
+
+    &:focus {
+      border-color: var(--computed);
+    }
+    &.unsupported {
+      color: var(--text-faint);
+    }
+  }
+  .count {
+    color: var(--text-dim);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .option {
+    font-family: var(--font-mono);
+  }
+  .modes {
+    display: flex;
+    gap: 2px;
+    margin-inline-start: 4px;
+  }
+}
+/* The bar's buttons, and an ignored folder's search toggle in the tree: "Aa"'s look. */
+:is(.search-bar button, .ignored-folder > .option) {
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-4);
+  background: none;
+  color: var(--text-muted);
+  font: 12px var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
+  &:disabled {
+    color: var(--text-faint);
+    cursor: default;
+  }
+  &[aria-pressed="true"],
+  &[aria-selected="true"] {
+    background: var(--bg-selected);
+    color: var(--text-strong);
+  }
+  &.missing {
+    color: var(--text-dim);
+  }
+}
+/* The toggle right after the folder's name (the row shrinks to its name); an unpressed one only while hovered. */
+.ignored-folder {
+  display: flex;
+  align-items: center;
+  &:not(:hover) > .option[aria-pressed="false"] {
+    visibility: hidden;
+  }
+  > .section-row {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
+    margin-inline-end: 0;
+  }
+  > .option {
+    display: flex;
+    align-items: center;
+  }
+}
+.search-pane > :is(.command-line, .search-bar) {
+  flex: none;
+}

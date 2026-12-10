@@ -1,0 +1,18 @@
+/* Typed wrappers for src-tauri/src/ipc/files.rs, same names as the Rust commands. */
+import { invoke } from "@tauri-apps/api/core";
+
+/** Native picker starting in `root`; null when cancelled. */
+export const pick_file = (root: string) => invoke<string | null>("pick_file", { root });
+/** Refused when `path` lies outside `root`. */
+export const read_file = (root: string, path: string) => invoke<string>("read_file", { root, path });
+/** Of `paths`, the ones that aren't files inside `root`. */
+export const missing_files = (root: string, paths: string[]) => invoke<string[]>("missing_files", { root, paths });
+/** A folder's entries as [name, is a folder]: folders first, each by name; `path` "" is `root` itself. */
+export const list_dir = (root: string, path: string) => invoke<[string, boolean][]>("list_dir", { root, path });
+/** The git-ignored folders the search looks into anyway (the project's `.ignore`), project-relative. */
+export const searched_folders = (root: string) => invoke<string[]>("searched_folders", { root });
+export const set_searched = (root: string, folder: string, searched: boolean) =>
+  invoke<void>("set_searched", { root, folder, searched });
+/** Overwrites an existing file; refused outside `root`, and, given `expected`, when the file no longer holds it. */
+export const write_file = (root: string, path: string, text: string, expected: string | null) =>
+  invoke<void>("write_file", { root, path, text, expected });

@@ -1,0 +1,39 @@
+/* Typed wrappers for src-tauri/src/ipc/git.rs, same names as the Rust commands: one git operation each. */
+import { invoke } from "@tauri-apps/api/core";
+import { call } from "./runner";
+
+/** Lets the window work in `checkout` (one of `cwd`'s worktrees, as git writes it) as in its project. */
+export const open_checkout = (cwd: string, checkout: string) => invoke<void>("open_checkout", { cwd, checkout });
+
+export const call_git_status = call("call_git_status");
+export const call_git_diff_numstat = (staged: boolean) => call("call_git_diff_numstat", { staged });
+export const call_git_diff_head = (path: string) => call("call_git_diff_head", { path });
+/** Fails for a file not in the index. */
+export const call_git_ls_files = (path: string) => call("call_git_ls_files", { path });
+/** `path`: project-relative, "/"-separated. */
+export const call_git_show_head = (path: string) => call("call_git_show_head", { path });
+export const call_git_check_ignore = (paths: string[]) => call("call_git_check_ignore", { paths });
+export const call_git_init = call("call_git_init");
+/** `path: null`: everything. */
+export const call_git_add = (path: string | null) => call("call_git_add", { path });
+/** `path: null`: everything. */
+export const call_git_reset = (path: string | null) => call("call_git_reset", { path });
+/** Commits what's staged. */
+export const call_git_commit = (message: string) => call("call_git_commit", { message });
+/** `hash<TAB>age<TAB>message` lines, newest first. */
+export const call_git_stash_list = call("call_git_stash_list");
+/** `message: null`: git's own. */
+export const call_git_stash_push = (message: string | null, untracked: boolean) =>
+  call("call_git_stash_push", { message, untracked });
+/* `index`: `stash@{index}`, which moves as stashes come and go: check it holds the stash meant (context.tsx). */
+export const call_git_stash_show = (index: number) => call("call_git_stash_show", { index });
+export const call_git_stash_apply = (index: number) => call("call_git_stash_apply", { index });
+export const call_git_stash_pop = (index: number) => call("call_git_stash_pop", { index });
+export const call_git_stash_drop = (index: number) => call("call_git_stash_drop", { index });
+/** `git worktree list --porcelain`: parseWorktrees reads it. */
+export const call_git_worktree_list = call("call_git_worktree_list");
+/** A new checkout at `path` on a new branch from HEAD. */
+export const call_git_worktree_add = (path: string, branch: string) => call("call_git_worktree_add", { path, branch });
+/** Refused for a checkout with changes unless `force`, which loses them. */
+export const call_git_worktree_remove = (path: string, force: boolean) =>
+  call("call_git_worktree_remove", { path, force });

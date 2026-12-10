@@ -1,0 +1,1625 @@
+/* The project window on the Vite dev server, the Rust side mocked (mock-tauri.ts). */
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { resolve } from "node:path";
+import type { Scenario } from "./mock-tauri.ts";
+
+const mock = `/@fs/${resolve(import.meta.dirname, "mock-tauri.ts").replaceAll("\\", "/")}`;
+const [alpha, beta, gamma] = ["C:/work/alpha", "C:/work/beta", "C:/work/gamma"];
+const file = `${alpha}/src/main.ts`;
+const status = "call_git_status";
+
+/* Module scripts run in document order, so the mock, put in <head>, is in place before main.tsx renders. */
+async function launch(page: Page, scenario: Scenario, storage: Record<string, string> = {}) {
+  await page.addInitScript(
+    ([scenario, storage]) => {
+      window.scenario = scenario;
+      for (const [key, value] of Object.entries(storage)) localStorage.setItem(key, value);
+    },
+    [scenario, storage] as const,
+  );
+  await page.route("/", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace("</head>", `<script type="module" src="${mock}"></script></head>`),
+    });
+  });
+  await page.goto("/");
+  // The window's projects arrive by `window_projects`; until one is current, nothing listens for keys.
+  await expect(page.locator(scenario.listed ? ".panel" : ".project-tab[aria-current=page]")).toBeVisible();
+}
+
+const calls = (page: Page, cmd: string) =>
+  page.evaluate((cmd) => window.calls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+const gitCalls = (page: Page) => page.evaluate(() => window.calls.filter((c) => c.cmd.startsWith("call_git_")));
+const stagings = async (page: Page) =>
+  (await gitCalls(page)).flatMap((c) =>
+    ["call_git_add", "call_git_reset"].includes(c.cmd) ? [[c.cmd, c.args.path]] : [],
+  );
+// The sidebar's projects: the window is wide enough for the sidebar.
+const tab = (page: Page, name: string) => page.locator(".panes:not([inert]) .sidebar-project .name", { hasText: name });
+const showUtilityTab = (page: Page, name: string) =>
+  page.locator(".panes:not([inert])").getByRole("tab", { name, exact: true }).click();
+const searchRows = (page: Page) => page.locator(".panes:not([inert]) .search-tree .section-row");
+const searchTree = (page: Page) => page.locator(".panes:not([inert]) .search-tree");
+const searchBar = (page: Page) => page.locator(".panes:not([inert])").getByRole("textbox", { name: "Search" });
+const commandLine = (page: Page) => page.locator(".panes:not([inert]) .search-pane .command-line");
+const preview = (page: Page) => page.getByRole("region", { name: "Preview" }).locator(".cm-content");
+const caretEntries = (page: Page): Promise<{ path: string; line: number; column: number }[]> =>
+  page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{"entries":[]}').entries, `caret-history:${alpha}`);
+
+test("the scroll thumb drags and a track press jumps, both moving scrollTop", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(1000) } }, { [`last-file:${alpha}`]: file });
+  const scroller = page.locator(".cm-scroller");
+  const thumb = page.locator(".cm-scroll-thumb");
+  // Pointer movement × (scrollable height / thumb travel) = scroll movement, as editor.tsx's scrollThumb.
+  const thumbHeight = await thumb.evaluate((t: HTMLElement) => t.offsetHeight);
+  const ratio = await scroller.evaluate(
+    (s, thumbHeight) => (s.scrollHeight - s.clientHeight) / (s.clientHeight - thumbHeight),
+    thumbHeight,
+  );
+  // Within one pointer pixel: Chromium rounds the pointer's position.
+  const expectScrollTop = async (expected: number) =>
+    expect(Math.abs((await scroller.evaluate((s) => s.scrollTop)) - expected)).toBeLessThanOrEqual(ratio);
+  const start = (await thumb.boundingBox())!;
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2 + 100);
+  await page.mouse.up();
+  await expectScrollTop(100 * ratio);
+  const track = (await page.locator(".cm-scroll-track").boundingBox())!;
+  await page.mouse.click(track.x + track.width / 2, track.y + track.height / 2);
+  await expectScrollTop((track.height / 2 - start.height / 2) * ratio);
+});
+
+test("switching tabs keeps the hidden project mounted: no second shell, none killed", async ({ page }) => {
+  await launch(page, { projects: [alpha, beta] });
+  await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+  await expect.poll(() => calls(page, "open_terminal")).toHaveLength(1);
+  await tab(page, "beta").click();
+  await tab(page, "alpha").click();
+  await expect(page.locator(".project-tab[aria-current=page] .name")).toHaveText("alpha");
+  expect(await calls(page, "open_terminal")).toHaveLength(1);
+  expect(await calls(page, "kill_terminal")).toHaveLength(0);
+  await expect(page.locator(".xterm")).toHaveCount(1);
+});
+
+test("an opened shell takes the keys; back to a project, its focus comes back", async ({ page }) => {
+  await launch(page, { projects: [alpha, beta] });
+  const textarea = page.locator(".panes:not([inert]) .layer:not([hidden]) .xterm-helper-textarea");
+  await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+  await expect(textarea).toBeFocused();
+  await page.locator(".panes:not([inert]) .sidebar-project-row", { hasText: "alpha" }).hover();
+  await page.locator(".panes:not([inert])").getByRole("button", { name: "New shell" }).click();
+  await expect.poll(() => calls(page, "open_terminal")).toHaveLength(2);
+  await expect(textarea).toBeFocused();
+  await tab(page, "beta").click();
+  await tab(page, "alpha").click();
+  await expect(textarea).toBeFocused();
+});
+
+test("a shell tab's × kills its shell; closing the project only detaches the rest", async ({ page }) => {
+  await launch(page, { projects: [alpha, beta] });
+  const utility = page.locator(".panes:not([inert])");
+  await utility.getByText("Click to open Terminal").click();
+  await utility.locator(".sidebar-project-row", { hasText: "alpha" }).hover();
+  await utility.getByRole("button", { name: "New shell" }).click();
+  await expect.poll(() => calls(page, "open_terminal")).toHaveLength(2);
+  await utility.locator(".tab button[aria-label^=Close]").first().click();
+  await expect.poll(() => calls(page, "kill_terminal")).toEqual([{ id: "t1" }]);
+  await page.getByRole("button", { name: "Close alpha" }).click();
+  await expect.poll(() => calls(page, "close_project")).toEqual([{ path: alpha }]);
+  expect(await calls(page, "kill_terminal")).toHaveLength(1);
+});
+
+test("herdr-core's shells come back as tabs, reattached at the view's size: none opens", async ({ page }) => {
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] } });
+  const utility = page.locator(".panes:not([inert])");
+  await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t7");
+  await expect.poll(() => calls(page, "attach_terminal")).toMatchObject([{ id: "t7", cols: 80 }, { id: "t8" }]);
+  await utility.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
+  await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
+  expect(await calls(page, "open_terminal")).toHaveLength(0);
+});
+
+test("after a restart the shell that had the keys gets them back, its tab selected; the editor doesn't take them", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] }, files: { [file]: "line\n" } },
+    { [`last-file:${alpha}`]: file, [`focused-shell:${alpha}`]: "t8" },
+  );
+  const shown = page.locator(".panes:not([inert]) .layer:not([hidden])[data-shell]");
+  await expect(shown.locator(".xterm-rows")).toContainText("shell t8");
+  await expect(page.locator(".cm-content")).toBeVisible();
+  await expect(shown.locator(".xterm-helper-textarea")).toBeFocused();
+  await page.locator(".cm-content").click();
+  expect(await page.evaluate((key) => localStorage.getItem(key), `focused-shell:${alpha}`)).toBeNull();
+});
+
+test("herdr-core answering after the editor's file arrived: the shell still gets the keys back", async ({ page }) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] }, slowTerminals: true, files: { [file]: "line\n" } },
+    { [`last-file:${alpha}`]: file, [`focused-shell:${alpha}`]: "t8" },
+  );
+  const shown = page.locator(".panes:not([inert]) .layer:not([hidden])[data-shell]");
+  await expect(shown.locator(".xterm-rows")).toContainText("shell t8");
+  await expect(shown.locator(".xterm-helper-textarea")).toBeFocused();
+});
+
+test("the tray's Terminals tab lists herdr-core's shells; Kill asks only for a shown one", async ({ page }) => {
+  const listed = [
+    { id: "t11", cwd: alpha, shell: "pwsh.exe", window: "project-1", started: 0 },
+    { id: "t12", cwd: beta, shell: "C:/Program Files/Git/bin/bash.exe", window: null, started: 1 },
+  ];
+  await launch(page, { projects: [alpha, gamma], listed });
+  await page.getByRole("tab", { name: "Terminals" }).click();
+  await expect(page.locator(".row .path")).toHaveText(["In alpha, gamma", "Detached"]);
+  await page.getByRole("button", { name: "Kill bash t12" }).click();
+  await expect.poll(() => calls(page, "kill_terminal")).toEqual([{ id: "t12" }]);
+  await expect(page.locator(".row")).toHaveCount(1);
+  await page.getByRole("button", { name: "Kill pwsh t11" }).click();
+  await page.getByRole("button", { name: "Yes" }).click();
+  await expect.poll(() => calls(page, "kill_terminal")).toEqual([{ id: "t12" }, { id: "t11" }]);
+  await expect(page.getByText("No terminals running.")).toBeVisible();
+});
+
+test("the tray restarts and updates herdr-core without asking: the shells keep running", async ({ page }) => {
+  await launch(page, { projects: [alpha], listed: [] });
+  await page.getByRole("tab", { name: "Terminals" }).click();
+  await page.getByRole("button", { name: "Restart core" }).click();
+  await expect.poll(() => calls(page, "restart_terminal_core")).toHaveLength(1);
+  await page.getByRole("button", { name: "Update core" }).click();
+  await expect(page.getByRole("status")).toHaveText("herdr-core 0.4.0 is the latest");
+});
+
+test("a reopened window selects the project that was current last", async ({ page }) => {
+  await launch(page, { projects: [alpha, beta, gamma] });
+  await tab(page, "beta").click();
+  await page.reload();
+  await expect(page.locator(".project-tab[aria-current=page] .name")).toHaveText("beta");
+});
+
+test("pasting an image into a terminal sends Alt+V alone, no empty paste after it", async ({ page }) => {
+  await launch(page, { projects: [alpha] });
+  await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+  await expect.poll(() => calls(page, "open_terminal")).toHaveLength(1);
+  await page.locator(".xterm-helper-textarea").evaluate((textarea) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([new Uint8Array(8)], "image.png", { type: "image/png" }));
+    textarea.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true }));
+  });
+  await expect.poll(() => calls(page, "write_terminal")).toEqual([{ id: "t1", data: "\x1bv" }]);
+});
+
+test("Ctrl+C copies a terminal selection and clears it, else sends ^C; Ctrl+Shift+C never sends", async ({ page }) => {
+  await launch(page, { projects: [alpha] });
+  await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+  const screen = (await page.locator(".xterm-screen").boundingBox())!;
+  await page.mouse.move(screen.x + 40, screen.y + 9);
+  await page.mouse.down();
+  await page.mouse.move(screen.x + 300, screen.y + 9, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.press("Control+c");
+  await page.keyboard.press("Control+Shift+c");
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => calls(page, "write_terminal")).toEqual([{ id: "t1", data: "\x03" }]);
+});
+
+test("terminal output sits at the bottom of the view; a selection over the blank rows takes only the written row", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha] });
+  await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+  const view = (await page.locator(".xterm-viewport").boundingBox())!;
+  const rows = await page.locator(".xterm-rows > div").count();
+  const rowHeight = (await page.locator(".xterm-screen").boundingBox())!.height / rows;
+  await page.mouse.move(view.x + 40, view.y + 9);
+  await page.mouse.down();
+  await page.mouse.move(view.x + 300, view.y + rows * rowHeight - 10, { steps: 5 });
+  await page.mouse.up();
+  // The mock shell writes nothing: the cursor's row, the only one written, is drawn last and is all that's selected
+  // (xterm redraws it next frame).
+  const rowsDrawn = () =>
+    page.locator(".xterm-selection div").evaluateAll((s) => [
+      ...new Set(
+        s
+          .map((d) => d.getBoundingClientRect())
+          .filter((r) => r.width > 0 && r.height > 0)
+          .map((r) => r.top),
+      ),
+    ]);
+  await expect.poll(async () => (await rowsDrawn()).length).toBe(1);
+  const [drawn] = await rowsDrawn();
+  expect(drawn! + rowHeight).toBeLessThanOrEqual(view.y + view.height);
+  expect(drawn! + rowHeight).toBeGreaterThan(view.y + view.height - rowHeight);
+  const terminal = page.locator(".terminal:not(.xterm)");
+  await expect(terminal).toHaveJSProperty("scrollHeight", await terminal.evaluate((t) => t.clientHeight));
+});
+
+test('show-project adds a tab or switches to one; "+" opens a project through it', async ({ page }) => {
+  await launch(page, { projects: [alpha], recent: [beta] });
+  const names = page.locator(".panes:not([inert]) .sidebar-project .name");
+  const current = page.locator(".project-tab[aria-current=page] .name");
+  await page.evaluate((path) => window.emit("show-project", path), gamma);
+  await expect(names).toHaveText(["alpha", "gamma"]);
+  await expect(current).toHaveText("gamma");
+  await page.evaluate((path) => window.emit("show-project", path), alpha);
+  await expect(names).toHaveText(["alpha", "gamma"]);
+  await expect(current).toHaveText("alpha");
+  await page.getByLabel("Open project").click();
+  await page.getByTitle("Open beta").click();
+  await expect(names).toHaveText(["alpha", "gamma", "beta"]);
+  await expect(current).toHaveText("beta");
+});
+
+test("git outputs open at the last run and stay when focus leaves", async ({ page }) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: { [status]: ["## main", ...Array.from({ length: 40 }, (_, i) => ` M file${i}.ts`)] },
+  });
+  await page.setViewportSize({ width: 1600, height: 720 });
+  const output = page.locator(".output");
+  await showUtilityTab(page, "git");
+  await page.getByRole("button", { name: "Git outputs" }).click();
+  await expect(output.locator(".run").last()).toBeInViewport();
+  expect(await output.evaluate((o) => o.scrollHeight > o.clientHeight)).toBe(true);
+  await page.locator(".editing").click();
+  await expect(page.getByRole("tab", { name: "git outputs" })).toBeVisible();
+});
+
+test("a project's git outputs show its own git runs only", async ({ page }) => {
+  await launch(page, { projects: [alpha, beta] });
+  await tab(page, "beta").click();
+  await expect(page.locator(".project-tab[aria-current=page] .name")).toHaveText("beta");
+  const panes = page.locator(".panes:not([inert])");
+  await panes.getByRole("button", { name: "Git outputs" }).click();
+  const betaRuns = async () => (await gitCalls(page)).filter((c) => c.args.cwd === beta).length;
+  expect(await betaRuns()).toBeLessThan((await gitCalls(page)).length);
+  await expect.poll(async () => (await panes.locator(".output b").count()) === (await betaRuns())).toBe(true);
+});
+
+test("with the sidebar the shown shell's header leads the utility pane's row; the pages' tabs stand at its end", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha] });
+  await page.setViewportSize({ width: 1904, height: 1080 });
+  const panes = page.locator(".panes:not([inert])");
+  const header = panes.locator(".views .shell-header");
+  await expect(header.locator(".crumbs > span")).toHaveText(["alpha", "pwsh"]);
+  await panes.getByRole("button", { name: "Git outputs" }).click();
+  await expect(header).toHaveCount(0);
+  await panes.locator(".sidebar").getByRole("tab", { name: "pwsh" }).click();
+  const [row, outputs] = [panes.locator(".views .tabs"), panes.getByRole("tab", { name: "git outputs" })];
+  const [rowBox, outputsBox] = [(await row.boundingBox())!, (await outputs.locator("..").boundingBox())!];
+  expect(rowBox.x + rowBox.width - (outputsBox.x + outputsBox.width)).toBeLessThan(10);
+  await page.setViewportSize({ width: 800, height: 900 }); // no sidebar: the shells are the row's tabs
+  await expect(header).toHaveCount(0);
+});
+
+test("Context's tabs come first in the utility pane, without ×; git's label counts the changed files", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], stdout: { [status]: ["## main", "M  src/main.ts", " M src/main.ts"] } });
+  await page.setViewportSize({ width: 800, height: 900 }); // no sidebar to hold them
+  const tabs = page.locator(".panes:not([inert]) .utility .views .tab");
+  await expect(tabs.first()).toHaveText("git 1");
+  await expect(tabs.getByRole("button", { name: /^Close git$/ })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "git", exact: true })).toHaveAttribute("title", "main");
+});
+
+test("the sidebar and terminal stand left of the editor from an FHD screen's width, over it below; 80 columns", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha] });
+  const box = async (selector: string) => (await page.locator(`.panes:not([inert]) ${selector}`).boundingBox())!;
+  await page.setViewportSize({ width: 1903, height: 1080 });
+  await expect.poll(async () => (await box(".editing")).y).toBeGreaterThan((await box(".utility")).y);
+  await page.setViewportSize({ width: 1904, height: 1080 });
+  await expect.poll(async () => (await box(".utility")).y).toBe((await box(".editing")).y);
+  const editing = await box(".editing");
+  expect(editing.x + editing.width).toBeLessThanOrEqual(1904);
+  expect((await box(".sidebar")).width).toBeGreaterThanOrEqual(218); // 28 columns
+  await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+  await expect.poll(() => calls(page, "open_terminal")).toMatchObject([{ cols: 80 }]);
+  // The editor's line height (18 px at FHD's 12 px), not xterm's glyph box × the CSS ratio.
+  const row = (await page.locator(".panes:not([inert]) .xterm-rows > div").first().boundingBox())!;
+  expect(row.height).toBe(
+    await page
+      .locator(".panes:not([inert]) .editing")
+      .evaluate((pane) => Number.parseFloat(getComputedStyle(pane).lineHeight)),
+  );
+});
+
+for (const [screen, width, height, screenWidth, screenHeight] of [
+  ["FHD full", 1904, 1032, 1920, 1080],
+  ["FHD split", 952, 1032, 1920, 1080],
+  ["2K full", 2544, 1392, 2560, 1440],
+  ["2K split", 1272, 1392, 2560, 1440],
+] as const)
+  test.describe(screen, () => {
+    // The screen too: the FHD rules are `max-device-width: 1920px`, the screen's width, not the window's.
+    test.use({ viewport: { width, height }, screen: { width: screenWidth, height: screenHeight } });
+    test(`${screen}: with a long file, a shell and more tabs than fit open, only the editor scrolls`, async ({
+      page,
+    }) => {
+      const long = Array.from({ length: 300 }, (_, i) => `${"x".repeat(i)} line ${i}`).join("\n");
+      const more = Array.from({ length: 12 }, (_, i) => `C:/work/project-with-a-long-name-${i}`);
+      await launch(
+        page,
+        { projects: [alpha, ...more], files: { [file]: long }, terminals: { [alpha]: ["t1"] } },
+        { [`last-file:${alpha}`]: file },
+      );
+      await expect(page.locator(".panes:not([inert]) .xterm-rows")).toHaveText(/shell t1/);
+      // Besides the editor, the list the projects don't fit in: Spaces (FHD split).
+      const scrolling = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>(":not(.cm-scroller, .spaces)")]
+          .filter((e) => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth)
+          .filter((e) => e === document.documentElement || /auto|scroll/.test(getComputedStyle(e).overflow))
+          .map((e) => e.className || e.tagName),
+      );
+      expect(scrolling).toEqual([]);
+    });
+  });
+
+test("top bar tabs that don't fit: only the current one, a hamburger listing them all; all again once they fit", async ({
+  page,
+}) => {
+  const more = Array.from({ length: 12 }, (_, i) => `C:/work/project-with-a-long-name-${i}`);
+  await launch(page, { projects: [alpha, ...more] });
+  const bar = page.locator(".topbar nav");
+  const hamburger = bar.getByRole("button", { name: "All projects" });
+  const shown = bar.locator(".project-tab:visible .name");
+  await expect(shown).toHaveText(["alpha"]);
+  await hamburger.click();
+  const menu = page.getByRole("menu", { name: "All projects" });
+  await expect(menu.getByRole("menuitem")).toHaveCount(13);
+  await menu.getByRole("menuitem", { name: "project-with-a-long-name-3" }).click();
+  await expect(menu).toBeHidden();
+  await expect(shown).toHaveText(["project-with-a-long-name-3"]);
+  await page.setViewportSize({ width: 8000, height: 900 });
+  await expect(shown).toHaveCount(13);
+  await expect(hamburger).toBeHidden();
+});
+
+test("with the sidebar Git leaves the strip for its bottom half: under Spaces side by side, behind a tab stacked", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], stdout: { [status]: ["## main", " M src/main.ts"] } });
+  const panes = page.locator(".panes:not([inert])");
+  const [sidebar, strip] = [panes.locator(".sidebar"), panes.locator(".views .tabs")];
+  const [change, spaces] = [sidebar.locator(".git-row", { hasText: "main.ts" }), sidebar.locator(".spaces")];
+  await page.setViewportSize({ width: 1904, height: 1080 });
+  await expect(change).toBeVisible();
+  await expect(spaces).toBeVisible();
+  const [spacesBox, sidebarBox] = [await spaces.boundingBox(), await sidebar.boundingBox()];
+  expect(Math.abs(spacesBox!.height - sidebarBox!.height / 2)).toBeLessThan(5); // half, until dragged
+  await expect(strip.getByRole("tab", { name: "git" })).toHaveCount(0);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(change).toBeHidden();
+  await sidebar.getByRole("tab", { name: "git" }).click();
+  await expect(change).toBeVisible();
+  await expect(spaces).toBeHidden();
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(sidebar).toHaveCount(0);
+  await expect(strip.getByRole("tab", { name: "git" })).toHaveText("git 1");
+});
+
+test("the tabs view shows one card at a time, Alt+F12 switches; a full screen has side by side only", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha] });
+  await expect(page.getByRole("button", { name: /^Tabs/ })).toHaveCount(0);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.getByRole("button", { name: /^Tabs/ }).click();
+  const panes = page.locator(".panes:not([inert])");
+  await expect(panes.locator(".utility")).toBeHidden();
+  await page.keyboard.press("Alt+F12");
+  await expect(panes.locator(".editing")).toBeHidden();
+  await expect(panes.locator(".utility")).toBeVisible();
+  await page.getByRole("button", { name: "Stacked" }).click();
+  await expect(panes.locator(".editing")).toBeVisible();
+});
+
+test("Alt+← in a terminal goes to the shell, not to caret history", async ({ page }) => {
+  await launch(page, { projects: [alpha] });
+  await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+  await expect.poll(() => calls(page, "open_terminal")).toHaveLength(1);
+  await page.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect.poll(() => calls(page, "write_terminal")).toEqual([{ id: "t1", data: "\x1b[1;3D" }]);
+});
+
+test("F1 lists the focused pane's keys", async ({ page }) => {
+  await launch(page, { projects: [alpha] });
+  await page.keyboard.press("F1");
+  const help = page.getByRole("dialog", { name: "Keys" });
+  await expect(help).toContainText("Back in caret history");
+  await page.keyboard.press("Escape");
+  await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+  await page.locator(".xterm-helper-textarea").focus();
+  await page.keyboard.press("F1");
+  await expect(help).toContainText("Close the project");
+  await expect(help).not.toContainText("Back in caret history");
+});
+
+test.describe("a Mac", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)" });
+  test("⌘ takes Ctrl's keys, shown as the Mac writes them, and the traffic lights stand for the window buttons", async ({
+    page,
+  }) => {
+    await launch(page, { projects: [alpha] });
+    await expect(page.getByRole("button", { name: "Minimize" })).toHaveCount(0);
+    const inFiles = page.getByRole("tab", { name: "In files", exact: true });
+    await page.keyboard.press("Control+Shift+KeyF");
+    await expect(inFiles).toHaveAttribute("aria-selected", "false");
+    await page.keyboard.press("Meta+Shift+KeyF");
+    await expect(inFiles).toHaveAttribute("aria-selected", "true");
+    await expect(inFiles).toHaveAttribute("title", "⇧ ⇧ Tab, ⌘⇧F");
+    await page.keyboard.press("Escape");
+    await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+    await page.locator(".xterm-helper-textarea").focus();
+    await page.keyboard.press("F1");
+    await expect(page.getByRole("dialog", { name: "Keys" })).toContainText("Close the project⌘W");
+  });
+});
+
+test("change bars: git's changed lines, plus edited ones until git answers again after the save; one track mark per run", async ({
+  page,
+}) => {
+  const diff = `call_git_diff_head ${file}`;
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [file]: `one\ntwo\nthree\n${"line\n".repeat(1000)}` },
+      stdout: { [diff]: ["@@ -2 +2 @@", "-2", "+two"] },
+    },
+    { [`last-file:${alpha}`]: file },
+  );
+  const changed = page.locator(".cm-lineNumbers .cm-changed");
+  const marks = page.locator(".cm-scroll-mark");
+  await expect(changed).toHaveText(["2"]);
+  await expect(marks).toHaveCount(1);
+  await page.locator(".cm-line").nth(2).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await expect(changed).toHaveText(["2", "3"]);
+  await expect(marks).toHaveCount(1);
+  await expect(marks).toBeVisible();
+  await page.locator(".pane-header").click();
+  await expect(changed).toHaveText(["2"]);
+});
+
+test("pressing a changed line's number toggles the diff against HEAD: deleted and added characters marked in the line", async ({
+  page,
+}) => {
+  const diff = `call_git_diff_head ${file}`;
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [file]: "one\ntwo!\nthree\n" },
+      stdout: { [diff]: ["@@ -2 +2 @@", "-tw0", "+two!"], "call_git_show_head src/main.ts": ["one", "tw0", "three"] },
+    },
+    { [`last-file:${alpha}`]: file },
+  );
+  const changed = page.locator(".cm-lineNumbers .cm-changed");
+  const [added, deleted] = [page.locator(".cm-changedText"), page.locator(".cm-deletedText")];
+  await expect(changed).toHaveText(["2"]);
+  await expect(added).toHaveCount(0);
+  await changed.click();
+  await expect(added).toHaveText("o!");
+  await expect(deleted).toHaveText("0");
+  await changed.click();
+  await expect(added).toHaveCount(0);
+  await expect(deleted).toHaveCount(0);
+});
+
+test("a file git doesn't track has no change bars, edited lines neither", async ({ page }) => {
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [file]: "one\ntwo\n" },
+      stdout: { [`call_git_diff_head ${file}`]: ["@@ -1 +1 @@"] },
+      stderr: { [`call_git_ls_files ${file}`]: [`error: pathspec '${file}' did not match any file(s) known to git`] },
+    },
+    { [`last-file:${alpha}`]: file },
+  );
+  await expect.poll(() => calls(page, "call_git_ls_files")).toHaveLength(1);
+  await page.locator(".cm-line").first().click();
+  await page.keyboard.type("!");
+  await expect(page.locator(".cm-lineNumbers .cm-changed")).toHaveCount(0);
+  expect(await calls(page, "call_git_diff_head")).toHaveLength(0);
+});
+
+test("a file new since HEAD: all its lines changed, its diff all added", async ({ page }) => {
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [file]: "one\ntwo\n" },
+      stdout: { [`call_git_diff_head ${file}`]: ["@@ -0,0 +1,2 @@", "+one", "+two"] },
+      stderr: { "call_git_show_head src/main.ts": ["fatal: path 'src/main.ts' exists on disk, but not in 'HEAD'"] },
+    },
+    { [`last-file:${alpha}`]: file },
+  );
+  const changed = page.locator(".cm-lineNumbers .cm-changed");
+  await expect(changed).toHaveText(["1", "2"]);
+  await changed.first().click();
+  await expect(page.locator(".cm-insertedLine")).toHaveCount(2);
+  await expect(page.locator(".cm-deletedChunk")).toHaveText(""); // the merge view's empty chunk: nothing deleted
+});
+
+test("pressing a change's track mark scrolls to it", async ({ page }) => {
+  const diff = `call_git_diff_head ${file}`;
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "line\n".repeat(1000) }, stdout: { [diff]: ["@@ -700 +700 @@"] } },
+    { [`last-file:${alpha}`]: file },
+  );
+  const changed = page.locator(".cm-lineNumbers .cm-changed");
+  await expect(changed).toHaveCount(0);
+  await page.locator(".cm-scroll-mark").click();
+  await expect(changed).toHaveText(["700"]);
+  await expect(changed).toBeInViewport();
+});
+
+test("outside a repository, Context offers git init behind a Yes / No box", async ({ page }) => {
+  await launch(page, {
+    projects: [alpha],
+    stderr: { [status]: ["fatal: not a git repository (or any of the parent directories): .git"] },
+  });
+  const runs = async () => (await gitCalls(page)).map((c) => c.cmd);
+  const question = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Initialize one…" }).click();
+  await expect(question).toContainText("Initialize a Git repository");
+  await page.keyboard.press("Escape");
+  await expect(question).toHaveCount(0);
+  expect(await runs()).not.toContain("call_git_init");
+  // Outside a repository git diff fails with its --no-index usage: it must not run, or its error could show instead.
+  expect((await runs()).filter((cmd) => cmd.startsWith("call_git_diff"))).toEqual([]);
+  await page.getByRole("button", { name: "Initialize one…" }).click();
+  await question.getByRole("button", { name: "Yes" }).click();
+  await expect.poll(runs).toContain("call_git_init");
+  await expect(question).toHaveCount(0);
+});
+
+test("hovering a change shows + to stage it, a staged one − to unstage; a list's label does all of them", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: { [status]: ["## main", "M  src/staged.ts", " M src/main.ts", "?? notes 1.txt"] },
+  });
+  await expect(page.getByRole("button", { name: "Stage notes 1.txt" })).toBeHidden();
+  const press = async (row: Locator) => {
+    await row.hover();
+    await row.getByRole("button", { name: /^(Stage|Unstage)/ }).click();
+  };
+  await press(page.locator(".git-row", { hasText: "notes 1.txt" }));
+  await press(page.locator(".git-row", { hasText: "staged.ts" }));
+  await press(page.locator(".git-list-header", { hasText: "Changes" }));
+  await press(page.locator(".git-list-header", { hasText: "Staged" }));
+  await expect
+    .poll(() => stagings(page))
+    .toEqual([
+      ["call_git_add", "notes 1.txt"],
+      ["call_git_reset", "src/staged.ts"],
+      ["call_git_add", null],
+      ["call_git_reset", null],
+    ]);
+});
+
+const feature = "C:/work/alpha-feature";
+const worktreeList = [
+  `worktree ${alpha}`,
+  "HEAD a1b2c3d4e5",
+  "branch refs/heads/main",
+  "",
+  "worktree C:/work/alpha-fix",
+  "HEAD f6e5d4c3b2",
+  "detached",
+  "",
+  `worktree ${feature}`,
+  "HEAD 0123456789",
+  "branch refs/heads/feature",
+];
+
+test("only opened worktrees show under their project: its + lists git's others, × forgets one, a gone one is dropped", async ({
+  page,
+}) => {
+  const openedKey = `opened-worktrees:${alpha}`;
+  await launch(
+    page,
+    { projects: [alpha], stdout: { call_git_worktree_list: worktreeList } },
+    { [openedKey]: JSON.stringify(["C:/work/alpha-gone"]) },
+  );
+  const sidebar = page.locator(".panes:not([inert]) .sidebar");
+  const rows = sidebar.locator(".sidebar-worktree");
+  const opened = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), openedKey);
+  await expect.poll(opened).toEqual([]);
+  await expect(rows).toHaveCount(0);
+  await sidebar.locator(".sidebar-project-row").hover();
+  await sidebar.getByRole("button", { name: "Open a worktree of alpha" }).click();
+  await expect(sidebar.getByRole("menuitem")).toHaveText(["f6e5d4c", "feature", "New worktree…"]);
+  await sidebar.getByRole("menuitem", { name: "feature" }).click();
+  await expect(rows).toHaveText(["feature"]);
+  expect(await opened()).toEqual(["C:/work/alpha-feature"]);
+  await sidebar.locator(".sidebar-worktree-row").hover();
+  await sidebar.getByRole("button", { name: "Close feature" }).click();
+  await expect(rows).toHaveCount(0);
+});
+
+test("New worktree… adds a branch's checkout in <project>-worktrees, asking again with git's error; the bin removes one (asked), forced once git refuses, the editor back in the project", async ({
+  page,
+}) => {
+  const openedKey = `opened-worktrees:${alpha}`;
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      stdout: { call_git_worktree_list: worktreeList },
+      stderr: {
+        "call_git_worktree_add C:/work/alpha-worktrees/main main": ["fatal: a branch named 'main' already exists"],
+        [`call_git_worktree_remove ${feature}`]: [
+          "fatal: 'C:/work/alpha-feature' contains modified or untracked files",
+        ],
+      },
+    },
+    { [openedKey]: JSON.stringify([feature]), [`checkout:${alpha}`]: feature },
+  );
+  const sidebar = page.locator(".panes:not([inert]) .sidebar");
+  const dialog = page.getByRole("dialog");
+  const opened = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), openedKey);
+  await sidebar.locator(".sidebar-project-row").hover();
+  await sidebar.getByRole("button", { name: "Open a worktree of alpha" }).click();
+  await sidebar.getByRole("menuitem", { name: "New worktree…" }).click();
+  await dialog.getByRole("textbox", { name: "Branch" }).fill("main");
+  await dialog.getByRole("textbox", { name: "Branch" }).press("Enter");
+  await expect(dialog).toContainText("a branch named 'main' already exists");
+  await dialog.getByRole("textbox", { name: "Branch" }).fill("fix/login");
+  await dialog.getByRole("button", { name: "Yes" }).click();
+  await expect.poll(opened).toEqual([feature, "C:/work/alpha-worktrees/fix-login"]);
+  expect(await calls(page, "call_git_worktree_add")).toMatchObject([
+    { path: "C:/work/alpha-worktrees/main", branch: "main" },
+    { path: "C:/work/alpha-worktrees/fix-login", branch: "fix/login" },
+  ]);
+
+  await expect(sidebar.locator(".sidebar-worktree")).toHaveAttribute("aria-current", "page");
+  await sidebar.locator(".sidebar-worktree-row").hover();
+  await sidebar.getByRole("button", { name: "Remove feature" }).click();
+  await dialog.getByRole("button", { name: "Yes" }).click();
+  await expect(dialog).toContainText("contains modified or untracked files");
+  await dialog.getByRole("button", { name: "Yes" }).click();
+  await expect(sidebar.locator(".sidebar-worktree")).toHaveCount(0);
+  expect(await calls(page, "call_git_worktree_remove")).toMatchObject([
+    { path: feature, force: false },
+    { path: feature, force: true },
+  ]);
+  await expect(sidebar.locator(".sidebar-project")).toHaveAttribute("aria-current", "page");
+});
+
+test("a worktree's click makes it the editor's checkout, Git there; the project's row takes the editor back; a remembered one git dropped falls back", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], stdout: { call_git_worktree_list: worktreeList } },
+    { [`opened-worktrees:${alpha}`]: JSON.stringify([feature]), [`checkout:${alpha}`]: "C:/work/alpha-gone" },
+  );
+  const sidebar = page.locator(".panes:not([inert]) .sidebar");
+  const [project, worktree] = [sidebar.locator(".sidebar-project"), sidebar.locator(".sidebar-worktree")];
+  await expect(project).toHaveAttribute("aria-current", "page");
+  await worktree.click();
+  await expect(worktree).toHaveAttribute("aria-current", "page");
+  await expect(project).not.toHaveAttribute("aria-current");
+  await expect
+    .poll(() => calls(page, "open_checkout"))
+    .toEqual([
+      { cwd: alpha, checkout: "C:/work/alpha-gone" },
+      { cwd: alpha, checkout: feature },
+    ]);
+  await expect.poll(() => calls(page, "call_git_status")).toContainEqual(expect.objectContaining({ cwd: feature }));
+  await project.click();
+  await expect(project).toHaveAttribute("aria-current", "page");
+  expect(await page.evaluate((key) => localStorage.getItem(key), `checkout:${alpha}`)).toBe(alpha);
+});
+
+test("every checkout's shells show under it at once, any one a click away; a worktree with shells stays, without ×, marked gone once git drops it", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: { call_git_worktree_list: worktreeList },
+    terminals: { [alpha]: ["t7", { id: "t8", checkout: feature }, { id: "t9", checkout: "C:/work/alpha-removed" }] },
+  });
+  const sidebar = page.locator(".panes:not([inert]) .sidebar");
+  const shellsOf = (name: string) => sidebar.getByRole("tablist", { name: `Shells of ${name}`, exact: true });
+  await expect(shellsOf("alpha").getByRole("tab")).toHaveCount(1);
+  await expect(sidebar.locator(".sidebar-worktree")).toHaveText(["feature", "alpha-removed"]);
+  await expect(sidebar.locator(".sidebar-worktree").getByLabel("Gone")).toHaveCount(1);
+  await expect(shellsOf("alpha-removed").getByRole("tab")).toHaveCount(1);
+  await shellsOf("feature").getByRole("tab").click();
+  await expect(page.locator(".panes:not([inert]) .layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
+  await expect(page.locator(".shell-header .crumbs")).toContainText("alpha-feature");
+  await sidebar.locator(".sidebar-worktree-row", { hasText: "feature" }).hover();
+  await sidebar.getByRole("button", { name: "New shell in feature" }).click();
+  await expect.poll(() => calls(page, "open_terminal")).toMatchObject([{ cwd: alpha, checkout: feature }]);
+  await expect(shellsOf("feature").getByRole("tab")).toHaveCount(2);
+});
+
+test("stashes under the changes: apply / drop (asked) / a click's diff run on the hash's index in a fresh list; Stash takes a message and untracked", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: {
+      [status]: ["## main", " M src/main.ts", "?? notes.txt"],
+      call_git_stash_list: ["a1\t2 hours ago\tOn main: newer", "b2\t3 days ago\tOn main: older"],
+    },
+  });
+  const stashCalls = async () =>
+    (await gitCalls(page))
+      .filter((c) => c.cmd.startsWith("call_git_stash_") && c.cmd !== "call_git_stash_list")
+      .map(({ cmd, args }) => [cmd, args.index ?? { message: args.message, untracked: args.untracked }]);
+  const question = page.getByRole("dialog");
+  const older = page.locator(".git-row", { hasText: "older" });
+  await older.hover();
+  await older.getByRole("button", { name: /^Apply/ }).click();
+  await older.getByRole("button", { name: /^Drop/ }).click();
+  await expect(question).toContainText("On main: older");
+  await question.getByRole("button", { name: "Yes" }).click();
+  await older.locator(".stash-message").click();
+  await expect(page.locator(".output .run b", { hasText: "call_git_stash_show 1" })).toBeVisible();
+  await page.locator(".git-list-header", { hasText: "Changes" }).hover();
+  await page.getByRole("button", { name: "Stash", exact: true }).click();
+  await question.getByRole("checkbox").check();
+  await question.getByRole("textbox", { name: "Stash message" }).fill("--all");
+  await question.getByRole("textbox", { name: "Stash message" }).press("Enter");
+  await expect.poll(stashCalls).toEqual([
+    ["call_git_stash_apply", 1],
+    ["call_git_stash_drop", 1],
+    ["call_git_stash_show", 1],
+    ["call_git_stash_push", { message: "--all", untracked: true }],
+  ]);
+});
+
+test("Commit (and Ctrl+Enter) is off without a message; it commits the message whole; git's error shows over the box, the lists stay, an edit clears it; git outputs' tab marks it", async ({
+  page,
+}) => {
+  const message = "--amend";
+  await launch(page, {
+    projects: [alpha],
+    stdout: { [status]: ["## main", "M  src/staged.ts"] },
+    stderr: { [`call_git_commit ${message}`]: ["hook failed"] },
+  });
+  const box = page.getByRole("textbox", { name: "Commit message" });
+  await expect(page.getByRole("button", { name: "Commit", exact: true })).toBeDisabled();
+  await box.press("Control+Enter");
+  await box.fill(message);
+  await box.press("Control+Enter");
+  await expect(page.getByRole("alert")).toHaveText("hook failed");
+  await expect(page.locator(".section-row", { hasText: "staged.ts" })).toBeVisible();
+  await expect(box).toHaveValue(message);
+  expect((await calls(page, "call_git_commit")).map((args) => args.message)).toEqual([message]);
+  await box.fill(`${message} `);
+  await expect(page.getByRole("alert")).toBeHidden();
+  await page.getByRole("button", { name: "Git outputs" }).click();
+  await expect(page.getByRole("tab", { name: /git outputs/ }).getByRole("img", { name: "Failed" })).toBeVisible();
+});
+
+test("Git's ⋮ shows a folder tree, folders first; a folder stages whole; view and folds survive a reload", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: { [status]: ["## main", "M  src/a.ts", " M src/ui/c.ts", " M src/b.ts", " M README.md"] },
+  });
+  const folders = page.locator(".git-row > [aria-expanded]");
+  const rows = page.locator(".git-row > .section-row");
+  const toggle = async () => {
+    await page.getByRole("button", { name: "Git view options" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Group by directory" }).click();
+  };
+  await expect(page.locator(".git-row .row-secondary", { hasText: "src/ui" })).toHaveCount(1);
+  await toggle();
+  await expect(rows).toHaveCount(7);
+  await expect(rows).toContainText(["▾src", "a.ts", "▾src", "▾ui", "c.ts", "b.ts", "README.md"]);
+  await expect(page.locator(".git-row .row-secondary", { hasText: "src" })).toHaveCount(0);
+  await folders.nth(1).click();
+  await expect(rows).toContainText(["▾src", "a.ts", "▸src", "README.md"]);
+  const changesSource = page.locator(".git-row", { has: page.locator("[aria-expanded=false]") });
+  await changesSource.hover();
+  await changesSource.getByRole("button", { name: "Stage src/" }).click();
+  await expect.poll(() => stagings(page)).toContainEqual(["call_git_add", "src"]);
+  await page.reload();
+  await expect(rows).toHaveCount(4);
+  await toggle();
+  await expect(folders).toHaveCount(0);
+});
+
+test("a file opens at the caret and scroll it was left at; scrolling keeps the new place", async ({ page }) => {
+  const key = `file-position:${file}`;
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "line\n".repeat(1000) } },
+    { [`last-file:${alpha}`]: file, [key]: JSON.stringify({ anchor: 3002, head: 3002, top: 3000 }) },
+  );
+  const lineNumber = (n: number) =>
+    page.locator(".cm-lineNumbers .cm-gutterElement", { hasText: new RegExp(`^${n}$`) });
+  await expect(lineNumber(601)).toBeInViewport();
+  await expect(lineNumber(598)).not.toBeInViewport();
+  const scroller = page.locator(".cm-scroller");
+  const before = await scroller.evaluate((element) => element.scrollTop);
+  await scroller.hover();
+  await page.mouse.wheel(0, 500);
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(before + 250);
+  const remembered = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), key);
+  await expect.poll(async () => (await remembered()).top).toBeGreaterThan(3000);
+  expect(await remembered()).toMatchObject({ anchor: 3002, head: 3002 });
+});
+
+test("opening a file forgets the oldest remembered positions beyond 2000", async ({ page }) => {
+  const position = (time: number) => JSON.stringify({ anchor: 0, head: 0, top: 0, time });
+  const seeded = Object.fromEntries(
+    Array.from({ length: 2005 }, (_, time) => [`file-position:old-${time}`, position(time)]),
+  );
+  await launch(page, { projects: [alpha], files: { [file]: "one" } }, { [`last-file:${alpha}`]: file, ...seeded });
+  await expect(page.locator(".cm-content")).toContainText("one");
+  const stored = (key: string) => page.evaluate((key) => localStorage.getItem(key), key);
+  expect(await stored("file-position:old-4")).toBeNull();
+  expect(await stored("file-position:old-5")).not.toBeNull();
+});
+
+test("the editor cancels a middle press (kept for Declaration or Usages): no WebView2 autoscroll", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n" } }, { [`last-file:${alpha}`]: file });
+  // Headless Chromium has no autoscroll to see, so the check is the press's default being prevented.
+  expect(
+    await page
+      .locator(".cm-line")
+      .first()
+      .evaluate(
+        (line) => !line.dispatchEvent(new MouseEvent("mousedown", { button: 1, bubbles: true, cancelable: true })),
+      ),
+  ).toBe(true);
+});
+
+test("Tab in the editor indents by the file's own step, the search staying closed", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "f {\n    g;\n}\n" } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-line").nth(1).click();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".cm-line").nth(1)).toHaveText(/^ {8}g;$/);
+  await expect(page.locator(".cm-content")).toBeFocused();
+});
+
+test("the status line shows the caret, the file's git state, language, indentation and line ending", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [file]: "/**\r\n * a\r\n */\r\nf {\r\n  g {\r\n    h;\r\n  }\r\n}\r\n" },
+      stdout: {
+        [status]: ["## main", "MM src/main.ts"],
+        "call_git_diff_numstat staged": ["24\t10\tsrc/main.ts"],
+        call_git_diff_numstat: ["1\t0\tsrc/main.ts"],
+      },
+    },
+    { [`last-file:${alpha}`]: file },
+  );
+  const parts = page.locator(".panes:not([inert]) .status-line span");
+  await expect(parts).toHaveText(["1:1", "staged +24 −10, changed +1 −0", "TypeScript", "2 spaces", "CRLF"]);
+  await page.locator(".cm-line").nth(5).click();
+  await page.keyboard.press("End");
+  await expect(parts.first()).toHaveText("6:7");
+});
+
+test("the search pane, the start with no file, lists folders first; a click selects and opens a folder, a double click opens a file", async ({
+  page,
+}) => {
+  const readme = `${alpha}/README.md`;
+  await launch(page, { projects: [alpha], files: { [file]: "one\n", [readme]: "# alpha\n" } });
+  const rows = searchRows(page);
+  await expect(rows).toHaveText(["▸src", "README.md"]);
+  await rows.first().click();
+  await expect(rows).toHaveText(["▾src", "main.ts", "README.md"]);
+  await expect(rows.locator(".icon")).toHaveCount(3);
+  await rows.nth(1).click();
+  await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(preview(page)).toHaveText("one");
+  await rows.nth(1).dblclick();
+  await expect(searchTree(page)).toBeHidden();
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await page.reload();
+  await page.locator(".cm-content").press("Shift");
+  await page.keyboard.press("Shift");
+  await expect(rows).toHaveText(["▾src", "main.ts", "README.md"]);
+});
+
+test("the search pane's keys: ↓ / ↑ select and preview, → / ← open and close a folder, Enter or a click on the preview opens; Esc keeps the open file", async ({
+  page,
+}) => {
+  const readme = `${alpha}/README.md`;
+  await launch(page, { projects: [alpha], files: { [file]: "one\n", [readme]: "# alpha\n" } });
+  const rows = searchRows(page);
+  await expect(rows).toHaveText(["▸src", "README.md"]);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  await expect(rows).toHaveText(["▾src", "main.ts", "README.md"]);
+  await page.keyboard.press("ArrowLeft");
+  await expect(rows).toHaveText(["▸src", "README.md"]);
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(preview(page)).toHaveText("# alpha");
+  await page.keyboard.press("Enter");
+  await expect(searchTree(page)).toBeHidden();
+  await expect(page.locator(".cm-content")).toHaveText("# alpha");
+  await expect(page.locator(".cm-content")).toBeFocused();
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(searchBar(page)).toBeFocused();
+  await expect(rows.nth(1)).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowRight");
+  await expect(rows).toHaveText(["▾src", "main.ts", "README.md"]);
+  await page.keyboard.press("ArrowDown");
+  await expect(preview(page)).toHaveText("one");
+  const crumbs = page.getByRole("region", { name: "Preview" }).getByRole("navigation", { name: "Breadcrumb" });
+  await expect(crumbs.locator("span")).toHaveText(["alpha", "src", "main.ts"]);
+  await preview(page).click();
+  await expect(searchTree(page)).toBeHidden();
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await page.keyboard.press("Control+Alt+KeyF");
+  await page.keyboard.press("Escape");
+  await expect(searchTree(page)).toBeHidden();
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await expect(page.locator(".cm-content")).toBeFocused();
+});
+
+test("Ctrl+F searches in the file: its matches listed and highlighted, the first after the caret selected; ↓ / ↑ step, Esc puts the caret back, Enter stays at the match", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "one two\none\nthree one\n" } },
+    { [`last-file:${alpha}`]: file },
+  );
+  expect(await page.locator(".search-bar").evaluate((bar) => bar.clientWidth)).toBe(
+    await page.locator(".editing").evaluate((pane) => pane.clientWidth),
+  );
+  await page.locator(".cm-content").press("End");
+  await page.keyboard.press("Control+KeyF");
+  await expect(searchBar(page)).toBeFocused();
+  await expect(page.getByRole("tab", { name: "In file", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.type("ONE");
+  await expect(searchRows(page)).toHaveText(["1one two", "2one", "3three one"]);
+  await expect(page.locator(".cm-search-match")).toHaveCount(3);
+  const count = page.locator(".search-bar .count");
+  await expect(count).toHaveText("2 / 3");
+  await page.keyboard.press("ArrowDown");
+  await expect(count).toHaveText("3 / 3");
+  await page.keyboard.press("ArrowUp");
+  await expect(count).toHaveText("2 / 3");
+  await page.keyboard.press("Alt+KeyC");
+  await expect(count).toHaveText("No results");
+  await page.keyboard.press("Escape");
+  await expect(searchTree(page)).toBeHidden();
+  await expect(page.locator(".cm-search-match")).toHaveCount(0);
+  await page.keyboard.type("X");
+  await expect(page.locator(".cm-line")).toHaveText(["one twoX", "one", "three one", ""]);
+  await page.keyboard.press("Control+KeyF");
+  await page.keyboard.press("Alt+KeyC");
+  await page.keyboard.press("ArrowDown");
+  await expect(count).toHaveText("3 / 3");
+  await page.keyboard.press("Enter");
+  await expect(searchTree(page)).toBeHidden();
+  await expect(page.locator(".cm-content")).toBeFocused();
+  await page.keyboard.type("X");
+  await expect(page.locator(".cm-line")).toHaveText(["one twoX", "one", "three X", ""]);
+});
+
+test("a selection fills the query: Ctrl+Shift+F searches it in files, Alt+C turns match case on", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one two\n" } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").press("Shift+End");
+  await page.keyboard.press("Control+Shift+KeyF");
+  await expect(searchBar(page)).toHaveValue("one two");
+  await expect(page.getByRole("tab", { name: "In files" })).toHaveAttribute("aria-selected", "true");
+  await expect(commandLine(page)).toHaveValue("call_rg 'one two'");
+  await page.keyboard.press("Alt+KeyC");
+  await expect(page.getByRole("button", { name: "Match case" })).toHaveAttribute("aria-pressed", "true");
+  await expect(commandLine(page)).toHaveValue("call_rg 'one two' matchCase");
+});
+
+test("the command line sets the query and options; a flag the mode doesn't show runs nothing; Ctrl+Enter writes it into the shell", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n" } },
+    { [`last-file:${alpha}`]: file, [`focused-shell:${alpha}`]: "t7" },
+  );
+  await page.keyboard.press("Control+Shift+KeyF");
+  await page.keyboard.type("one");
+  await expect(commandLine(page)).toHaveValue("call_rg one");
+  await commandLine(page).fill("call_rg 'two words' matchCase");
+  await expect(searchBar(page)).toHaveValue("two words");
+  await expect(page.getByRole("button", { name: "Match case" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => calls(page, "call_rg")).toContainEqual(expect.objectContaining({ query: "two words" }));
+  await commandLine(page).fill("call_rg two --pre=calc.exe");
+  await expect(commandLine(page)).toHaveAttribute("aria-invalid", "true");
+  await expect(searchBar(page)).toHaveClass("unsupported");
+  const runs = (await calls(page, "call_rg")).length;
+  await page.keyboard.press("Control+Enter");
+  await expect
+    .poll(() => calls(page, "write_terminal"))
+    .toContainEqual({ id: "t7", data: "call_rg two --pre=calc.exe" });
+  expect(await calls(page, "call_rg")).toHaveLength(runs);
+  await searchBar(page).fill("three");
+  await expect(commandLine(page)).toHaveValue("call_rg three matchCase");
+});
+
+test("Files dims what git ignores, and everything inside an ignored folder", async ({ page }) => {
+  const readme = `${alpha}/README.md`;
+  const checkIgnore = "call_git_check_ignore src/ README.md";
+  await launch(page, {
+    projects: [alpha],
+    files: { [file]: "one\n", [readme]: "# alpha\n" },
+    stdout: { [checkIgnore]: ["src/"] },
+  });
+  const rows = searchRows(page);
+  await rows.first().click();
+  await expect(rows).toHaveText(["▾src", "main.ts", "README.md"]);
+  await expect(rows).toHaveClass([/ignored/, /ignored/, /^section-row$/]);
+  expect(await calls(page, "call_git_check_ignore")).toHaveLength(1);
+});
+
+test("Files colours rows by git status; a folder holding changes shows as modified", async ({ page }) => {
+  await launch(page, {
+    projects: [alpha],
+    files: { [file]: "one\n", [`${alpha}/new.ts`]: "x\n", [`${alpha}/README.md`]: "# alpha\n" },
+    stdout: { [status]: ["## main", " M src/main.ts", "?? new.ts"] },
+  });
+  const rows = searchRows(page);
+  await rows.first().click();
+  await expect(rows).toHaveText(["▾src", "main.ts", "new.ts", "README.md"]);
+  for (const [row, letter] of [
+    [0, "M"],
+    [1, "M"],
+    [2, "U"],
+  ] as const)
+    await expect(rows.nth(row)).toHaveAttribute("data-status", letter);
+  await expect(rows.nth(3)).not.toHaveAttribute("data-status");
+});
+
+test("an ignored folder's toggle has the search look into it: it and what it holds lose the dimming", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    files: { [file]: "one\n", [`${alpha}/.tasks/remaining.md`]: "x\n" },
+    stdout: { "call_git_check_ignore .tasks/ src/": [".tasks/"] },
+  });
+  const rows = searchRows(page);
+  await rows.first().click();
+  await expect(rows).toHaveText(["▾.tasks", "remaining.md", "▸src"]);
+  await expect(rows).toHaveClass([/ignored/, /ignored/, "section-row"]);
+  const toggle = page.getByRole("button", { name: "Search in .tasks" });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(rows).toHaveClass(["section-row", "section-row", "section-row"]);
+  expect(await calls(page, "set_searched")).toEqual([{ root: alpha, folder: ".tasks", searched: true }]);
+  await expect(searchBar(page)).toBeFocused();
+});
+
+test("an ignore rule change asks git again in the folders below it only", async ({ page }) => {
+  const readme = `${alpha}/README.md`;
+  const checkIgnore = "call_git_check_ignore";
+  const [checkRoot, checkSource] = [`${checkIgnore} src/ README.md`, `${checkIgnore} src/main.ts`] as const;
+  await launch(page, { projects: [alpha], files: { [file]: "one\n", [readme]: "# alpha\n" }, stdout: {} });
+  const rows = searchRows(page);
+  await rows.first().click();
+  await expect(rows).toHaveText(["▾src", "main.ts", "README.md"]);
+  await expect(rows.and(page.locator(".ignored"))).toHaveCount(0);
+  const checks = async () => (await calls(page, checkIgnore)).length;
+  const before = await checks();
+  await page.evaluate(
+    ([alpha, checkRoot, checkSource]) => {
+      window.scenario.stdout![checkRoot] = ["README.md"];
+      window.scenario.stdout![checkSource] = ["src/main.ts"];
+      window.emit("ignore-changed", { cwd: alpha, folders: ["src"] });
+    },
+    [alpha, checkRoot, checkSource] as const,
+  );
+  await expect(rows).toHaveClass(["section-row", /ignored/, "section-row"]);
+  expect(await checks()).toBe(before + 1);
+  await page.evaluate((alpha) => window.emit("ignore-changed", { cwd: alpha, folders: [""] }), alpha);
+  await expect(rows).toHaveClass(["section-row", /ignored/, /ignored/]);
+  expect(await checks()).toBe(before + 3);
+});
+
+test("the watcher refreshes the search tree, Git and an unedited editor; a deleted file closes to the search", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "one\n" }, stdout: { [status]: ["## main"] } },
+    { [`last-file:${alpha}`]: file },
+  );
+  const rows = searchRows(page);
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(rows).toHaveText(["▾src", "main.ts"]);
+  expect(await calls(page, "watch")).toEqual([{ cwd: alpha }]);
+  await page.evaluate(
+    ([alpha, file, status]) => {
+      window.scenario.files![file] = "zero\none\n";
+      window.scenario.files![`${alpha}/README.md`] = "";
+      window.scenario.stdout![status] = ["## main", "?? README.md"];
+    },
+    [alpha, file, status] as const,
+  );
+  await page.evaluate((alpha) => window.emit("files-changed", { cwd: alpha, folders: [""] }), alpha);
+  await expect(rows).toHaveText(["▾src", "main.ts", "README.md"]);
+  await page.keyboard.press("Escape");
+  await page.evaluate((alpha) => window.emit("git-changed", alpha), alpha);
+  await expect(page.locator(".cm-line")).toHaveText(["zero", "one", ""]);
+  await expect(page.locator(".git-row", { hasText: "README.md" })).toHaveCount(1);
+  await page.evaluate(
+    ([alpha, file]) => {
+      delete window.scenario.files![file];
+      window.emit("git-changed", alpha);
+    },
+    [alpha, file] as const,
+  );
+  await expect(searchTree(page)).toBeVisible();
+  await expect(page.locator(".search-pane .problem")).toHaveCount(0);
+});
+
+test("a config chip's click toggles its quick look; a double-click opens it in the editor", async ({ page }) => {
+  const biome = `${alpha}/biome.json`;
+  await launch(page, {
+    projects: [alpha],
+    detected: { kind: "Rust crate", manifests: ["Cargo.toml"], configs: ["biome.json"] },
+    files: { [biome]: "{}\n" },
+  });
+  const chip = page.getByRole("button", { name: "Quick look at biome.json" });
+  await chip.click();
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  await chip.dblclick();
+  await expect(page.locator(".editing .cm-content")).toHaveText("{}");
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+});
+
+const holdDoubleAlt = async (page: Page) => {
+  await page.keyboard.press("Alt");
+  await page.keyboard.down("Alt");
+};
+
+test("caret history: a jump away is an entry, Alt+← returns to it and Alt+→ comes back, with no box", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(1000) } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("Control+End");
+  await expect.poll(() => caretEntries(page)).toHaveLength(2);
+  const lineNumber = (n: number) =>
+    page.locator(".cm-lineNumbers .cm-gutterElement", { hasText: new RegExp(`^${n}$`) });
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(lineNumber(1)).toBeInViewport();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(lineNumber(1001)).toBeInViewport();
+  await expect(page.getByRole("region", { name: "Caret history" })).toBeHidden();
+});
+
+const askEditor = (page: Page, id: number, project: string, tool: string, args: Record<string, unknown> = {}) =>
+  page.evaluate((request) => window.emit("mcp-request", request), { id, project, tool, arguments: args });
+
+test("an agent's get_open_file answers the file, caret, selection (from 1), its text and unsaved changes", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\ntwo words\n" } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type("x");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  await askEditor(page, 1, alpha, "get_open_file");
+  const at = (line: number, column: number) => ({ line, column });
+  await expect
+    .poll(() => calls(page, "answer_mcp"))
+    .toEqual([
+      {
+        id: 1,
+        error: null,
+        result: {
+          path: file,
+          caret: at(2, 5),
+          selection: { start: at(2, 5), end: at(2, 10) },
+          selectedText: "words",
+          unsaved: true,
+        },
+      },
+    ]);
+});
+
+test("an agent's open_file opens a checkout-relative path at its line and column, caret history taking it; a missing file is its error; another project's call isn't this window's", async ({
+  page,
+}) => {
+  const other = `${alpha}/src/other.ts`;
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "main\n", [other]: "one\ntwo\n" } },
+    { [`last-file:${alpha}`]: file },
+  );
+  await askEditor(page, 1, beta, "open_file", { path: "src/other.ts" });
+  await askEditor(page, 2, alpha, "open_file", { path: "src/other.ts", line: 2, column: 3 });
+  await expect.poll(() => calls(page, "answer_mcp")).toEqual([{ id: 2, result: { path: other }, error: null }]);
+  await expect(page.locator(".cm-content")).toHaveText("onetwo");
+  await expect.poll(async () => (await caretEntries(page)).at(-1)).toMatchObject({ path: other, line: 2, column: 3 });
+  await askEditor(page, 3, alpha, "open_file", { path: `${alpha}/src/gone.ts` });
+  await expect
+    .poll(async () => (await calls(page, "answer_mcp")).at(-1))
+    .toEqual({ id: 3, result: null, error: `${alpha}/src/gone.ts: no such file` });
+});
+
+const pythonFile = `${alpha}/src/main.py`;
+
+test("a Python file starts its language server: its diagnostic underlined, its state in the status line, a click shows its stderr and restarts it", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], files: { [pythonFile]: "main = 1\n" }, languageServer: { stderr: ["ty starting"] } },
+    { [`last-file:${alpha}`]: pythonFile },
+  );
+  await expect(page.locator(".cm-lintRange-error")).toHaveText("main");
+  await expect(page.locator(".cm-lintRange-error")).toHaveCSS("text-decoration-style", "wavy");
+  const state = page.locator(".panes:not([inert]) .status-line .language-server");
+  await expect(state).toHaveText("python server: ready");
+  expect(await calls(page, "start_language_server")).toMatchObject([
+    { cwd: alpha, checkout: alpha, language: "python" },
+  ]);
+  await state.click();
+  const output = page.getByRole("dialog", { name: "Language server" });
+  await expect(output.locator("pre")).toHaveText("ty starting");
+  await output.getByRole("button", { name: "Restart" }).click();
+  await expect.poll(() => calls(page, "stop_language_server")).toEqual([{ id: 1 }]);
+  await expect.poll(async () => (await calls(page, "start_language_server")).length).toBe(2);
+  await expect(state).toHaveText("python server: ready");
+});
+
+test("F12 goes to the server's definition in another file, caret history taking the jump; F1 lists the server's keys", async ({
+  page,
+}) => {
+  const other = `${alpha}/src/other.py`;
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [pythonFile]: "import other\n", [other]: "one\ndef two(): pass\n" },
+      languageServer: { definition: { path: other, line: 1, character: 4 } },
+    },
+    { [`last-file:${alpha}`]: pythonFile },
+  );
+  await expect(page.locator(".panes:not([inert]) .language-server")).toHaveText("python server: ready");
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("F12");
+  await expect(page.locator(".cm-content")).toHaveText("onedef two(): pass");
+  await expect.poll(async () => (await caretEntries(page)).at(-1)).toMatchObject({ path: other, line: 2, column: 5 });
+  await page.keyboard.press("F1");
+  await expect(page.getByRole("dialog", { name: "Keys" })).toContainText(
+    "Go to definitionF12Find usagesShift F12Format the fileAlt Shift F",
+  );
+});
+
+test("double Alt held opens the caret history box: ← / → step, releasing Alt closes it there, Esc goes back to the start", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(1000) } }, { [`last-file:${alpha}`]: file });
+  const caretBox = page.getByRole("region", { name: "Caret history" });
+  const entries = caretBox.locator(".section-row");
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("Control+End");
+  await expect.poll(() => caretEntries(page)).toHaveLength(2);
+  const lineNumber = (n: number) =>
+    page.locator(".cm-lineNumbers .cm-gutterElement", { hasText: new RegExp(`^${n}$`) });
+  await holdDoubleAlt(page);
+  await expect(entries).toHaveCount(2);
+  await expect(entries.first()).toContainText("main.ts:1001:1");
+  await expect(entries.first()).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("ArrowLeft");
+  await expect(lineNumber(1)).toBeInViewport();
+  await expect(entries.nth(1)).toHaveAttribute("aria-current", "true");
+  await page.keyboard.up("Alt");
+  await expect(caretBox).toBeHidden();
+  await expect(lineNumber(1)).toBeInViewport();
+  await holdDoubleAlt(page);
+  await page.keyboard.press("ArrowRight");
+  await expect(lineNumber(1001)).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(lineNumber(1)).toBeInViewport();
+  await expect(caretBox).toBeHidden();
+  await page.keyboard.up("Alt");
+});
+
+test("double Alt released without a step closes the caret history box; an entry clicked while Alt is held goes there", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(1000) } }, { [`last-file:${alpha}`]: file });
+  const caretBox = page.getByRole("region", { name: "Caret history" });
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("Control+End");
+  await expect.poll(() => caretEntries(page)).toHaveLength(2);
+  await page.keyboard.press("Alt");
+  await page.keyboard.press("Alt");
+  await expect(caretBox).toBeHidden();
+  await holdDoubleAlt(page);
+  await caretBox.locator(".section-row").nth(1).click();
+  await expect(caretBox).toBeHidden();
+  await expect(page.locator(".cm-lineNumbers .cm-gutterElement", { hasText: /^1$/ })).toBeInViewport();
+  await page.keyboard.up("Alt");
+});
+
+test("caret history strikes out a deleted file's entries, and Alt+← / Alt+→ step over them", async ({ page }) => {
+  const [first, deleted] = [`${alpha}/src/first.ts`, `${alpha}/src/deleted.ts`];
+  const at = (path: string, line: number) => ({ path, offset: 0, line, column: 1, text: "", time: Date.now() });
+  await launch(
+    page,
+    { projects: [alpha], files: { [first]: "one\n", [deleted]: "two\n", [file]: "three\n" } },
+    {
+      [`last-file:${alpha}`]: file,
+      [`caret-history:${alpha}`]: JSON.stringify({ entries: [at(first, 1), at(deleted, 1), at(file, 1)], index: 2 }),
+    },
+  );
+  const entries = page.getByRole("region", { name: "Caret history" }).locator(".section-row");
+  await page.evaluate(
+    ([alpha, deleted]) => {
+      delete window.scenario.files![deleted];
+      window.emit("git-changed", alpha);
+    },
+    [alpha, deleted] as const,
+  );
+  await page.locator(".cm-content").focus();
+  await holdDoubleAlt(page);
+  await expect(entries.nth(1)).toBeDisabled();
+  await expect(entries.nth(1)).toHaveCSS("text-decoration-line", "line-through");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.locator(".cm-line").first()).toHaveText("one");
+  await expect(entries.nth(2)).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".cm-line").first()).toHaveText("three");
+  await page.keyboard.up("Alt");
+});
+
+test("the editor losing focus saves its edits", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n" } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("two");
+  expect(await calls(page, "write_file")).toHaveLength(0);
+  await page.locator(".pane-header").click();
+  await expect
+    .poll(() => calls(page, "write_file"))
+    .toEqual([{ root: alpha, path: file, text: "one\ntwo", expected: "one\n" }]);
+});
+
+test("closing a project saves its editor before Rust stops taking the project's files", async ({ page }) => {
+  await launch(page, { projects: [alpha, beta], files: { [file]: "one\n" } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("two");
+  await page.keyboard.press("Control+F4");
+  await expect.poll(() => calls(page, "close_project")).toEqual([{ path: alpha }]);
+  const commands = (await page.evaluate(() => window.calls)).map((call) => call.cmd);
+  expect(commands.indexOf("write_file")).toBeLessThan(commands.indexOf("close_project"));
+  expect(await page.evaluate(() => window.scenario.files)).toEqual({ [file]: "one\ntwo" });
+});
+
+test("a change on disk loads into an unedited editor, and is never saved over unless Ctrl+S says so", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n" } }, { [`last-file:${alpha}`]: file });
+  const onDisk = (text?: string) =>
+    page.evaluate(
+      ([path, text]) => {
+        if (text !== undefined) window.scenario.files![path] = text;
+        return window.scenario.files![path];
+      },
+      [file, text] as const,
+    );
+  await expect(page.locator(".cm-line")).toHaveText(["one", ""]);
+  await onDisk("zero\none\n");
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await expect(page.locator(".cm-line")).toHaveText(["zero", "one", ""]);
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("two");
+  await onDisk("other\n");
+  await page.locator(".pane-header").click();
+  await expect(page.locator(".pane-header .problem")).toContainText("changed on disk");
+  expect(await onDisk()).toBe("other\n");
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => onDisk()).toBe("zero\none\ntwo");
+  await expect(page.locator(".pane-header .problem")).toHaveCount(0);
+});
+
+test("a change on disk while an earlier one loads is loaded too", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n" } }, { [`last-file:${alpha}`]: file });
+  await expect(page.locator(".cm-line")).toHaveText(["one", ""]);
+  await page.evaluate((file) => {
+    for (const text of ["half\n", "half\nfull\n"]) {
+      window.scenario.files![file] = text;
+      dispatchEvent(new Event("focus"));
+    }
+  }, file);
+  await expect(page.locator(".cm-line")).toHaveText(["half", "full", ""]);
+});
+
+test("a refused save's edits undone load what's on disk and clear the problem", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n" } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("two");
+  await page.evaluate((file) => (window.scenario.files![file] = "other\n"), file);
+  await page.locator(".pane-header").click();
+  await expect(page.locator(".pane-header .problem")).toContainText("changed on disk");
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".cm-line")).toHaveText(["other", ""]);
+  await expect(page.locator(".pane-header .problem")).toHaveCount(0);
+});
+
+test("a save while the last one is on its way isn't refused", async ({ page }) => {
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "one\n" }, slowWrites: true },
+    { [`last-file:${alpha}`]: file },
+  );
+  for (const text of ["two", "three"]) {
+    await page.locator(".cm-content").click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(text);
+    await page.locator(".pane-header").click();
+  }
+  await expect.poll(() => page.evaluate((file) => window.scenario.files![file], file)).toBe("one\ntwothree");
+  await expect(page.locator(".pane-header .problem")).toHaveCount(0);
+});
+
+test("Files: fd | fzf's matches as a tree in fzf's order, the first selected; empty shows the whole tree", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    files: { [file]: "one\n" },
+    stdout: { "call_fd_fzf main": ["main.rs", "src/main.ts"] },
+  });
+  const rows = searchRows(page);
+  await expect(rows).toHaveText(["▸src"]);
+  await expect(page.getByRole("button", { name: "Whole word" })).toBeDisabled();
+  await page.keyboard.type("main");
+  await expect(commandLine(page)).toHaveValue("call_fd_fzf main");
+  await expect(rows).toHaveText(["main.rs", "▾src", "main.ts"]);
+  await expect(rows.first()).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(preview(page)).toHaveText("one");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await page.keyboard.press("Control+Alt+KeyF");
+  await searchBar(page).fill("");
+  await expect(rows).toHaveText(["▾src", "main.ts"]);
+});
+
+test("a search cut at its 200th result says so; fewer don't", async ({ page }) => {
+  const paths = (count: number) => Array.from({ length: count }, (_, i) => `file-${i}.ts`);
+  await launch(page, {
+    projects: [alpha],
+    stdout: { "call_fd_fzf many": paths(250), "call_fd_fzf few": paths(3) },
+  });
+  const note = page.locator(".search-tree .section-note");
+  await page.keyboard.type("many");
+  await expect(note).toHaveText("The first 200 only: narrow the search for the rest.");
+  await searchBar(page).fill("few");
+  await expect(searchRows(page)).toHaveCount(3);
+  await expect(note).toBeHidden();
+});
+
+test("Files shows what to install for a program not on PATH, and runs nothing", async ({ page }) => {
+  await launch(page, { projects: [alpha], notOnPath: ["fzf"] });
+  await page.keyboard.type("main");
+  await expect(page.locator(".search-pane .install")).toContainText("winget install junegunn.fzf");
+  await expect(page.locator(".search-pane .install")).not.toContainText("sharkdp.fd");
+  expect(await calls(page, "call_fd_fzf")).toEqual([]);
+});
+
+test("double Shift then Tab searches in files with rg; a match previews at its line, Enter opens it at its line and column", async ({
+  page,
+}) => {
+  const match = {
+    type: "match",
+    data: {
+      path: { text: "src/main.ts" },
+      lines: { text: "  é needle\n" },
+      line_number: 300,
+      submatches: [{ match: { text: "needle" }, start: 5, end: 11 }],
+    },
+  };
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [file]: `one\n${"two\n".repeat(298)}  é needle\n` },
+      stdout: { "call_rg needle": [JSON.stringify({ type: "begin" }), JSON.stringify(match)] },
+    },
+    { [`last-file:${alpha}`]: file },
+  );
+  await page.setViewportSize({ width: 1600, height: 720 });
+  await page.locator(".cm-content").press("Shift+KeyA");
+  await page.keyboard.press("Shift");
+  await expect(searchTree(page)).toBeHidden();
+  await page.keyboard.press("Shift");
+  await page.keyboard.press("Shift");
+  await expect(searchBar(page)).toBeFocused();
+  await expect(page.getByRole("tab", { name: "Files", exact: true })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("tab", { name: "In files" })).toHaveAttribute("aria-selected", "true");
+  const rows = searchRows(page);
+  await expect(rows).toHaveText(["▾src", "main.ts"]);
+  await page.keyboard.type("needle");
+  await expect(commandLine(page)).toHaveValue("call_rg needle");
+  await expect(rows).toHaveText(["▾src", "main.ts", "300 é needle"]);
+  await expect(rows.locator("mark")).toHaveText("needle");
+  await expect(rows.nth(2)).toHaveAttribute("aria-current", "true");
+  await expect(page.getByRole("region", { name: "Preview" }).locator(".cm-selectionBackground")).toHaveCount(1);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await expect(searchTree(page)).toBeHidden();
+  await expect.poll(async () => (await caretEntries(page)).at(-1)).toMatchObject({ line: 300, column: 5 });
+  await expect(page.locator(".cm-line", { hasText: "é needle" })).toBeInViewport();
+});
+
+test("Shift+Tab from Files skips In file with no file open, to Structure; a match opens the file at its start", async ({
+  page,
+}) => {
+  const match = {
+    text: "foo(é,\n  1)",
+    range: { start: { line: 1, column: 15 }, end: { line: 2, column: 4 } },
+    file: "src\\main.ts",
+    lines: 'const é = "é"; foo(é,\n  1);',
+  };
+  await launch(page, {
+    projects: [alpha],
+    files: { [file]: 'one\nconst é = "é"; foo(é,\n  1);\n' },
+    stdout: { "call_ast_grep foo($$$)": [JSON.stringify(match)] },
+  });
+  await page.setViewportSize({ width: 1600, height: 720 });
+  await page.keyboard.type("foo($$$)");
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("tab", { name: "Structure" })).toHaveAttribute("aria-selected", "true");
+  await expect(commandLine(page)).toHaveValue("call_ast_grep 'foo($$$)'");
+  const rows = searchRows(page);
+  await expect(rows).toHaveText(["▾src", "main.ts", '2const é = "é"; foo(é,']);
+  await expect(rows.locator("mark")).toHaveText("foo(é,");
+  await expect(preview(page)).toContainText("foo");
+  await page.keyboard.press("Enter");
+  await expect(searchTree(page)).toBeHidden();
+  await expect.poll(async () => (await caretEntries(page)).at(-1)).toMatchObject({ line: 2, column: 16 });
+});
+
+test("In files shows what to install for a program not on PATH, and runs nothing; Esc with no file clears the query", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], notOnPath: ["rg"] });
+  await page.keyboard.press("Control+Shift+KeyF");
+  await page.keyboard.type("main");
+  await expect(page.locator(".search-pane .install")).toContainText("winget install BurntSushi.ripgrep.MSVC");
+  expect(await calls(page, "call_rg")).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(searchBar(page)).toHaveValue("");
+});

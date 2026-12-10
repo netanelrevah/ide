@@ -1,0 +1,682 @@
+/* The editor: a header (breadcrumb) over CodeMirror 6 on one file of the project. Text starts 37px
+   in (34px gutter + 3px inset), so 120 columns of the pane's code font fill the pane's 120ch + 40px with the
+   column-120 guide 3px before its edge; longer lines wrap there. Colours from tokens.css. */
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { HighlightStyle, indentUnit, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
+import { unifiedMergeView } from "@codemirror/merge";
+import {
+  Compartment,
+  EditorState,
+  type Extension,
+  RangeSet,
+  StateEffect,
+  StateField,
+  Text,
+  Transaction,
+} from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  drawSelection,
+  EditorView,
+  GutterMarker,
+  gutterLineClass,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+  ViewPlugin,
+} from "@codemirror/view";
+import { tags } from "@lezer/highlight";
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { changedLines, coalesce } from "../git/git";
+import { git } from "../git/git-output";
+import { call_git_diff_head, call_git_ls_files, call_git_show_head } from "../ipc/git";
+import { read_file, write_file } from "../ipc/files";
+import { onGitChanged } from "../ipc/watcher";
+
+/** Where a match is: `line` and `column` from 1, `length` in characters. */
+export type At = { line: number; column: number; length: number };
+
+const guide = "calc(3px + 120ch)";
+const theme = EditorView.theme(
+  {
+    "&": { height: "100%", color: "var(--text)", backgroundColor: "var(--bg-editor)" },
+    "&.cm-focused": { outline: "none" },
+    ".cm-scroller": { fontFamily: "inherit", lineHeight: "inherit" },
+    ".cm-content": {
+      padding: "6px 0 40px",
+      caretColor: "var(--set-state)",
+      backgroundImage: `linear-gradient(to right, transparent ${guide}, var(--border-pane) ${guide}, var(--border-pane) calc(${guide} + 1px), transparent calc(${guide} + 1px))`,
+    },
+    ".cm-line": { padding: "0 0 0 3px" },
+    ".cm-gutters": {
+      width: "34px",
+      backgroundColor: "var(--bg-editor)",
+      color: "var(--neutral-marker)",
+      border: "none",
+    },
+    ".cm-lineNumbers": { width: "100%" },
+    ".cm-lineNumbers .cm-gutterElement": { padding: "0 6px 0 0", fontSize: "11.5px" },
+    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--bg-current-line)" },
+    ".cm-activeLineGutter": { color: "var(--text-strong)" },
+    ".cm-cursor": { borderLeft: "2px solid var(--set-state)" },
+    ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "var(--bg-selection)" },
+    ".cm-scroll-track": { position: "absolute", top: 0, bottom: 0, right: 0, width: "8px", zIndex: 1 },
+    ".cm-scroll-thumb": {
+      position: "absolute",
+      right: "2px",
+      width: "6px",
+      borderRadius: "var(--radius-3)",
+      background: "var(--border-control)",
+    },
+    "&:hover .cm-scroll-thumb": { background: "var(--neutral-marker)" },
+    ".cm-scroll-mark": {
+      position: "absolute",
+      right: "2px",
+      width: "6px",
+      minHeight: "2px",
+      background: "var(--change-bar)",
+      cursor: "pointer",
+    },
+    ".cm-gutterElement.cm-changed": { boxShadow: "inset -3px 0 var(--change-bar)", cursor: "pointer" },
+    ".cm-search-match": { backgroundColor: "var(--bg-search-match)" },
+  },
+  { dark: true },
+);
+
+/** The search bar's matches in the open file, as offsets; an empty list clears them. */
+export const setSearchMatches = StateEffect.define<{ from: number; to: number }[]>();
+const searchMatch = Decoration.mark({ class: "cm-search-match" });
+const searchMatches = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(matches, transaction) {
+    const shown = transaction.effects.find((effect) => effect.is(setSearchMatches));
+    if (!shown) return matches.map(transaction.changes);
+    return Decoration.set(shown.value.map(({ from, to }) => searchMatch.range(from, to)));
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+/* Git change bars: a class on the line number (a gutter of their own would take columns). Git's lines, moved along
+   by edits, plus every line edited since; git's answer after a save replaces them all, so an edit undone loses its
+   bar then. Null for a file git doesn't track (until git says it does): it has no diff, so no bars, edits neither. */
+const changeBar = new (class extends GutterMarker {
+  override elementClass = "cm-changed";
+})();
+const setChangeBars = StateEffect.define<RangeSet<GutterMarker> | null>();
+const changeBars = StateField.define<RangeSet<GutterMarker> | null>({
+  create: () => null,
+  update(bars, transaction) {
+    const fromGit = transaction.effects.find((e) => e.is(setChangeBars));
+    if (fromGit) return fromGit.value;
+    if (!bars) return null;
+    const editedLineStarts = new Set<number>();
+    transaction.changes.iterChangedRanges((_fromA, _toA, from, to) => {
+      for (let line = transaction.state.doc.lineAt(from); ; line = transaction.state.doc.line(line.number + 1)) {
+        editedLineStarts.add(line.from);
+        if (line.to >= to || line.number === transaction.state.doc.lines) break;
+      }
+    });
+    return bars.map(transaction.changes).update({
+      add: [...editedLineStarts].sort((a, b) => a - b).map((start) => changeBar.range(start)),
+      filter: (start) => !editedLineStarts.has(start),
+    });
+  },
+  provide: (field) => gutterLineClass.from(field, (bars) => bars ?? RangeSet.empty),
+});
+
+/* A scroll thumb over the right edge: a native scrollbar would take its width from the 120 columns.
+   Drag the thumb, or press on the track to jump there and drag on. The change bars show on the track too, a run of
+   changed lines as one mark, drawn over the thumb; pressing a mark centres its first line. */
+const scrollThumb = ViewPlugin.fromClass(
+  class {
+    view: EditorView;
+    track = document.createElement("div");
+    thumb = this.track.appendChild(document.createElement("div"));
+    marks = this.track.appendChild(document.createElement("div"));
+    place = () =>
+      this.view.requestMeasure({
+        key: this,
+        read: (view) => {
+          const changed: [top: number, bottom: number, from: number][] = [];
+          for (const bars = (view.state.field(changeBars) ?? RangeSet.empty).iter(); bars.value; bars.next()) {
+            const { top, bottom } = view.lineBlockAt(bars.from);
+            if (changed.at(-1)?.[1] === top) changed.at(-1)![1] = bottom;
+            else changed.push([top, bottom, bars.from]);
+          }
+          return [view.scrollDOM.scrollTop, view.scrollDOM.scrollHeight, view.scrollDOM.clientHeight, changed] as const;
+        },
+        write: ([top, height, visible, changed]) => {
+          const size = Math.max(24, (visible * visible) / height);
+          this.track.hidden = height <= visible;
+          this.thumb.style.cssText = `top: ${(top / (height - visible)) * (visible - size)}px; height: ${size}px`;
+          this.marks.replaceChildren(
+            ...changed.map(([first, last, from]) =>
+              Object.assign(document.createElement("div"), {
+                className: "cm-scroll-mark",
+                style: `top: ${(first / height) * visible}px; height: ${((last - first) / height) * visible}px`,
+                onpointerdown: (e: PointerEvent) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  this.view.dispatch({ effects: EditorView.scrollIntoView(from, { y: "center" }) });
+                },
+              }),
+            ),
+          );
+        },
+      });
+    // Pointer movement × (scrollable height / thumb travel) = scroll movement.
+    drag = (e: PointerEvent) => {
+      const { scrollDOM } = this.view;
+      const ratio =
+        (scrollDOM.scrollHeight - scrollDOM.clientHeight) / (scrollDOM.clientHeight - this.thumb.offsetHeight);
+      if (e.target === this.track) scrollDOM.scrollTop = (e.offsetY - this.thumb.offsetHeight / 2) * ratio;
+      const [start, top] = [e.clientY, scrollDOM.scrollTop];
+      e.preventDefault();
+      this.track.setPointerCapture(e.pointerId);
+      this.track.onpointermove = (m) => {
+        scrollDOM.scrollTop = top + (m.clientY - start) * ratio;
+      };
+      this.track.onlostpointercapture = () => {
+        this.track.onpointermove = null;
+      };
+    };
+    constructor(view: EditorView) {
+      this.view = view;
+      this.track.className = "cm-scroll-track";
+      this.thumb.className = "cm-scroll-thumb";
+      this.track.addEventListener("pointerdown", this.drag);
+      view.dom.append(this.track);
+      view.scrollDOM.addEventListener("scroll", this.place);
+      this.place();
+    }
+    update() {
+      this.place();
+    }
+    destroy() {
+      this.view.scrollDOM.removeEventListener("scroll", this.place);
+      this.track.remove();
+    }
+  },
+);
+
+/* Syntax tags → tokens.css colours. Sub-tags (controlKeyword, docString, …) fall back to their parent's style. */
+const highlightStyle = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier, tags.self, tags.bool, tags.null, tags.escape], color: "var(--syntax-keyword)" },
+  { tag: [tags.string, tags.regexp], color: "var(--syntax-string)" },
+  { tag: tags.number, color: "var(--syntax-number)" },
+  { tag: tags.comment, color: "var(--syntax-comment)" },
+  {
+    tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.macroName],
+    color: "var(--syntax-function)",
+  },
+  { tag: tags.propertyName, color: "var(--syntax-property)" },
+  { tag: [tags.meta, tags.annotation], color: "var(--syntax-meta)" },
+  { tag: [tags.heading, tags.strong], color: "var(--text-strong)", fontWeight: "500" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.link, color: "var(--computed)" },
+  { tag: tags.invalid, color: "var(--problem-text)" },
+]);
+
+// The middle button is kept for "Declaration or Usages": it neither moves the caret nor starts WebView2's autoscroll.
+const middleClick = EditorView.domEventHandlers({
+  mousedown: (event) => {
+    if (event.button !== 1) return false;
+    event.preventDefault();
+    return true;
+  },
+});
+
+const extensions = [
+  middleClick,
+  highlightActiveLine(),
+  highlightActiveLineGutter(),
+  drawSelection(),
+  EditorState.allowMultipleSelections.of(true),
+  history(),
+  keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+  indentUnit.compute([], (state) => guessIndentation(state.doc)),
+  EditorView.lineWrapping,
+  theme,
+  syntaxHighlighting(highlightStyle),
+  scrollThumb,
+  changeBars,
+  searchMatches,
+];
+
+/* The language from the file name (@codemirror/language-data), loaded lazily. */
+const loadLanguage = (path: string) =>
+  LanguageDescription.matchFilename(languages, path.split(/[\\/]/).at(-1)!)?.load();
+
+/* A read-only look at project `cwd`'s file `path` (absolute); with `at`, its match selected and centred. A click on it
+   is `onOpen`'s. */
+export function Preview({ cwd, path, at, onOpen }: { cwd: string; path: string; at?: At; onOpen: () => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let view: EditorView | undefined;
+    let destroyed = false;
+    setError("");
+    read_file(cwd, path).then(
+      (text) => {
+        if (destroyed) return;
+        const language = new Compartment();
+        const state = EditorState.create({
+          doc: text,
+          extensions: [
+            EditorState.readOnly.of(true),
+            lineNumbers(),
+            drawSelection(),
+            EditorView.lineWrapping,
+            theme,
+            syntaxHighlighting(highlightStyle),
+            language.of([]),
+          ],
+        });
+        const line = at && state.doc.line(Math.min(at.line, state.doc.lines));
+        const from = line ? line.from + Math.min(at.column - 1, line.length) : 0;
+        view = new EditorView({
+          parent: host.current!,
+          state: at
+            ? state.update({ selection: { anchor: from, head: Math.min(from + at.length, line!.to) } }).state
+            : state,
+          scrollTo: at && EditorView.scrollIntoView(from, { y: "center" }),
+        });
+        loadLanguage(path)?.then((support) => destroyed || view!.dispatch({ effects: language.reconfigure(support) }));
+      },
+      (e) => destroyed || setError(String(e)),
+    );
+    return () => {
+      destroyed = true;
+      view?.destroy();
+    };
+  }, [cwd, path, at]);
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Enter in the search bar opens it
+    <section class="preview" aria-label="Preview" onClick={onOpen}>
+      <Header cwd={cwd} path={path} />
+      {error && <p class="section-note">{error}</p>}
+      <div class="editor" ref={host} />
+    </section>
+  );
+}
+
+const filePositionPrefix = "file-position:";
+const filePositionsKept = 2000;
+
+function forgetOldestFilePositions() {
+  const keys = Object.keys(localStorage).filter((key) => key.startsWith(filePositionPrefix));
+  if (keys.length <= filePositionsKept) return;
+  const savedAt = (key: string): number => JSON.parse(localStorage.getItem(key)!).time ?? 0;
+  const oldestFirst = keys.toSorted((one, other) => savedAt(one) - savedAt(other));
+  for (const key of oldestFirst.slice(0, keys.length - filePositionsKept)) localStorage.removeItem(key);
+}
+
+/** An editor as it stands (text, selection, undo history, saved text, scroll), for a project moving windows. */
+export type EditorSnapshot = { path: string; state: object; saved: string; scrollTop: number };
+const snapshotFields = { history: historyField };
+/** Open file path → its editor's snapshot, while it is open. */
+export const liveEditors = new Map<string, () => EditorSnapshot>();
+/** Saves on their way to disk: a closing tab waits for them, since Rust takes no file of a closed project. */
+export const savesInFlight = new Set<Promise<void>>();
+
+/** Where the caret is: `line` and `column` from 1, `text` its line trimmed, `time` when it got there. */
+export type Caret = { path: string; offset: number; line: number; column: number; text: string; time: number };
+
+/** `offset`'s line and column, from 1, as the status line shows them. */
+export const positionOf = ({ doc }: EditorState, offset: number) => {
+  const line = doc.lineAt(offset);
+  return { line: line.number, column: offset - line.from + 1 };
+};
+
+type EditorProps = {
+  cwd: string;
+  doc: string;
+  path: string;
+  restore?: EditorSnapshot;
+  live?: boolean;
+  /** `expected`: the text the file should still hold, null to save over whatever it holds. */
+  onSave?: (text: string, expected: string | null) => Promise<void>;
+  goTo?: { line: number; column: number };
+  onCaret?: (caret: Caret) => void;
+  onGone?: () => void;
+  /** The editor holds what's on disk again, so a refused save's problem is gone. */
+  onDiskTextLoaded?: () => void;
+  /** The editor's view once it's there, undefined once it's gone. */
+  onView?: (view?: EditorView) => void;
+  extensions?: Extension;
+};
+
+/* CodeMirror on `doc` (project `cwd`'s file `path`), or on `restore` when given; a new doc is a new editor. Change
+   bars come from git when the file opens, after each save and when git's view changes (`onGitChanged`, the file's
+   own changes among them); only while the editor holds what's on disk, as git's line numbers are the file's. Quick look's isn't `live`: a moving
+   project takes its main editor only. Saves like IntelliJ: when the editor loses focus (the window's too), when it
+   goes (another file, the project closing), and on Ctrl+S; only text that differs from the last saved, and a failed
+   save is tried again next time. Never over a change made on disk since (see `save`). The file's line ending is kept
+   on save. The language comes from the file name (@codemirror/language-data), loaded lazily: plain text until
+   it arrives. Each file's caret and scroll are kept in localStorage, so it opens where it was left, even after it
+   closed. The caret goes to `onCaret` when the editor opens
+   and on each move; `goTo` (a new object each time) moves it there, centred, instead of where the file was left. */
+export function Editor({
+  cwd,
+  doc,
+  path,
+  restore,
+  live = true,
+  onSave,
+  goTo,
+  onCaret,
+  onGone,
+  onDiskTextLoaded,
+  onView,
+  extensions: ownExtensions = [],
+}: EditorProps) {
+  const host = useRef<HTMLDivElement>(null);
+  const editor = useRef<EditorView>();
+  useEffect(() => {
+    const reportCaret = () => {
+      const { head } = view.state.selection.main;
+      onCaret?.({
+        path,
+        offset: head,
+        ...positionOf(view.state, head),
+        text: view.state.doc.lineAt(head).text.trim(),
+        time: Date.now(),
+      });
+    };
+    forgetOldestFilePositions();
+    const remembered = `${filePositionPrefix}${path}`;
+    // `top`: the first visible line's start; a pixel scrollTop shifts as CodeMirror measures the lines it estimated.
+    const position: { anchor: number; head: number; top: number } | null = restore
+      ? null
+      : JSON.parse(localStorage.getItem(remembered) ?? "null");
+    const rememberPosition = () => {
+      const { anchor, head } = view.state.selection.main;
+      localStorage.setItem(
+        remembered,
+        JSON.stringify({ anchor, head, top: view.lineBlockAtHeight(view.scrollDOM.scrollTop).from, time: Date.now() }),
+      );
+    };
+    let saved: Text;
+    let destroyed = false;
+    const language = new Compartment();
+    const showChangeBars = () => {
+      const asked = view.state.doc;
+      if (asked.eq(saved))
+        git(cwd, call_git_ls_files(path))
+          .then(() => git(cwd, call_git_diff_head(path)))
+          .then(
+            (diff) =>
+              destroyed ||
+              view.state.doc !== asked ||
+              view.dispatch({
+                effects: setChangeBars.of(
+                  RangeSet.of(
+                    changedLines(diff).flatMap(([first, last]) =>
+                      Array.from({ length: last - first + 1 }, (_, i) =>
+                        changeBar.range(asked.line(Math.min(first + i, asked.lines)).from),
+                      ),
+                    ),
+                  ),
+                ),
+              }),
+            () => destroyed || view.dispatch({ effects: setChangeBars.of(null) }),
+          );
+    };
+    /* Pressing a changed line's number toggles the diff against HEAD (@codemirror/merge's unified view): deleted lines
+       over the new ones, added, deleted and changed characters marked, kept up to date while editing. A file new
+       since HEAD (only a tracked one has bars) diffs against nothing: all added. */
+    const diff = new Compartment();
+    let diffShown = false;
+    const toggleDiff = (): void => {
+      if (diffShown) {
+        diffShown = false;
+        view.dispatch({ effects: diff.reconfigure([]) });
+        return;
+      }
+      git(cwd, call_git_show_head(path.slice(cwd.length + 1).replaceAll("\\", "/")))
+        .catch((): string[] => [])
+        .then((lines) => {
+          if (destroyed) return;
+          const original = view.state.doc.line(view.state.doc.lines).length ? lines : [...lines, ""];
+          diffShown = true;
+          view.dispatch({
+            effects: diff.reconfigure(
+              unifiedMergeView({
+                original: Text.of(original.length ? original : [""]),
+                gutter: false,
+                mergeControls: false,
+                allowInlineDiffs: true,
+              }),
+            ),
+          });
+        });
+    };
+    const savedText = () => saved.sliceString(0, undefined, view.state.lineBreak);
+    /* A save sends what the editor last read or saved, so one over a change made on disk since is refused; then
+       Ctrl+S saves over it, and undoing back to the last saved text loads the disk's. Saves go one after another:
+       one sent while the last is on its way would send the text from before it, and be refused. */
+    let refused = false;
+    let lastSave = Promise.resolve();
+    const save = ({ state }: EditorView, overwrite = false) => {
+      if (!onSave) return true;
+      const saving = lastSave
+        .then(() =>
+          state.doc.eq(saved)
+            ? undefined
+            : onSave(state.sliceDoc(), overwrite ? null : savedText()).then(
+                () => {
+                  saved = state.doc;
+                  refused = false;
+                  showChangeBars();
+                },
+                () => {
+                  refused = true;
+                },
+              ),
+        )
+        .finally(() => savesInFlight.delete(saving));
+      savesInFlight.add(saving);
+      lastSave = saving;
+      return true;
+    };
+    /* Without unsaved edits, the editor takes what's on disk: only the changed span is replaced, so the caret stays,
+       and outside the undo history. Its own save comes back the same text, so does nothing. One at a time: of two
+       overlapping, the first to land would change the doc under the second, dropping the newer text. */
+    const reload = coalesce(async () => {
+      const asked = view.state.doc;
+      if (destroyed || !asked.eq(saved)) return;
+      await read_file(cwd, path).then(
+        (text) => {
+          if (destroyed || view.state.doc !== asked) return;
+          refused = false;
+          onDiskTextLoaded?.();
+          if (text === savedText()) return;
+          const [now, next] = [asked.toString(), view.state.toText(text)];
+          const wanted = next.toString();
+          let start = 0;
+          while (start < now.length && now[start] === wanted[start]) start++;
+          let end = 0;
+          while (end < now.length - start && now.at(-1 - end) === wanted.at(-1 - end)) end++;
+          view.dispatch({
+            changes: { from: start, to: now.length - end, insert: next.slice(start, next.length - end) },
+            annotations: Transaction.addToHistory.of(false),
+          });
+          saved = view.state.doc;
+          showChangeBars();
+        },
+        () => destroyed || view.state.doc !== asked || onGone?.(),
+      );
+    });
+    const config = {
+      extensions: [
+        extensions,
+        ownExtensions,
+        language.of([]),
+        diff.of([]),
+        keymap.of([{ key: "Mod-s", run: (view) => save(view, refused), preventDefault: true }]),
+        lineNumbers({
+          domEventHandlers: {
+            mousedown: (_view, _line, event) => {
+              const onChangeBar =
+                event instanceof MouseEvent &&
+                event.button === 0 &&
+                event.target instanceof Element &&
+                !!event.target.closest(".cm-changed");
+              if (onChangeBar) toggleDiff();
+              return onChangeBar;
+            },
+          },
+        }),
+        EditorState.lineSeparator.of(doc.includes("\r\n") ? "\r\n" : "\n"),
+        EditorView.updateListener.of((update) => {
+          if (refused && update.docChanged && update.state.doc.eq(saved)) reload();
+          if (!update.selectionSet) return;
+          rememberPosition();
+          reportCaret();
+        }),
+      ],
+    };
+    const created = restore
+      ? EditorState.fromJSON(restore.state, config, snapshotFields)
+      : EditorState.create({ doc, ...config });
+    // The file may have shrunk since.
+    const at = (offset: number) => Math.min(offset, created.doc.length);
+    const view = new EditorView({
+      parent: host.current!,
+      state: position
+        ? created.update({ selection: { anchor: at(position.anchor), head: at(position.head) } }).state
+        : created,
+      scrollTo: position ? EditorView.scrollIntoView(at(position.top), { y: "start" }) : undefined,
+    });
+    editor.current = view;
+    onView?.(view);
+    // A `goTo` reports from its own move (the effect below), so the history doesn't get where the file was left first.
+    if (!goTo) reportCaret();
+    saved = restore ? view.state.toText(restore.saved) : view.state.doc;
+    if (restore) view.scrollDOM.scrollTop = restore.scrollTop;
+    view.scrollDOM.addEventListener("scrollend", rememberPosition);
+    view.contentDOM.addEventListener("blur", () => save(view));
+    showChangeBars();
+    const stopRefreshing = onGitChanged(cwd, () => {
+      showChangeBars();
+      reload();
+    });
+    if (live)
+      liveEditors.set(path, () => ({
+        path,
+        state: view.state.toJSON(snapshotFields),
+        saved: savedText(),
+        scrollTop: view.scrollDOM.scrollTop,
+      }));
+    loadLanguage(path)?.then((support) => destroyed || view.dispatch({ effects: language.reconfigure(support) }));
+    return () => {
+      destroyed = true;
+      stopRefreshing();
+      save(view);
+      if (live) liveEditors.delete(path);
+      onView?.();
+      view.destroy();
+    };
+  }, [doc]);
+  useEffect(() => {
+    const view = editor.current;
+    if (!goTo || !view) return;
+    const line = view.state.doc.line(Math.min(goTo.line, view.state.doc.lines));
+    const offset = line.from + Math.min(goTo.column - 1, line.length);
+    view.dispatch({ selection: { anchor: offset }, effects: EditorView.scrollIntoView(offset, { y: "center" }) });
+    view.focus();
+  }, [goTo]);
+  return <div class="editor" ref={host} />;
+}
+
+const splitPath = (path: string) => path.split(/[\\/]/).filter(Boolean);
+
+/* The pane header of project `cwd`'s file `path` (absolute): project › folders › file, then a failed save's error. */
+export function Header({ cwd, path, error }: { cwd: string; path: string; error?: string }) {
+  return (
+    <header class="pane-header">
+      <nav class="crumbs" aria-label="Breadcrumb">
+        {[splitPath(cwd).at(-1), ...splitPath(path.slice(cwd.length))].map((c, i) => (
+          <span key={i}>{c}</span>
+        ))}
+      </nav>
+      {error && <span class="problem">{error}</span>}
+    </header>
+  );
+}
+
+/* The indentation step the file uses most between a line and a deeper one under it, in its first 1000 lines; a
+   tab-indented line makes it a tab. CodeMirror's 2 spaces when the file has no indented line. */
+function guessIndentation(doc: Text) {
+  const steps = new Map<number, number>();
+  let previous = 0;
+  for (const line of doc.iterLines(1, Math.min(doc.lines, 1000) + 1)) {
+    if (!line.trim()) continue;
+    const indent = /^[\t ]*/.exec(line)![0];
+    if (indent.startsWith("\t")) return "\t";
+    if (indent.length > previous) steps.set(indent.length - previous, (steps.get(indent.length - previous) ?? 0) + 1);
+    previous = indent.length;
+  }
+  const [width] = [...steps].reduce((most, step) => (step[1] > most[1] ? step : most), [2, 0]);
+  return " ".repeat(width);
+}
+
+/* The line under the editor: the caret's line:col, the file's git state (Context's), its language, indentation and
+   line ending. */
+export function StatusLine({
+  view,
+  path,
+  caret,
+  gitState,
+  children,
+}: {
+  view: EditorView;
+  path: string;
+  caret?: Caret;
+  gitState: string;
+  children?: ComponentChildren;
+}) {
+  const unit = view.state.facet(indentUnit);
+  const indentation = unit === "\t" ? "Tab" : `${unit.length} spaces`;
+  const parts = [
+    caret && `${caret.line}:${caret.column}`,
+    gitState,
+    LanguageDescription.matchFilename(languages, path.split(/[\\/]/).at(-1)!)?.name ?? "Plain text",
+    indentation,
+    view.state.lineBreak === "\r\n" ? "CRLF" : "LF",
+  ];
+  return (
+    <footer class="status-line">
+      {children}
+      {parts.filter(Boolean).map((part) => (
+        <span key={part}>{part}</span>
+      ))}
+    </footer>
+  );
+}
+
+/* Quick look (design §Utility pane): a config file in a utility pane tab, saved like the editor's. */
+export function QuickLook({ cwd, path }: { cwd: string; path: string }) {
+  const [text, setText] = useState<string>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    read_file(cwd, path).then(setText, (e) => setError(String(e)));
+  }, [path]);
+  return text === undefined ? (
+    <p class="hint">{error}</p>
+  ) : (
+    <Editor
+      key={path}
+      cwd={cwd}
+      doc={text}
+      path={path}
+      live={false}
+      onSave={(text, expected) => write_file(cwd, path, text, expected)}
+      onGone={() => setText(undefined)}
+    />
+  );
+}

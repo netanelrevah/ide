@@ -1,0 +1,202 @@
+/* The Rust side, mocked for UI tests: loaded before main.tsx (app.spec.ts puts it in the page), it answers `invoke`
+   from the test's `window.scenario`, logs every call on `window.calls` (JSON-copied: Channels become ids) and hands
+   the test `emit` for Rust's events. Commands it doesn't know resolve to undefined. */
+import type { Channel } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import { uriOf } from "../../src/editor/file-uri";
+import type { LanguageServerEvent } from "../../src/ipc/language-servers";
+import type { Project } from "../../src/ipc/projects";
+import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
+
+/** `projects`: this window's tabs; `files`: path → text for read_file, and the folders list_dir sees; `recent`: the "+" list's projects;
+    `stdout` / `stderr`: a call's command and values, space-joined ("call_rg needle", "call_git_add src/a.ts") → its
+    output lines (a call not listed prints nothing); a call with
+    stderr exits 128, any other 0; `terminals`: a project → its live shells (project_terminals; an id alone runs in the project's folder), answered after the
+    editor's file read when `slowTerminals` (as herdr-core does after a restart); `slowWrites`: write_file checks and
+    writes 300 ms after the call, so saves can overlap; `listed`: herdr-core's
+    terminals (the `terminals` command), and when set the page is the tray panel (window "main"); `detected`:
+    what detect_project finds in every project (none when unset); `notOnPath`: programs programs_on_path leaves out;
+    `languageServer`: the mocked server's stderr lines and its definition's place (a file and 0-based line, character);
+    it answers initialize and publishes one error on every opened file's first word. */
+export type Scenario = {
+  languageServer?: { stderr?: string[]; definition?: { path: string; line: number; character: number } };
+  projects: string[];
+  detected?: Project;
+  files?: Record<string, string>;
+  recent?: string[];
+  stdout?: Record<string, string[]>;
+  stderr?: Record<string, string[]>;
+  terminals?: Record<string, (string | ProjectTerminal)[]>;
+  slowTerminals?: boolean;
+  slowWrites?: boolean;
+  listed?: Terminal[];
+  notOnPath?: string[];
+};
+export type Call = { cmd: string; args: Record<string, unknown> };
+declare global {
+  interface Window {
+    scenario: Scenario;
+    calls: Call[];
+    emit: typeof emit;
+  }
+}
+
+const {
+  projects,
+  detected,
+  files = {},
+  recent = [],
+  stdout = {},
+  stderr = {},
+  terminals = {},
+  slowTerminals,
+  slowWrites,
+  listed,
+  notOnPath = [],
+  languageServer = {},
+} = window.scenario;
+window.calls = [];
+window.emit = emit;
+let nextTerminal = 1;
+// As Rust: the file commands take only a project open in this window.
+const open = new Set(projects);
+function checkProject(root: string) {
+  if (!open.has(root)) throw `${root}: not a project of this window`;
+}
+function emitOutput(key: string, payload: unknown) {
+  const { events } = payload as { events: Channel<Event> };
+  for (const line of stdout[key] ?? []) events.onmessage({ kind: "stdout", line });
+  for (const line of stderr[key] ?? []) events.onmessage({ kind: "stderr", line });
+  events.onmessage({ kind: "exit", code: key in stderr ? 128 : 0 });
+}
+const languageServers: Channel<LanguageServerEvent>[] = [];
+type LanguageServerMessage = { id?: number; method?: string; params?: { textDocument?: { uri: string } } };
+function answerLanguageServer(events: Channel<LanguageServerEvent>, { id, method, params }: LanguageServerMessage) {
+  const send = (body: object) =>
+    events.onmessage({ kind: "message", body: JSON.stringify({ jsonrpc: "2.0", ...body }) });
+  const { definition } = languageServer;
+  switch (method) {
+    case "initialize":
+      return send({ id, result: { capabilities: { textDocumentSync: 1, definitionProvider: true } } });
+    case "textDocument/didOpen": {
+      const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } };
+      const diagnostics = [{ range, severity: 1, message: "mocked problem" }];
+      return send({
+        method: "textDocument/publishDiagnostics",
+        params: { uri: params?.textDocument?.uri, diagnostics },
+      });
+    }
+    case "textDocument/definition":
+      return send({
+        id,
+        result: definition && { uri: uriOf(definition.path), range: { start: definition, end: definition } },
+      });
+  }
+  if (id !== undefined) send({ id, result: null });
+}
+mockWindows(listed ? "main" : "project-1");
+mockIPC(
+  (cmd, payload) => {
+    const args = JSON.parse(JSON.stringify(payload ?? {}));
+    window.calls.push({ cmd, args });
+    if (["read_file", "missing_files", "write_file", "list_dir", "searched_folders", "set_searched"].includes(cmd))
+      checkProject(args.root);
+    // Rust builds a call's pipeline (search_tests.rs, git_tests.rs check it); here it's the command and its values, a
+    // true option by its name, a false one left out.
+    if (cmd.startsWith("call_")) {
+      checkProject(args.cwd);
+      const values = Object.entries(args).filter(
+        ([name, value]) => !["cwd", "events"].includes(name) && value !== null && value !== false,
+      );
+      const argv = [cmd, ...values.flatMap(([name, value]) => (value === true ? name : value)).map(String)];
+      emitOutput(argv.join(" "), payload);
+      return { id: 1, pipeline: [argv] };
+    }
+    switch (cmd) {
+      // The inverse of a call's pipeline above.
+      case "read_search_command_line": {
+        const [[program, query, ...flags] = [], ...more]: string[][] = args.pipeline;
+        const options = ["matchCase", "wholeWord", "regex"];
+        if (more.length || program !== args.command || query === undefined || flags.some((f) => !options.includes(f)))
+          return null;
+        return { query, ...Object.fromEntries(options.map((option) => [option, flags.includes(option)])) };
+      }
+      case "start_language_server":
+        return languageServers.push((payload as { events: Channel<LanguageServerEvent> }).events);
+      case "write_language_server":
+        return answerLanguageServer(languageServers[args.id - 1]!, JSON.parse(args.message));
+      case "language_server_stderr":
+        return languageServer.stderr ?? [];
+      case "close_project":
+        open.delete(args.path);
+        return;
+      case "window_projects":
+        return projects;
+      case "project_windows":
+        return { "project-1": projects };
+      case "terminals":
+        return listed ?? [];
+      case "update_terminal_core":
+        return "herdr-core 0.4.0 is the latest";
+      case "recent_projects":
+        return recent;
+      case "detect_project":
+        return detected ?? null;
+      case "default_shell":
+        return "pwsh.exe";
+      case "programs_on_path":
+        return args.names.filter((name: string) => !notOnPath.includes(name));
+      case "open_terminal":
+        return `t${nextTerminal++}`;
+      // Its screen, as the host sends it on attach.
+      case "attach_terminal":
+        return (payload as { events: Channel<number[]> }).events.onmessage([
+          ...new TextEncoder().encode(`shell ${args.id}`),
+        ]);
+      case "project_terminals": {
+        const shells = (terminals[args.cwd] ?? []).map((t) =>
+          typeof t === "string" ? { id: t, checkout: args.cwd } : t,
+        );
+        return new Promise((done) => setTimeout(() => done(shells), slowTerminals ? 500 : 0));
+      }
+      case "read_file":
+        if (!(args.path in files)) throw "The system cannot find the file specified. (os error 2)";
+        return files[args.path];
+      case "missing_files":
+        return args.paths.filter((path: string) => !(path in files));
+      case "write_file": {
+        const write = () => {
+          if (args.expected !== null && files[args.path] !== args.expected) throw "changed on disk, not saved";
+          files[args.path] = args.text;
+        };
+        return slowWrites ? new Promise((done) => setTimeout(done, 300)).then(write) : write();
+      }
+      case "searched_folders":
+        return [];
+      case "list_dir": {
+        const prefix = args.path ? `${args.root}/${args.path}/` : `${args.root}/`;
+        const entries = new Map(
+          Object.keys(files)
+            .filter((f) => f.startsWith(prefix))
+            .map((f) => f.slice(prefix.length).split("/"))
+            .map(([name = "", ...rest]) => [name, rest.length > 0]),
+        );
+        return [...entries].sort(
+          ([a, aFolder], [b, bFolder]) => Number(bFolder) - Number(aFolder) || a.localeCompare(b),
+        );
+      }
+      case "open_checkout":
+        checkProject(args.cwd);
+        if (!stdout.call_git_worktree_list?.includes(`worktree ${args.checkout}`))
+          throw `${args.checkout}: not a worktree of ${args.cwd}`;
+        open.add(args.checkout);
+        return;
+      // Rust shows a project opened from a project window in that window.
+      case "open_project":
+        open.add(args.path);
+        return emit("show-project", args.path);
+    }
+  },
+  { shouldMockEvents: true },
+);

@@ -1,0 +1,104 @@
+// The search bar's tools: each pipeline built here, never from the webview, so it runs only these programs with these
+// flags. The user's text is always an option's `=` value, one argv entry: never a flag, even with a leading `-`, and
+// no shell reads it; the bar's options come as booleans. Dot folders are searched (`.git` isn't); a git-ignored one only
+// once `files::set_searched` lists it.
+
+pub fn build_fd_fzf_pipeline(query: &str, match_case: bool) -> Vec<Vec<String>> {
+    let case = if match_case {
+        "--no-ignore-case"
+    } else {
+        "--ignore-case"
+    };
+    vec![
+        arguments(&[
+            "fd",
+            "--type",
+            "file",
+            "--hidden",
+            "--exclude=.git",
+            "--path-separator",
+            "/",
+        ]),
+        arguments(&["fzf", case, &format!("--filter={query}")]),
+    ]
+}
+
+pub fn build_rg_pipeline(pattern: &str, match_case: bool, whole_word: bool, regex: bool) -> Vec<Vec<String>> {
+    let mut argv = arguments(&["rg", "--json", "--hidden", "--glob=!.git", "--path-separator", "/"]);
+    argv.push(
+        if match_case {
+            "--case-sensitive"
+        } else {
+            "--ignore-case"
+        }
+        .into(),
+    );
+    if whole_word {
+        argv.push("--word-regexp".into());
+    }
+    if !regex {
+        argv.push("--fixed-strings".into());
+    }
+    argv.push(format!("--regexp={pattern}"));
+    vec![argv]
+}
+
+pub fn build_ast_grep_pipeline(pattern: &str) -> Vec<Vec<String>> {
+    vec![arguments(&[
+        "ast-grep",
+        "run",
+        &format!("--pattern={pattern}"),
+        "--json=stream",
+    ])]
+}
+
+/// The bar's values, as the builders take them.
+#[derive(Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchValues {
+    pub query: String,
+    pub match_case: bool,
+    pub whole_word: bool,
+    pub regex: bool,
+}
+
+pub type Build = fn(&SearchValues) -> Vec<Vec<String>>;
+
+/// The values `build` builds `pipeline` from, its flags in any order: the bar's editable command line runs only a line
+/// it could have shown. Tries each `=` value as the query with every option, so the builders stay the one place that
+/// knows the flags.
+pub fn read_search_pipeline(build: Build, pipeline: &[Vec<String>]) -> Option<SearchValues> {
+    let wanted = sort_flags(pipeline);
+    let queries = pipeline
+        .iter()
+        .flatten()
+        .filter_map(|argument| argument.split_once('='));
+    queries
+        .flat_map(|(_, query)| {
+            (0..8).map(move |bits| SearchValues {
+                query: query.into(),
+                match_case: bits & 1 != 0,
+                whole_word: bits & 2 != 0,
+                regex: bits & 4 != 0,
+            })
+        })
+        .find(|values| sort_flags(&build(values)) == wanted)
+}
+
+fn sort_flags(pipeline: &[Vec<String>]) -> Vec<Vec<String>> {
+    let mut sorted = pipeline.to_vec();
+    for argv in &mut sorted {
+        if let Some(flags) = argv.get_mut(1..) {
+            flags.sort();
+        }
+    }
+    sorted
+}
+
+fn arguments(argv: &[&str]) -> Vec<String> {
+    argv.iter().map(|a| a.to_string()).collect()
+}
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;
