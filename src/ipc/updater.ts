@@ -1,0 +1,10 @@
+/* Typed wrappers for src-tauri/src/ipc/updater.rs, same names as the Rust commands. */
+import { invoke } from "@tauri-apps/api/core";
+
+export const lanes = ["stable", "beta", "canary"] as const;
+export type Lane = (typeof lanes)[number];
+/** The downloaded update's version, waiting for the restart; Rust's `update-ready` event says when it changes. */
+export const pending_update = () => invoke<string | null>("pending_update");
+export const install_update = () => invoke<void>("install_update");
+export const update_lane = () => invoke<Lane>("update_lane");
+export const set_update_lane = (lane: Lane) => invoke<void>("set_update_lane", { lane });

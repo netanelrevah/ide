@@ -7,6 +7,7 @@ mod mcp;
 mod projects;
 mod runner;
 mod search;
+mod updater;
 mod watcher;
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
@@ -73,5 +74,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         language_servers::language_server_stderr,
         language_servers::stop_language_server,
         mcp::answer_mcp,
+        updater::pending_update,
+        updater::install_update,
+        updater::update_lane,
+        updater::set_update_lane,
     ]
 }

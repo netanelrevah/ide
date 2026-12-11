@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn the_update_dot_covers_the_top_right_corner_only() {
+    let dotted = with_dot(&Image::new_owned(vec![0; 8 * 8 * 4], 8, 8));
+    let pixel = |x: usize, y: usize| &dotted.rgba()[(y * 8 + x) * 4..][..4];
+    assert_eq!(pixel(6, 2), UPDATE_DOT_RGBA);
+    assert_eq!(pixel(1, 6), [0; 4]);
+}
+
+#[test]
 fn an_open_project_shows_in_its_window_a_new_one_joins_into_or_needs_a_window() {
     let mut windows = ProjectsByWindow::default();
     windows.insert("project-0".into(), vec!["C:\\alpha".into()]);

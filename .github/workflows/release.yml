@@ -1,15 +1,46 @@
-# A v* tag builds the unsigned installers into a draft release, published by hand.
+# Publishes the updater's lanes. A tag publishes stable (v0.2.0) or beta (v0.2.0-beta.N); a master push publishes a canary
+# (<package.json version>-canary.<run number>) and deletes the older one. A release's latest.json is then copied to the
+# fixed-tag `beta` / `canary` releases at or below its lane, where the updater reads them (stable is GitHub's latest).
 name: release
 
 on:
   push:
+    branches: [master]
     tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/master' }}
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      lanes: ${{ steps.version.outputs.lanes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        shell: bash
+        run: |
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            version=${GITHUB_REF_NAME#v}
+            lanes="beta canary"
+          else
+            version=$(jq --raw-output .version package.json)-canary.$GITHUB_RUN_NUMBER
+            lanes="canary"
+          fi
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|canary)\.[0-9]+)?$ ]] || { echo "::error::bad version $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -18,6 +49,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,10 +63,41 @@ jobs:
         with:
           toolchain: 1.94.0
       - run: npm ci
+      - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+        shell: bash
       - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: IDE ${{ github.ref_name }}
-          releaseDraft: true
+          tagName: v${{ env.VERSION }}
+          releaseName: IDE v${{ env.VERSION }}
+          releaseDraft: false
+          prerelease: ${{ contains(env.VERSION, '-') }}
+
+  lanes:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      LANES: ${{ needs.version.outputs.lanes }}
+    steps:
+      - name: Copy latest.json to the lanes
+        run: |
+          gh release download "v$VERSION" --pattern latest.json
+          for lane in $LANES; do
+            gh release view "$lane" > /dev/null 2>&1 ||
+              gh release create "$lane" --prerelease --title "$lane lane" --notes "The IDE updater's $lane lane: latest.json only."
+            gh release upload "$lane" latest.json --clobber
+          done
+      - name: Delete the older canaries
+        if: github.ref == 'refs/heads/master'
+        run: |
+          gh release list --limit 1000 --json tagName --jq '.[].tagName | select(test("-canary\\."))' |
+            { grep --invert-match --line-regexp "v$VERSION" || true; } |
+            xargs --no-run-if-empty --max-args=1 gh release delete --yes --cleanup-tag

@@ -14,10 +14,17 @@ mod runner;
 mod search;
 mod terminals;
 mod tray;
+mod updater;
 mod watcher;
 
 use std::sync::Arc;
-use tauri::{Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+
+/// On quit, and before the updater's installer, whose `process::exit` skips `RunEvent::Exit`.
+pub fn stop_children(app: &AppHandle) {
+    app.state::<runner::Runs>().kill_all();
+    app.state::<language_servers::LanguageServers>().kill_all();
+}
 
 fn main() {
     #[cfg(target_os = "macos")]
@@ -32,6 +39,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             tray::on_launch(app, &args, cwd.as_ref())
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -62,6 +70,10 @@ fn main() {
                 &std::env::args().collect::<Vec<_>>(),
                 &std::env::current_dir()?,
             );
+            // A dev build isn't the installed IDE, which its update would replace.
+            if !cfg!(debug_assertions) {
+                updater::check_periodically(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -89,14 +101,14 @@ fn main() {
         .manage(language_servers::LanguageServers::default())
         .manage(Arc::new(terminals::Terminals::default()))
         .manage(watcher::Watchers::default())
+        .manage(updater::PendingUpdate::default())
         .invoke_handler(ipc::handler())
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         // A quit drops herdr-core's connection, which detaches the shells.
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                app.state::<runner::Runs>().kill_all();
-                app.state::<language_servers::LanguageServers>().kill_all();
+                stop_children(app)
             }
         });
 }

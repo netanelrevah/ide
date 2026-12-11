@@ -1,7 +1,9 @@
-/* Tray panel: a header (open count, version, settings) over two tabs. Projects: search, "Open now" and "Recent"
+/* Tray panel: a header (open count, version, "Restart to update" once one is downloaded, settings: the update lane,
+   Quit) over two tabs. Projects: search, "Open now" and "Recent"
    groups, a ⋮ menu per row, "+" to open a folder. Terminals: every IDE shell, where it's shown, Show and Kill; herdr-core
    restarted or updated in place (the shells keep running). A project window's "+" shows the project list alone (`tray` off); `onOpened` hears a project opened from it. */
 import { getVersion } from "@tauri-apps/api/app";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ask } from "../ask";
 import { kill_terminal, restart_terminal_core, terminals, type Terminal, update_terminal_core } from "../ipc/runner";
@@ -17,6 +19,7 @@ import {
   reveal_project,
   type Project,
 } from "../ipc/projects";
+import { install_update, type Lane, lanes, pending_update, set_update_lane, update_lane } from "../ipc/updater";
 import { ShellIcon, shellName, TechIcon, type Tech } from "../shell-icon";
 
 /** A kind's main tech: its badge icon and --badge-* colour token; "none" for an unknown or undetected project. */
@@ -155,6 +158,8 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
   const [hostError, setHostError] = useState("");
   const [coreAnswer, setCoreAnswer] = useState("");
   const [version, setVersion] = useState("");
+  const [update, setUpdate] = useState<string | null>(null);
+  const [lane, setLane] = useState<Lane>("stable");
   const [menuFor, setMenuFor] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const rowMenu = useRef<HTMLDivElement>(null);
@@ -205,6 +210,13 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
     getVersion().then(setVersion);
     addEventListener("focus", load);
     return () => removeEventListener("focus", load);
+  }, []);
+  useEffect(() => {
+    if (!tray) return;
+    pending_update().then((v) => setUpdate(v ?? null));
+    update_lane().then((l) => setLane(l ?? "stable"));
+    const unlisten = getCurrentWindow().listen<string | null>("update-ready", ({ payload }) => setUpdate(payload));
+    return () => void unlisten.then((stop) => stop());
   }, []);
   const showMenu = (path: string) => {
     setMenuFor(path);
@@ -295,6 +307,15 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
               {open.length} projects open · version {version}
             </small>
           </div>
+          {update && (
+            <button
+              class="update-ready"
+              title={`Install version ${update} and reopen these windows`}
+              onClick={install_update}
+            >
+              Restart to update
+            </button>
+          )}
           <button class="icon-button settings" aria-label="Settings" aria-haspopup="menu" popovertarget="settings-menu">
             {/* Lucide's "settings" gear: rounded teeth, drawn on a 24 grid. */}
             <svg
@@ -313,6 +334,22 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
             </svg>
           </button>
           <div id="settings-menu" class="menu settings-menu" popover="auto" role="menu" aria-label="Settings">
+            {lanes.map((l) => (
+              <button
+                key={l}
+                class="menu-item"
+                role="menuitemradio"
+                aria-checked={lane === l}
+                onClick={() => {
+                  setLane(l);
+                  set_update_lane(l);
+                }}
+              >
+                {icon(lane === l ? "M3 8.5l3 3 7-7" : "", 14)}
+                {l[0]!.toUpperCase() + l.slice(1)} updates
+              </button>
+            ))}
+            <hr />
             <button class="menu-item danger" role="menuitem" onClick={quit}>
               {icon("M6 2.5H3v11h3M10 5l3 3-3 3M13 8H6", 14)}Quit IDE
             </button>

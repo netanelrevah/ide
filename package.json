@@ -18,9 +18,7 @@
     "tauri": "tauri",
     "app": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "app:restore": "tauri dev --config src-tauri/tauri.dev.conf.json -- -- --restore-session",
-    "release": "tauri build",
-    "update": "tauri build -- --profile update && src-tauri\\target\\update\\bundle\\nsis\\ide_%npm_package_version%_x64-setup.exe /S /UPDATE && pwsh -NoProfile -Command \"Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine = ('{0}{1}\\ide\\ide.exe{0} --restore-session' -f [char]34, $env:LOCALAPPDATA)} | Out-Null\"",
-    "update:macos": "tauri build --bundles app -- --profile update && osascript -e 'if application id \"com.netanelrevah.ide\" is running then tell application id \"com.netanelrevah.ide\" to quit' && while pgrep -f /Applications/ide.app/ >/dev/null; do sleep 0.2; done && rm -rf /Applications/ide.app && cp -R src-tauri/target/update/bundle/macos/ide.app /Applications/ && open /Applications/ide.app --args --restore-session"
+    "release": "tauri build"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",

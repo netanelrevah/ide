@@ -175,6 +175,19 @@ test("the tray restarts and updates herdr-core without asking: the shells keep r
   await expect(page.getByRole("status")).toHaveText("herdr-core 0.4.0 is the latest");
 });
 
+test("a downloaded update shows Restart to update in the tray; a lane change goes to Rust", async ({ page }) => {
+  await launch(page, { projects: [alpha], listed: [] });
+  const restart = page.getByRole("button", { name: "Restart to update" });
+  await expect(restart).toBeHidden();
+  await page.evaluate(() => window.emit("update-ready", "0.2.0"));
+  await restart.click();
+  await expect.poll(() => calls(page, "install_update")).toHaveLength(1);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("menuitemradio", { name: "Canary updates" }).click();
+  await expect.poll(() => calls(page, "set_update_lane")).toEqual([{ lane: "canary" }]);
+  await expect(page.getByRole("menuitemradio", { name: "Canary updates" })).toHaveAttribute("aria-checked", "true");
+});
+
 test("a reopened window selects the project that was current last", async ({ page }) => {
   await launch(page, { projects: [alpha, beta, gamma] });
   await tab(page, "beta").click();
