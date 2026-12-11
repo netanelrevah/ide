@@ -10,17 +10,17 @@ tauri-build = { version = "=2.7.2", features = [] }
 
 [dependencies]
 tauri = { version = "=2.12.3", features = ["tray-icon"] }
-tauri-plugin-single-instance = "=2.5.3"
+tauri-plugin-single-instance = "=2.5.5"
 serde = { version = "=1.0.230", features = ["derive"] }
 rfd = { version = "=0.17.2", default-features = false, features = ["gtk3"] }
 portable-pty = { version = "=0.9.0", default-features = false }
-toml = "=1.1.8"
-notify-debouncer-mini = "=0.7.0"
+toml = "=1.2.0"
+notify-debouncer-mini = "=0.8.0"
 # Already in the tree (Tauri's); pinned at the locked versions for herdr-core's connection.
 serde_json = "=1.0.157"
-tokio = { version = "=1.53.2", features = ["io-util", "net", "process", "rt", "sync", "time"] }
+tokio = { version = "=1.54.1", features = ["io-util", "net", "process", "rt", "sync", "time"] }
 # Already in the tree (Tauri's); pinned at the locked versions for the agents' MCP server.
-hyper = { version = "=1.12.0", features = ["server", "http1"] }
+hyper = { version = "=1.13.0", features = ["server", "http1"] }
 hyper-util = { version = "=0.1.21", features = ["tokio"] }
 http-body-util = "=0.1.5"
 getrandom = "=0.4.3"
