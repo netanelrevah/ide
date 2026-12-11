@@ -54,7 +54,11 @@ pub struct PendingUpdate(pub Mutex<Option<(Update, Vec<u8>)>>);
 
 impl PendingUpdate {
     pub fn version(&self) -> Option<String> {
-        self.0.lock().expect("pending update lock").as_ref().map(|(update, _)| update.version.clone())
+        self.0
+            .lock()
+            .expect("pending update lock")
+            .as_ref()
+            .map(|(update, _)| update.version.clone())
     }
 }
 
@@ -108,7 +112,13 @@ pub fn set_pending(app: &AppHandle, update: Option<(Update, Vec<u8>)>) -> tauri:
 /// bundle is swapped in place; a shell waits for this process to exit, since single-instance would hand an earlier
 /// launch to it, then opens the new one.
 pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let Some((update, bytes)) = app.state::<PendingUpdate>().0.lock().expect("pending update lock").take() else {
+    let Some((update, bytes)) = app
+        .state::<PendingUpdate>()
+        .0
+        .lock()
+        .expect("pending update lock")
+        .take()
+    else {
         return Ok(());
     };
     update.install(bytes)?;

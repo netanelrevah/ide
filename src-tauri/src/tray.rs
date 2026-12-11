@@ -58,7 +58,9 @@ pub fn show_update_ready(app: &AppHandle, version: Option<&str>) -> tauri::Resul
     let tray = app.tray_by_id(TRAY_ICON).expect("tray icon");
     let icon = app.default_window_icon().expect("bundle icon");
     tray.set_icon(Some(version.map_or_else(|| icon.clone(), |_| with_dot(icon))))?;
-    tray.set_tooltip(Some(version.map_or("IDE".into(), |version| format!("IDE: restart to update to {version}"))))
+    tray.set_tooltip(Some(
+        version.map_or("IDE".into(), |version| format!("IDE: restart to update to {version}")),
+    ))
 }
 
 /// A filled circle in the top-right quarter, the badge spot.
