@@ -5,15 +5,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
+const TRAY_ICON: &str = "tray";
+
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    TrayIconBuilder::new()
+    TrayIconBuilder::with_id(TRAY_ICON)
         .icon(app.default_window_icon().expect("bundle icon").clone())
         .tooltip("IDE")
         .menu(&Menu::with_items(app, &[&quit])?)
@@ -50,6 +53,30 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// A downloaded update: a dot on the tray icon and its version in the tooltip; None: the plain icon.
+pub fn show_update_ready(app: &AppHandle, version: Option<&str>) -> tauri::Result<()> {
+    let tray = app.tray_by_id(TRAY_ICON).expect("tray icon");
+    let icon = app.default_window_icon().expect("bundle icon");
+    tray.set_icon(Some(version.map_or_else(|| icon.clone(), |_| with_dot(icon))))?;
+    tray.set_tooltip(Some(version.map_or("IDE".into(), |version| format!("IDE: restart to update to {version}"))))
+}
+
+/// A filled circle in the top-right quarter, the badge spot.
+fn with_dot(icon: &Image) -> Image<'static> {
+    let (width, radius) = (icon.width(), icon.width() / 4);
+    let center = (width - radius, radius);
+    let mut rgba = icon.rgba().to_vec();
+    for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        let (x, y) = (index as u32 % width, index as u32 / width);
+        if x.abs_diff(center.0).pow(2) + y.abs_diff(center.1).pow(2) <= radius.pow(2) {
+            pixel.copy_from_slice(&UPDATE_DOT_RGBA)
+        }
+    }
+    Image::new_owned(rgba, width, icon.height())
+}
+
+const UPDATE_DOT_RGBA: [u8; 4] = [0x3b, 0x82, 0xf6, 0xff];
+
 static PANEL_HIDDEN_ON_BLUR_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Like Toolbox, the panel hides when focus goes elsewhere; not while its folder dialog is open.
@@ -61,14 +88,15 @@ pub fn hide_panel_on_blur(panel: &tauri::Window) {
     let _ = panel.hide();
 }
 
-/// An update's relaunch (the installer's `/R /ARGS`): the open windows come back as they were.
-const RESTORE_SESSION: &str = "--restore-session";
+/// An update's relaunch: the open windows come back as they were.
+pub const RESTORE_SESSION: &str = "--restore-session";
 
 /// `ide <path>` opens a project window; bare `ide` shows the panel. Runs for this
-/// process and, via single-instance, for every later launch.
+/// process and, via single-instance, for every later launch. `RESTORE_SESSION` counts anywhere: the Windows installer
+/// relaunches with the IDE's own args, then `installerArgs`.
 pub fn on_launch(app: &AppHandle, args: &[String], cwd: &Path) {
     let result = match args.get(1).map(String::as_str) {
-        Some(RESTORE_SESSION) => restore_session(app),
+        _ if args.iter().any(|arg| arg == RESTORE_SESSION) => restore_session(app),
         Some(path) => open(app, &cwd.join(path), None).map(drop),
         None => show_panel(&app.get_webview_window("main").expect("panel window"), None),
     };
@@ -339,7 +367,7 @@ impl Placement {
 const PLACEMENTS_FILE: &str = "window-placements.toml";
 const OPEN_WINDOWS_FILE: &str = "open-windows.toml";
 
-fn app_data_file(app: &AppHandle, name: &str) -> tauri::Result<PathBuf> {
+pub fn app_data_file(app: &AppHandle, name: &str) -> tauri::Result<PathBuf> {
     Ok(app.path().app_data_dir()?.join(name))
 }
 

@@ -11,6 +11,7 @@ tauri-build = { version = "=2.7.2", features = [] }
 [dependencies]
 tauri = { version = "=2.12.3", features = ["tray-icon"] }
 tauri-plugin-single-instance = "=2.5.5"
+tauri-plugin-updater = "=2.14.1"
 serde = { version = "=1.0.230", features = ["derive"] }
 rfd = { version = "=0.17.2", default-features = false, features = ["gtk3"] }
 portable-pty = { version = "=0.9.0", default-features = false }
@@ -36,11 +37,3 @@ windows-sys = { version = "=0.61.2", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
-
-# `npm run update`'s canary build for this machine: release, minus what costs build time and buys only a few percent at
-# runtime (most of the `ide` crate is Tauri's and tokio's generics, optimized on one core).
-[profile.update]
-inherits = "release"
-lto = "off"
-incremental = true
-codegen-units = 256

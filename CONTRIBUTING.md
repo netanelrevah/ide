@@ -127,16 +127,41 @@ case to `tests/ui/mock-tauri.ts` when a test needs one. The Rust side (window re
 
 ## Install / update
 
-```
-npm version patch --no-git-tag-version   # the one version: package.json (tauri.conf.json reads it)
-npm run update                           # builds, installs silently, reopens the IDE as it was
-```
+The installed IDE updates itself from GitHub releases (`src-tauri/src/updater.rs`), in the lane picked in the tray's
+settings. `.github/workflows/release.yml` publishes them:
 
-`update` builds with the `update` profile (`src-tauri/Cargo.toml`: release without LTO, incremental; a canary for this
-machine, so faster builds beat the last few percent of speed), then runs
-`src-tauri/target/update/bundle/nsis/ide_<version>_x64-setup.exe /S /UPDATE /R /ARGS --restore-session`: a per-user install into `%LOCALAPPDATA%\ide`, no admin. It closes the installed IDE (only that
-exe: a dev IDE and herdr-core live on), replaces it and starts it again with the same windows, tabs and stacking;
-the shells survive in herdr-core. `/UPDATE` skips the shortcuts, so the first install runs the setup by hand.
+- **canary**: every master push, `<package.json version>-canary.<run number>`; only the newest is kept.
+- **beta**: a `v0.2.0-beta.N` tag. **stable**: a `v0.2.0` tag.
+
+`package.json`'s version (tauri.conf.json reads it) is the *next* one: after a stable tag,
+`npm version minor --no-git-tag-version` on master. Semver orders `0.2.0-beta.1 < 0.2.0-canary.57 < 0.2.0`, so each lane
+passes the one below it.
+
+The IDE checks at startup and every 6 hours, downloads silently, and the panel offers "Restart to update". On Windows
+the setup runs `/S /UPDATE /R`: a per-user install into `%LOCALAPPDATA%\ide`, no admin. It replaces only that exe (a dev
+IDE and herdr-core live on) and starts it with `--restore-session`, which brings back the same windows, tabs and
+stacking; the shells survive in herdr-core. The first install runs a setup by hand.
+
+The updater checks every download against `plugins.updater.pubkey` (tauri.conf.json). CI signs with the repo secrets
+`TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD`, and a local `npm run release` needs them in the environment too. The repo's
+immutable releases setting stays off: the lanes overwrite their latest.json. A dev build (`npm run app`) never checks.
+
+To test an update without GitHub, serve a newer signed build over http and point an older installed one at it:
+
+1. Install the old version, built to accept http (release builds take only https). Put
+   `{ "plugins": { "updater": { "dangerousInsecureTransportProtocol": true } } }` in `.scratch/http-updates.json`, run
+   `npm run release '--' --config .scratch/http-updates.json`, then run the setup it writes.
+2. `npm version patch --no-git-tag-version`, then `npm run release`. Copy the setup and its `.sig` into a folder, with
+   this latest.json (`signature` is the `.sig` file's text; on a Mac the key is `darwin-aarch64` and the file is
+   the `.app.tar.gz`):
+   ```json
+   { "version": "0.1.1", "platforms": { "windows-x86_64": { "url": "http://localhost:8000/ide_0.1.1_x64-setup.exe", "signature": "…" } } }
+   ```
+3. In that folder, `uv run python -m http.server 8000`.
+4. Quit the IDE, then start it with `$env:IDE_UPDATE_ENDPOINT = "http://localhost:8000/latest.json"` set.
+5. "Restart to update" shows in the panel. Clicking it reopens the same windows on the new version.
+
+Undo the version bump afterwards.
 
 ## Terminals
 

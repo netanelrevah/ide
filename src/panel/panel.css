@@ -46,6 +46,15 @@
   font-size: 11px;
   color: var(--text-muted);
 }
+.update-ready {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--computed);
+  border-radius: 6px;
+  background: none;
+  color: var(--computed);
+  font-size: 12px;
+}
 .icon-button {
   display: inline-grid;
   place-items: center;

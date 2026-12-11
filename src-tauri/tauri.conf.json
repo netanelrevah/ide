@@ -19,7 +19,14 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "windows": { "nsis": { "installMode": "currentUser" } },
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc3MDgyNDNCRkZDQTBCRjEKUldUeEM4ci9PeVFJZHl5K1Vrc0RqTTg3aXdOM2QzS0VEWUtEMXNJeVc1YjU5UFg5cFpEcHE0VXIK",
+      "windows": { "installMode": "quiet", "installerArgs": ["--restore-session"] }
+    }
   }
 }
