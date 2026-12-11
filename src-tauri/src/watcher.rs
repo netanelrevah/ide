@@ -4,7 +4,7 @@
 // ignore rules changed). notify drops a buffer overflow silently, so the webview also refreshes on window focus.
 use crate::git_config;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
-use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer};
+use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -50,7 +50,7 @@ impl Watchers {
                         },
                     );
                 };
-                let Ok(events) = batch else {
+                let Ok(DebouncedEventBatch::Events(events)) = batch else {
                     emit("files-changed", None);
                     emit("ignore-changed", Some(vec!["".into()]));
                     let _ = app.emit("git-changed", &root);
