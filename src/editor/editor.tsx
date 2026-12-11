@@ -375,7 +375,7 @@ export function Editor({
   extensions: ownExtensions = [],
 }: EditorProps) {
   const host = useRef<HTMLDivElement>(null);
-  const editor = useRef<EditorView>();
+  const editor = useRef<EditorView>(undefined);
   useEffect(() => {
     const reportCaret = () => {
       const { head } = view.state.selection.main;

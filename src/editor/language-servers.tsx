@@ -118,7 +118,7 @@ export function useLanguageServers(project: string, checkout: string, onOpen: On
   const servers = useRef(new Map<string, LanguageServer>());
   const latestOnOpen = useRef(onOpen);
   latestOnOpen.current = onOpen;
-  const displaying = useRef<{ uri: string; show: (view: EditorView) => void }>();
+  const displaying = useRef<{ uri: string; show: (view: EditorView) => void }>(undefined);
   useEffect(
     () => () => {
       for (const server of servers.current.values()) server.stop();
@@ -190,7 +190,7 @@ export function useLanguageServerKeys(
   });
 }
 
-const describe = (state: ServerState) => {
+const describeState = (state: ServerState) => {
   switch (state.kind) {
     case "exited":
       return `exited ${state.code ?? "(killed)"}`;
@@ -212,7 +212,7 @@ export function LanguageServerStatus({ server }: { server: LanguageServer }) {
   return (
     <>
       <button class={`language-server ${server.state.kind}`} onClick={toggle} title="Language server's output">
-        {server.language} server: {describe(server.state)}
+        {server.language} server: {describeState(server.state)}
       </button>
       <div class="menu language-server-output" popover="auto" ref={popover} role="dialog" aria-label="Language server">
         <pre>{lines.join("\n") || "No output."}</pre>
