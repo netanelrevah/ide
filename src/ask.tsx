@@ -5,12 +5,12 @@ export const Question = ({ title, children }: { title: string; children: Compone
   <form method="dialog" class="question">
     <h2>{title}</h2>
     <p>{children}</p>
-    <menu>
+    <footer>
       <button value="no">No</button>
       <button value="yes" class="primary" autofocus>
         Yes
       </button>
-    </menu>
+    </footer>
   </form>
 );
 

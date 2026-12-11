@@ -368,7 +368,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
   const input = useRef<HTMLInputElement>(null);
   const rows = useRef<HTMLElement>(null);
   // Where the editor was when the search opened, for Esc.
-  const before = useRef<{ selection: EditorSelection; scrollTop: number }>();
+  const before = useRef<{ selection: EditorSelection; scrollTop: number }>(undefined);
   const shown = searching || !path;
   const mode = modes[modeIndex === IN_FILE && !view ? FILES : modeIndex]!;
   const inFile = shown && mode === modes[IN_FILE];
