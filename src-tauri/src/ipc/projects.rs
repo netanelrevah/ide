@@ -57,6 +57,7 @@ pub async fn move_project(
 
 /// The project window on top under the cursor, where a dragged tab drops; None over anything else.
 #[tauri::command(async)]
+#[cfg_attr(not(windows), allow(unused_variables))]
 pub fn project_window_at_cursor(app: AppHandle, windows: State<tray::Windows>) -> tauri::Result<Option<String>> {
     #[cfg(not(windows))]
     return Ok(None);
@@ -119,6 +120,7 @@ pub fn detect_project(path: String) -> Option<project::Project> {
 
 /// Explorer with the project folder selected. Explorer exits 1 even on success, so only spawn.
 #[tauri::command(async)]
+#[cfg_attr(not(windows), allow(unused_variables))]
 pub fn reveal_project(path: String) -> tauri::Result<()> {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::raw_arg(

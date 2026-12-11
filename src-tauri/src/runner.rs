@@ -98,6 +98,7 @@ pub(crate) fn fresh_environment() -> CommandBuilder {
 /// Gives `command` a fresh login's environment, as Explorer would start it: what was installed since the IDE started is
 /// found, and what the IDE's launcher set doesn't leak in (a Claude Code session's NO_COLOR and child-session marker, a
 /// shell's venv). macOS inherits the process's, the login shell's since startup (`adopt_login_environment`).
+#[cfg_attr(not(windows), allow(unused_variables))]
 pub fn use_fresh_environment(command: &mut CommandBuilder) {
     #[cfg(windows)]
     if let Some(variables) = login_environment() {
