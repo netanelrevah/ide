@@ -843,7 +843,7 @@ dialog:has(> .question)::backdrop {
   font-size: 12px;
   white-space: pre-wrap;
 }
-.question menu {
+.question footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
