@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn excludes_file_from_the_repository_config() {
-    let root = env::temp_dir().join("ide-git-config-excludes");
+    let root = std::env::temp_dir().join("ide-git-config-excludes");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let git = |args: &[&str]| assert!(crate::git::read_output(&root, args).is_some());

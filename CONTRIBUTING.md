@@ -158,10 +158,20 @@ To test an update without GitHub, serve a newer signed build over http and point
    { "version": "0.1.1", "platforms": { "windows-x86_64": { "url": "http://localhost:8000/ide_0.1.1_x64-setup.exe", "signature": "…" } } }
    ```
 3. In that folder, `uv run python -m http.server 8000`.
-4. Quit the IDE, then start it with `$env:IDE_UPDATE_ENDPOINT = "http://localhost:8000/latest.json"` set.
+4. Point the updater at it in the user config, `~/.config/ide/config.toml` (read at each check, so no restart):
+   ```toml
+   [updates]
+   endpoint = "http://localhost:8000/latest.json"
+   ```
 5. "Restart to update" shows in the panel. Clicking it reopens the same windows on the new version.
 
-Undo the version bump afterwards.
+Undo the version bump and remove `endpoint` afterwards.
+
+## Config
+
+The user config is `~/.config/ide/config.toml` on every OS (`$XDG_CONFIG_HOME` wins), like git's
+`~/.config/git/config`; a project's `.ide/config.toml` will layer over it. An unknown key is an error, logged where the
+setting is read. App state (the update lane, saved sessions) stays in the app data folder.
 
 ## Terminals
 

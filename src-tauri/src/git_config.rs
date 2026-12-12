@@ -1,22 +1,11 @@
 // Locators for git's own files outside a repository, where git itself looks for them: the global config and the
 // global ignore rules.
-use std::env;
+use crate::config::{config_home, home};
 use std::path::{Path, PathBuf};
-
-/// The home folder as git sees it: `HOME`, else `USERPROFILE` (Git for Windows).
-pub fn home() -> Option<PathBuf> {
-    env::var_os("HOME")
-        .or_else(|| env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-}
 
 /// Git's XDG folder: `$XDG_CONFIG_HOME/git`, else `~/.config/git`.
 pub fn xdg_folder() -> Option<PathBuf> {
-    env::var_os("XDG_CONFIG_HOME")
-        .filter(|folder| !folder.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home().map(|home| home.join(".config")))
-        .map(|config| config.join("git"))
+    config_home().map(|config| config.join("git"))
 }
 
 /// The global config files git reads, present or not: `~/.gitconfig` and the XDG `config`.

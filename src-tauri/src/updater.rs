@@ -1,5 +1,6 @@
 // Updates from GitHub releases: checked at startup, every 6 hours and on a lane change, downloaded silently, installed
 // on the panel's "Restart to update".
+use crate::config::Config;
 use crate::tray;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -8,9 +9,6 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const LANE_FILE: &str = "update-lane";
-/// Replaces the lane's latest.json URL: a local folder served over http, while the repo is private. The signature is
-/// still checked, so it only reaches builds signed with our key.
-const ENDPOINT_OVERRIDE: &str = "IDE_UPDATE_ENDPOINT";
 
 /// A lane also gets the newer builds of the lanes above it: CI copies a release's latest.json to every lower lane.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -80,7 +78,10 @@ pub async fn check(app: &AppHandle) {
 }
 
 async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let endpoint = std::env::var(ENDPOINT_OVERRIDE).unwrap_or_else(|_| Lane::load(app).endpoint().to_owned());
+    let endpoint = Config::load()?
+        .updates
+        .endpoint
+        .unwrap_or_else(|| Lane::load(app).endpoint().to_owned());
     let handle = app.clone();
     let updater = app
         .updater_builder()
