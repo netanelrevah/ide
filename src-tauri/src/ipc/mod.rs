@@ -78,6 +78,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         mcp::answer_mcp,
         updater::pending_update,
         updater::install_update,
+        updater::check_for_updates,
         updater::update_lane,
         updater::set_update_lane,
     ]

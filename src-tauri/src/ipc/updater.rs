@@ -1,6 +1,6 @@
 // Updater commands (tray panel): the downloaded update's version, its install, the update lane.
 use crate::updater::{self, Lane, PendingUpdate};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 /// The downloaded update's version, waiting for the restart; None: up to date, or not downloaded yet.
 #[tauri::command(async)]
@@ -12,6 +12,17 @@ pub fn pending_update(pending: State<PendingUpdate>) -> Option<String> {
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
     updater::install(&app).map_err(|e| e.to_string())
+}
+
+/// Checks now, as the 6-hourly check does: the downloaded update's version, None when up to date. A dev build isn't
+/// the installed IDE, which its update would replace.
+#[tauri::command]
+pub async fn check_for_updates(app: AppHandle) -> Result<Option<String>, String> {
+    if cfg!(debug_assertions) {
+        return Err("A dev build doesn't update".into());
+    }
+    updater::download_newer(&app).await.map_err(|e| e.to_string())?;
+    Ok(app.state::<PendingUpdate>().version())
 }
 
 #[tauri::command(async)]

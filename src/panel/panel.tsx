@@ -1,5 +1,5 @@
 /* Tray panel: a header (open count, version, "Restart to update" once one is downloaded, settings: the update lane,
-   Quit) over two tabs. Projects: search, "Open now" and "Recent"
+   Check for updates, Quit) over two tabs. Projects: search, "Open now" and "Recent"
    groups, a ⋮ menu per row, "+" to open a folder. Terminals: every IDE shell, where it's shown, Show and Kill; herdr-core
    restarted or updated in place (the shells keep running). A project window's "+" shows the project list alone (`tray` off); `onOpened` hears a project opened from it. */
 import { getVersion } from "@tauri-apps/api/app";
@@ -19,7 +19,15 @@ import {
   reveal_path,
   type Project,
 } from "../ipc/projects";
-import { install_update, type Lane, lanes, pending_update, set_update_lane, update_lane } from "../ipc/updater";
+import {
+  check_for_updates,
+  install_update,
+  type Lane,
+  lanes,
+  pending_update,
+  set_update_lane,
+  update_lane,
+} from "../ipc/updater";
 import { ShellIcon, shellName, TechIcon, type Tech } from "../shell-icon";
 
 /** A kind's main tech: its badge icon and --badge-* colour token; "none" for an unknown or undetected project. */
@@ -160,6 +168,14 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
   const [version, setVersion] = useState("");
   const [update, setUpdate] = useState<string | null>(null);
   const [lane, setLane] = useState<Lane>("stable");
+  const [checked, setChecked] = useState<string>();
+  const checkForUpdates = () => {
+    setChecked("Checking…");
+    check_for_updates().then(
+      (version) => setChecked(version ? `Version ${version} is ready` : "Up to date"),
+      (error) => setChecked(String(error)),
+    );
+  };
   const [menuFor, setMenuFor] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const rowMenu = useRef<HTMLDivElement>(null);
@@ -349,6 +365,16 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
                 {l[0]!.toUpperCase() + l.slice(1)} updates
               </button>
             ))}
+            <button
+              class="menu-item"
+              role="menuitem"
+              disabled={checked === "Checking…"}
+              title={checked}
+              onClick={checkForUpdates}
+            >
+              {icon("M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3", 14)}
+              {checked ?? "Check for updates"}
+            </button>
             <hr />
             <button class="menu-item danger" role="menuitem" onClick={quit}>
               {icon("M6 2.5H3v11h3M10 5l3 3-3 3M13 8H6", 14)}Quit IDE

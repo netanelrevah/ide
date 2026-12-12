@@ -77,7 +77,7 @@ pub async fn check(app: &AppHandle) {
     }
 }
 
-async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let endpoint = Config::load()?
         .updates
         .endpoint
