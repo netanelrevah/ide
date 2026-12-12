@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IDE: the code never moves</title>
+  <meta name="description" content="A desktop IDE built around a fixed 120-column editor that never moves or resizes, with shells that outlive the app.">
+  <link rel="icon" href="favicon.png">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/400.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/600.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fira-code@5.3.0/400.css">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-app: #101215;
+      --bg-card: #16191d;
+      --border: #2c313a;
+      --text-strong: #e6e6e6;
+      --text: #abb2bf;
+      --text-muted: #8b919d;
+      --link: #61afef;
+    }
+    body { margin: 0; background: var(--bg-app); color: var(--text); font: 16px / 1.6 "IBM Plex Sans", system-ui, sans-serif; }
+    main { max-width: 1200px; margin: 0 auto; padding: 0 24px 40px; }
+    a { color: var(--link); }
+    h1, h2, h3 { color: var(--text-strong); font-weight: 600; line-height: 1.2; }
+    code { font: 14px "Fira Code", ui-monospace, monospace; color: var(--text-strong); }
+    header { text-align: center; padding: 32px 0; }
+    header img { width: 96px; }
+    h1 { font-size: 40px; margin: 0 0 8px; }
+    .tagline { font-size: 18px; max-width: 600px; margin: 0 auto 20px; }
+    .downloads { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .button svg { width: 16px; height: 16px; fill: currentColor; }
+    .button { display: inline-flex; align-items: center; gap: 8px; padding: 10px 20px; border-radius: 6px; background: #2F6FE0; color: #fff; text-decoration: none; font-weight: 600; }
+    .button.secondary { background: none; border: 1px solid var(--border); color: var(--text-strong); }
+    .screenshot { display: block; width: 80%; margin: 0 auto; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); }
+    .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin: 32px 0 40px; }
+    .features div { background: var(--bg-card); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 8px; padding: 4px 20px 12px; }
+    .features h3 { font-size: 18px; }
+    pre { background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 16px; overflow-x: auto; }
+    footer { text-align: center; color: var(--text-muted); font-size: 14px; padding: 32px; border-top: 1px solid var(--border); }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="icon.svg" alt="">
+      <h1>IDE</h1>
+      <p class="tagline">An IDE where the code never moves. A fixed 120-column editor, the terminal beside it, git and the
+        shells at the side, so you rely on where things are instead of finding them again.</p>
+      <div class="downloads">
+        <svg style="display: none"><symbol id="download" viewBox="0 0 16 16"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14ZM7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></symbol></svg>
+        <a class="button" data-installer="_x64-setup.exe" href="https://github.com/netanelrevah/ide/releases/latest"><svg><use href="#download"/></svg>Download for Windows</a>
+        <a class="button" data-installer="_aarch64.dmg" href="https://github.com/netanelrevah/ide/releases/latest"><svg><use href="#download"/></svg>Download for macOS</a>
+        <a class="button secondary" href="https://github.com/netanelrevah/ide"><svg viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>Source on GitHub</a>
+      </div>
+    </header>
+    <img class="screenshot" src="screenshot.png" alt="The IDE with a Python project: git changes on the left, a terminal, and the editor">
+
+    <section class="features">
+      <div style="--accent: #F2B705">
+        <h3>The code never moves</h3>
+        <p>The editor has one place and one size. Nothing you open pushes it, resizes it or covers it, and movement you
+          didn't cause is treated as a bug.</p>
+      </div>
+      <div style="--accent: #B36AD9">
+        <h3>120 columns, everywhere</h3>
+        <p>The editor and the terminal are measured in characters, not pixels. A wider window gives room to the panels
+          beside them, never stretches them.</p>
+      </div>
+      <div style="--accent: #1A8A3A">
+        <h3>No editor tabs</h3>
+        <p>You move through the code by what you did: the git changes, your caret history and search. Not by a row of
+          tabs to dig through.</p>
+      </div>
+      <div style="--accent: #2F6FE0">
+        <h3>Search is a command line</h3>
+        <p>Files, text and structure through fd, ripgrep and ast-grep. The command it runs is shown and editable, and
+          Ctrl+Enter sends it to your shell.</p>
+      </div>
+      <div style="--accent: #F2B705">
+        <h3>Shells that outlive the app</h3>
+        <p>Terminals run in <a href="https://github.com/herdrdev/herdr-core">herdr-core</a>. Close, restart or update the
+          IDE and they keep running.</p>
+      </div>
+      <div style="--accent: #B36AD9">
+        <h3>One colour, one meaning</h3>
+        <p>Since the layout stays still, colour carries the signal: <span style="color: #e5c07b">amber</span> is your
+          work, <span style="color: #61afef">blue</span> is computed or running, <span style="color: #98c379">green</span>
+          passes and <span style="color: #e06c75">red</span> is a problem.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Install</h2>
+      <p>Shells run in <a href="https://github.com/herdrdev/herdr-core">herdr-core</a>, so install <code>hc</code> first. Then download the installer from <a href="https://github.com/netanelrevah/ide/releases/latest">the latest release</a>:</p>
+      <ul>
+        <li><strong>Windows:</strong> <code>ide_&lt;version&gt;_x64-setup.exe</code></li>
+        <li><strong>macOS</strong> (Apple silicon): <code>ide_&lt;version&gt;_aarch64.dmg</code>. The app isn't notarized yet, so after copying it to Applications run:</li>
+      </ul>
+      <pre><code>xattr -dr com.apple.quarantine /Applications/ide.app</code></pre>
+      <h2>Build from source</h2>
+      <p>You need Node.js 24, Rust, Tauri's <a href="https://tauri.app/start/prerequisites/">system dependencies</a> and <code>hc</code>.</p>
+      <pre><code>npm ci
+npm run release   # installers under src-tauri/target/release/bundle</code></pre>
+    </section>
+  </main>
+  <script>
+    fetch("https://api.github.com/repos/netanelrevah/ide/releases/latest")
+      .then((response) => response.json())
+      .then(({ assets }) => {
+        for (const button of document.querySelectorAll("[data-installer]")) {
+          const asset = assets.find(({ name }) => name.endsWith(button.dataset.installer));
+          if (asset) button.href = asset.browser_download_url;
+        }
+      });
+  </script>
+  <footer>MIT licensed · Built with Tauri and Preact</footer>
+</body>
+</html>
