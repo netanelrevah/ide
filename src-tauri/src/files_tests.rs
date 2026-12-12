@@ -67,10 +67,15 @@ fn searched_folders_are_ignore_lines_the_file_kept_out_of_git() {
 fn lists_folders_first_inside_refuses_outside() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let entries = list(root, Path::new("")).unwrap();
-    let first_file = entries.iter().position(|(_, folder)| !folder).unwrap();
-    assert!(entries[..first_file].contains(&("src".into(), true)));
-    assert!(entries[first_file..].iter().all(|(_, folder)| !folder));
-    assert!(entries.contains(&("Cargo.toml".into(), false)));
+    let first_file = entries.iter().position(|(_, folder, _)| !folder).unwrap();
+    assert!(
+        entries[..first_file]
+            .iter()
+            .any(|(name, folder, _)| name == "src" && *folder)
+    );
+    assert!(entries[first_file..].iter().all(|(_, folder, _)| !folder));
+    let (_, _, modified) = entries.iter().find(|(name, _, _)| name == "Cargo.toml").unwrap();
+    assert!(*modified > 0);
     assert_eq!(
         list(root, Path::new("..")).unwrap_err().kind(),
         ErrorKind::PermissionDenied

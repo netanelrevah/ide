@@ -7,8 +7,10 @@ export const pick_file = (root: string) => invoke<string | null>("pick_file", { 
 export const read_file = (root: string, path: string) => invoke<string>("read_file", { root, path });
 /** Of `paths`, the ones that aren't files inside `root`. */
 export const missing_files = (root: string, paths: string[]) => invoke<string[]>("missing_files", { root, paths });
-/** A folder's entries as [name, is a folder]: folders first, each by name; `path` "" is `root` itself. */
-export const list_dir = (root: string, path: string) => invoke<[string, boolean][]>("list_dir", { root, path });
+/** `modified`: Unix milliseconds. */
+export type DirEntry = [name: string, folder: boolean, modified: number];
+/** A folder's entries: folders first, each by name; `path` "" is `root` itself. */
+export const list_dir = (root: string, path: string) => invoke<DirEntry[]>("list_dir", { root, path });
 /** The git-ignored folders the search looks into anyway (the project's `.ignore`), project-relative. */
 export const searched_folders = (root: string) => invoke<string[]>("searched_folders", { root });
 export const set_searched = (root: string, folder: string, searched: boolean) =>

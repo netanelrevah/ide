@@ -36,6 +36,8 @@ type Props = {
   projects?: false | ((shells: Shells) => ComponentChildren);
   /** Hears the most urgent status of the programs in its shells, for its project's tab. */
   onStatus: (status: ProgramStatus | null) => void;
+  /** Each new object opens a shell in `checkout`, starting in its project-relative folder `startIn` ("" for its own). */
+  newShell?: { checkout: string; startIn: string };
 };
 /** Project `cwd`'s shells for the sidebar: `checkouts` those with one, `of` a checkout's rows, `add` a new one there. */
 export type Shells = {
@@ -181,6 +183,7 @@ function UtilityTabs({
   onLock,
   projects,
   onStatus,
+  newShell,
   restored,
   focused,
 }: TabsProps) {
@@ -211,6 +214,7 @@ function UtilityTabs({
   // A restored shell's tab reattaches to it; a tab without a checkout runs in the project's folder.
   const [ids, setIds] = useState<Record<number, string>>(() => ({ ...restored.map((t) => t.id) }));
   const [checkouts, setCheckouts] = useState<Record<number, string>>(() => ({ ...restored.map((t) => t.checkout) }));
+  const [startIns, setStartIns] = useState<Record<number, string>>({});
   const checkoutOf = (t: number) => checkouts[t] ?? cwd;
   // Tabs in the order they opened; a page's tab joins at the end when it opens, leaves when it closes. There's always
   // a shell tab (the last one has no ×); its shell starts when it's clicked, so a project opening runs none.
@@ -244,13 +248,17 @@ function UtilityTabs({
     setOrder(tabs.filter((t) => t !== p.key));
     back();
   };
-  const add = (checkout: string) => {
+  const add = (checkout: string, folder = "") => {
     const id = next.current++;
     setCheckouts({ ...checkouts, [id]: checkout });
+    if (folder) setStartIns({ ...startIns, [id]: folder });
     setOrder([...tabs, id]);
     setStarted([...started, id]);
     setView(id);
   };
+  useEffect(() => {
+    if (newShell) add(newShell.checkout, newShell.startIn);
+  }, [newShell]);
   // The only place a shell dies: closing its project or window detaches it.
   const close = (id: number) => {
     const i = shells.indexOf(id);
@@ -354,6 +362,7 @@ function UtilityTabs({
                 <Terminal
                   cwd={cwd}
                   checkout={checkoutOf(t)}
+                  startIn={startIns[t]}
                   attach={ids[t]}
                   onId={(id) => setIds((all) => ({ ...all, [t]: id }))}
                   onStatus={(status) => setStatuses((s) => ({ ...s, [t]: status }))}

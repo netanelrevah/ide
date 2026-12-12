@@ -25,15 +25,16 @@ export type TerminalMessage =
   | number[]
   | { kind: "status"; status: ProgramStatus | null }
   | Extract<Event, { kind: "exit" }>;
-/** Runs the user's shell in herdr-core, in `checkout`: project `cwd`'s folder or one of its worktrees; resolves to its
-    id (`t7`). */
+/** Runs the user's shell in herdr-core, in `checkout`: project `cwd`'s folder or one of its worktrees, starting in
+    `startIn` (a folder inside it) when given; resolves to its id (`t7`). */
 export const open_terminal = (
   cwd: string,
   checkout: string,
+  startIn: string | null,
   cols: number,
   rows: number,
   onMessage: (m: TerminalMessage) => void,
-) => invoke<string>("open_terminal", { cwd, checkout, cols, rows, events: new Channel(onMessage) });
+) => invoke<string>("open_terminal", { cwd, checkout, startIn, cols, rows, events: new Channel(onMessage) });
 /** A live terminal's output at this size, from here on: its scrollback first. Rejects once it exited. */
 export const attach_terminal = (id: string, cols: number, rows: number, onMessage: (m: TerminalMessage) => void) =>
   invoke<void>("attach_terminal", { id, cols, rows, events: new Channel(onMessage) });

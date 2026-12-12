@@ -2,8 +2,9 @@
 // from a command that builds its own pipeline (search.rs, git.rs).
 use crate::runner::{Event, Runs, on_path, start};
 use crate::terminals::{Listed, ProjectTerminal, Terminals};
-use crate::tray;
+use crate::{files, tray};
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use tauri::ipc::Channel;
 use tauri::{Manager, State, Window};
@@ -52,22 +53,33 @@ macro_rules! call_command {
 }
 pub(super) use call_command;
 
-/// Runs the machine's shell through herdr-core in `checkout`, one of project `cwd`'s, and returns its id (`t7`); never
+/// Runs the machine's shell through herdr-core in `checkout`, one of project `cwd`'s, starting in `start_in` (a folder
+/// inside the checkout; the checkout itself when none), and returns its id (`t7`); never
 /// another program, the webview only types into it. `events` gets raw output as ArrayBuffers, then the `Exit` event.
 /// It outlives the calling window.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn open_terminal(
     window: Window,
     terminals: State<'_, Arc<Terminals>>,
     cwd: String,
     checkout: String,
+    start_in: Option<String>,
     cols: u16,
     rows: u16,
     events: Channel,
 ) -> Result<String, String> {
     let env = window.state::<crate::mcp_server::Token>().shell_environment(&cwd);
+    let start_in = match start_in {
+        Some(folder) => {
+            let folder = Path::new(&checkout).join(folder);
+            files::inside(Path::new(&checkout), &folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            folder.to_string_lossy().into_owned()
+        }
+        None => checkout.clone(),
+    };
     terminals
-        .open(&cwd, &checkout, env, cols, rows, window.label(), events)
+        .open(&cwd, &checkout, &start_in, env, cols, rows, window.label(), events)
         .await
         .map_err(|e| format!("shell: {e}"))
 }

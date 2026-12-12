@@ -65,6 +65,7 @@ fn a_path_never_reads_as_an_option() {
         arguments(build_show_head_pipeline(path)),
         ["show", "HEAD:./--output=C:/evil"]
     );
+    assert_eq!(arguments(build_last_commits_pipeline(path))[5..], ["--", path]);
     assert_eq!(
         arguments(build_check_ignore_pipeline(&[path.into(), "src/".into()])),
         ["check-ignore", "--", path, "src/"]

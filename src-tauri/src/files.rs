@@ -2,6 +2,7 @@
 // is refused.
 use std::io::{Error, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// `path` (absolute, or relative to `root`) resolved, if it lies inside `root`.
 pub fn inside(root: &Path, path: &Path) -> std::io::Result<PathBuf> {
@@ -36,19 +37,23 @@ pub fn missing(root: &Path, paths: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// A folder's entries as (name, is a folder): folders first, then files, each by name ignoring case.
-pub fn list(root: &Path, path: &Path) -> std::io::Result<Vec<(String, bool)>> {
+/// A folder's entries as (name, is a folder, modified in Unix milliseconds): folders first, then files, each by name
+/// ignoring case.
+pub fn list(root: &Path, path: &Path) -> std::io::Result<Vec<(String, bool, u64)>> {
     let mut entries = std::fs::read_dir(inside(root, path)?)?
         .map(|entry| {
             entry.and_then(|entry| {
+                let metadata = entry.metadata()?;
+                let modified = metadata.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default();
                 Ok((
                     entry.file_name().to_string_lossy().into_owned(),
-                    entry.file_type()?.is_dir(),
+                    metadata.is_dir(),
+                    modified.as_millis() as u64,
                 ))
             })
         })
         .collect::<std::io::Result<Vec<_>>>()?;
-    entries.sort_by_key(|(name, folder)| (!folder, name.to_lowercase()));
+    entries.sort_by_key(|(name, folder, _)| (!folder, name.to_lowercase()));
     Ok(entries)
 }
 

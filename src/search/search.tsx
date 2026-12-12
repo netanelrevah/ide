@@ -14,6 +14,7 @@ import { type Options, read_search_command_line, searches } from "../ipc/search"
 import { commandKey, platformKeys, useBinding } from "../keymap";
 import { useRemembered } from "../remembered";
 import { Folder, LineRow, Matches, matchedTree, type Result, rowSelection, type Selection, selectionOf } from "./tree";
+import { TreeMenu } from "./tree-menu";
 
 /** `command`: Rust's search for it, which builds the pipeline; `install`: each program the pipeline runs → the command
     that installs it; `result`: an output line's row. */
@@ -152,7 +153,7 @@ function Install({ tool, missing }: { tool: Tool; missing: string[] }) {
 /* `tool`'s search for `query`: the pipeline Rust runs for it, the results and error lines, with the output lines the
    tool can't read; a new search kills the previous run, and so does the RESULTS_KEPT-th result. The pipeline stays
    shown until the next one starts. */
-function useRun(cwd: string, tool: Tool, options: Options, query?: string) {
+function useRun(cwd: string, tool: Tool, options: Options, folder: string, query?: string) {
   const [pipeline, setPipeline] = useState<string[][]>();
   const [results, setResults] = useState<Result[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
@@ -167,7 +168,7 @@ function useRun(cwd: string, tool: Tool, options: Options, query?: string) {
       done = true;
       void started.then(({ id }) => kill(id));
     };
-    const started = searches[tool.command](cwd, query, options, (event) => {
+    const started = searches[tool.command](cwd, query, options, folder, (event) => {
       if (done) return;
       if (event.kind === "exit") {
         done = true;
@@ -199,7 +200,7 @@ function useRun(cwd: string, tool: Tool, options: Options, query?: string) {
       replaced = true;
       stop();
     };
-  }, [cwd, tool, options, query]);
+  }, [cwd, tool, options, folder, query]);
   return { pipeline, results, errors };
 }
 
@@ -237,6 +238,8 @@ type BarProps = {
   onPath?: string[];
   query: string;
   options: Options;
+  /** The project-relative folder the tools search in; "" for the whole project. */
+  folder?: string;
   /** In file's "3 / 12". */
   count?: string;
   /** The bar has the focus and the pane is open: the command line and the radios show. */
@@ -257,7 +260,7 @@ type BarProps = {
 
 /* The query field and the command line keep the focus and the keys: the buttons don't take it. */
 export function Bar(props: BarProps) {
-  const { mode, hasFile, onPath, query, options, count, open, command, unsupported, input, ...on } = props;
+  const { mode, hasFile, onPath, query, options, folder, count, open, command, unsupported, input, ...on } = props;
   const keepFocus = (event: MouseEvent) => event.preventDefault();
   // Focus moving between the two fields keeps the bar open.
   const onBlur = (event: FocusEvent) =>
@@ -280,6 +283,11 @@ export function Bar(props: BarProps) {
         />
       )}
       <div class="search-bar">
+        {folder && mode.tool && (
+          <span class="folder" title="Searching in this folder. Esc: the whole project">
+            {folder}
+          </span>
+        )}
         <input
           ref={input}
           class={unsupported ? "unsupported" : undefined}
@@ -345,14 +353,18 @@ type SearchProps = {
   /** Each changed path's git status letter: the tree colours its rows by it. */
   statuses: Map<string, string>;
   onOpen: (path: string, at?: At) => void;
+  /** A new shell in the project, starting in this project-relative folder ("" for the project's). */
+  onNewShell: (folder: string) => void;
   /** The editor. */
   children: ComponentChildren;
 };
 
 /* Double Shift and Ctrl+Alt+F search Files, Ctrl+Shift+F In files, from anywhere in the window; Ctrl+F In file, from
    the editing pane. A selection fills the query. With no file open it searches Files, and Esc clears the query. */
-export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen, children }: SearchProps) {
+export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen, onNewShell, children }: SearchProps) {
   const [query, setQuery] = useState("");
+  const [folder, setFolder] = useState("");
+  const [menuRow, setMenuRow] = useState<Selection>();
   const [modeIndex, setModeIndex] = useRemembered(`search-mode:${cwd}`, FILES, (index) =>
     modes[index] ? index : FILES,
   );
@@ -367,6 +379,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
   const [edited, setEdited] = useState<{ line: string; unsupported: boolean }>();
   const input = useRef<HTMLInputElement>(null);
   const rows = useRef<HTMLElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   // Where the editor was when the search opened, for Esc.
   const before = useRef<{ selection: EditorSelection; scrollTop: number }>(undefined);
   const shown = searching || !path;
@@ -374,7 +387,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
   const inFile = shown && mode === modes[IN_FILE];
   const missing = missingPrograms(mode.tool, onPath);
   const ready = shown && query !== "" && onPath !== undefined && missing.length === 0 && !edited?.unsupported;
-  const run = useRun(cwd, mode.tool ?? filesTool, options, ready && mode.tool ? query : undefined);
+  const run = useRun(cwd, mode.tool ?? filesTool, options, folder, ready && mode.tool ? query : undefined);
   const command = edited?.line ?? (run.pipeline && commandLine(run.pipeline));
   const relative = (absolute: string) => absolute.slice(cwd.length + 1).replaceAll("\\", "/");
   const found = useMemo(() => {
@@ -401,6 +414,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
     input.current!.select();
   };
   const cancel = () => {
+    setFolder("");
     if (!path) return editQuery("");
     if (inFile && before.current) {
       view!.dispatch({ selection: before.current.selection });
@@ -500,13 +514,14 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
   const editQuery = (text: string) => {
     setEdited(undefined);
     setQuery(text);
+    if (!text) setFolder("");
   };
   // Rust reads the line back into the query and the mode's options; the last answer to the last line counts.
   const editing = useRef("");
   const editCommand = (line: string) => {
     editing.current = line;
     setEdited((before) => ({ line, unsupported: before?.unsupported ?? false }));
-    void read_search_command_line(mode.tool!.command, splitCommandLine(line)).then((values) => {
+    void read_search_command_line(mode.tool!.command, splitCommandLine(line), folder).then((values) => {
       if (editing.current !== line) return;
       setEdited({ line, unsupported: !values });
       if (!values) return;
@@ -515,22 +530,42 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
     });
   };
   // Into the shell shown in the utility pane, without Enter: the user runs it there.
-  const writeToShell = () => {
+  const writeToShell = (text?: string) => {
     const shell = input.current!.closest(".panes")?.querySelector<HTMLElement>(".layer[data-shell]:not([hidden])");
-    if (!command || !shell?.dataset.shell) return;
-    void write_terminal(shell.dataset.shell, command);
+    if (!text || !shell?.dataset.shell) return;
+    void write_terminal(shell.dataset.shell, text);
     shell.querySelector("textarea")?.focus();
   };
+  const openMenu = (row: HTMLElement, x: number, y: number) => {
+    const selection = rowSelection(row);
+    select(selection);
+    setMenuRow(selection);
+    menu.current!.style.insetInlineStart = `${x}px`;
+    menu.current!.style.insetBlockStart = `${y}px`;
+    menu.current!.showPopover();
+  };
+  const searchFolder = (folderPath: string) => {
+    setFolder(folderPath);
+    setEdited(undefined);
+    if (mode === modes[IN_FILE]) setModeIndex(FILES);
+    input.current!.focus();
+  };
   const onKeyDown = (event: KeyboardEvent) => {
+    const selectedRow = rows.current?.querySelector<HTMLElement>(`[aria-current="true"]`);
+    const menuKey = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     const foldingFrom = { ArrowRight: "false", ArrowLeft: "true" }[event.key];
-    const folderOpen = rows.current?.querySelector(`[aria-current="true"]`)?.getAttribute("aria-expanded");
+    const folderOpen = selectedRow?.getAttribute("aria-expanded");
     const option = event.altKey ? optionButtons.find(([, , , key]) => event.code === `Key${key}`)?.[0] : undefined;
     if (event.key === "Tab") cycle(event.shiftKey ? -1 : 1);
-    else if (event.key === "Enter" && commandKey(event)) writeToShell();
+    else if (event.key === "Enter" && commandKey(event)) writeToShell(command);
     else if (event.key === "Escape") cancel();
     else if (!shown) return;
-    else if (step) stepTo(step);
+    else if (menuKey && selectedRow) {
+      const { left, bottom } = selectedRow.getBoundingClientRect();
+      openMenu(selectedRow, left, bottom);
+      menu.current!.querySelector("button")?.focus();
+    } else if (step) stepTo(step);
     else if (event.key === "Enter" && inFile) setSearching(false);
     else if (event.key === "Enter" && selected) {
       if (selected.folder) toggle(selected.path);
@@ -553,6 +588,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
     searched,
     toggleSearched,
     statuses,
+    openMenu,
   };
   const index = results.findIndex((result) => selectionOf(result).key === selected?.key);
   return (
@@ -587,12 +623,21 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
           {run.errors.length > 0 && <pre class="errors">{run.errors.join("\n")}</pre>}
         </section>
       )}
+      <TreeMenu
+        popover={menu}
+        cwd={cwd}
+        row={menuRow}
+        onSearchFolder={searchFolder}
+        onHistory={(historyPath) => writeToShell(`git log --follow -- ${quoted(historyPath)}`)}
+        onTerminal={onNewShell}
+      />
       <Bar
         mode={mode}
         hasFile={!!view}
         onPath={onPath}
         query={query}
         options={options}
+        folder={folder}
         count={
           inFile && query
             ? results.length

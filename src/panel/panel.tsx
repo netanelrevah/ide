@@ -16,7 +16,7 @@ import {
   project_windows,
   quit,
   recent_projects,
-  reveal_project,
+  reveal_path,
   type Project,
 } from "../ipc/projects";
 import { install_update, type Lane, lanes, pending_update, set_update_lane, update_lane } from "../ipc/updater";
@@ -435,7 +435,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
             </button>
             <hr />
             {!menuFor.includes("\t") && (
-              <button class="menu-item" role="menuitem" onClick={item(() => run(reveal_project(menuFor)))}>
+              <button class="menu-item" role="menuitem" onClick={item(() => run(reveal_path(menuFor)))}>
                 Show in folder
               </button>
             )}

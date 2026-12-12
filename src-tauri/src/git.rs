@@ -36,6 +36,18 @@ pub fn build_show_head_pipeline(path: &str) -> Vec<Vec<String>> {
     git(["show", &format!("HEAD:./{path}")])
 }
 
+pub fn build_last_commits_pipeline(path: &str) -> Vec<Vec<String>> {
+    git([
+        "log",
+        "--format=%H%x00%an%x00%at%x00%s",
+        "--name-only",
+        "--relative",
+        "--max-count=1000",
+        "--",
+        path,
+    ])
+}
+
 pub fn build_check_ignore_pipeline(paths: &[String]) -> Vec<Vec<String>> {
     git(["check-ignore", "--"]
         .into_iter()

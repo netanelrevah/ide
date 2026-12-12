@@ -39,7 +39,7 @@ pub fn list_dir(
     windows: State<tray::Windows>,
     root: String,
     path: String,
-) -> Result<Vec<(String, bool)>, String> {
+) -> Result<Vec<(String, bool, u64)>, String> {
     windows.check_project(window.label(), &root)?;
     files::list(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))
 }

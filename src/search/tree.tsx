@@ -5,11 +5,13 @@ import { Fragment, type ComponentChildren, type JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { icon, indent } from "../context/section";
 import type { At } from "../editor/editor";
+import { type Commit, relativeTime } from "../git/git";
 import { git } from "../git/git-output";
-import { list_dir } from "../ipc/files";
+import { type DirEntry, list_dir } from "../ipc/files";
 import { call_git_check_ignore } from "../ipc/git";
 import { onFilesChanged, onIgnoreChanged } from "../ipc/watcher";
 import { techOfFile, TechIcon } from "../shell-icon";
+import { useLastCommits } from "./last-commits";
 
 /** A file, or a line in it: `line` and `column` from 1, `marks` the matched ranges of `text`. */
 export type Result = { path: string; line?: number; column?: number; text?: string; marks?: [number, number][] };
@@ -57,7 +59,17 @@ export type Tree = {
   toggleSearched: (folder: string) => void;
   /** Each changed path's git status letter (git.ts `statusByPath`). */
   statuses: Map<string, string>;
+  /** The row's menu opens at the pointer's place. */
+  openMenu: (row: HTMLElement, x: number, y: number) => void;
 };
+
+/* A file's git status letter; a folder holding changes shows as modified. */
+const statusOf = (tree: Tree, path: string, folder: boolean) =>
+  folder
+    ? [...tree.statuses.keys()].some((changed) => changed.startsWith(`${path}/`))
+      ? "M"
+      : undefined
+    : tree.statuses.get(path);
 
 const isSearched = (tree: Tree, path: string) => tree.searched.some((f) => path === f || path.startsWith(`${f}/`));
 
@@ -90,6 +102,10 @@ function Row({ row, depth, expanded = false, ignored = false, status, tree, chil
         if (row.folder) tree.toggle(row.path);
       }}
       onDblClick={() => row.folder || tree.onOpen(row)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        tree.openMenu(event.currentTarget, event.clientX, event.clientY);
+      }}
     >
       <span class="twisty">{row.folder && (expanded ? "▾" : "▸")}</span>
       {children}
@@ -97,19 +113,33 @@ function Row({ row, depth, expanded = false, ignored = false, status, tree, chil
   );
 }
 
-/* A file's row takes its git status; a folder holding changes shows as modified. */
-function PathRow({ path, folder, ...props }: Omit<RowProps, "row" | "children"> & { path: string; folder: boolean }) {
+/* Dim, after the name: what changed it last, or when a changed one was modified. */
+function Details({ modified, commit }: { modified?: number; commit?: Commit }) {
+  if (modified !== undefined) return <span class="details">modified {relativeTime(modified)}</span>;
+  if (!commit) return null;
+  const title = `${commit.hash}\n${commit.subject}\n${commit.author}\n${new Date(commit.time).toLocaleString()}`;
+  return (
+    <span class="details" title={title}>
+      {commit.author} · {relativeTime(commit.time)}
+    </span>
+  );
+}
+
+type PathRowProps = Omit<RowProps, "row" | "children" | "status"> & {
+  path: string;
+  folder: boolean;
+  modified?: number;
+  commit?: Commit;
+};
+
+function PathRow({ path, folder, modified, commit, ...props }: PathRowProps) {
   const name = path.split("/").at(-1)!;
-  const changed = (p: string) => p.startsWith(`${path}/`);
-  const status = folder
-    ? [...props.tree.statuses.keys()].some(changed)
-      ? "M"
-      : undefined
-    : props.tree.statuses.get(path);
+  const status = statusOf(props.tree, path, folder);
   return (
     <Row row={{ key: path, path, folder }} status={status} {...props}>
       {folder ? folderIcon : <FileTypeIcon name={name} />}
-      {name}
+      <span class="name">{name}</span>
+      {status && !folder ? <Details modified={modified} /> : <Details commit={commit} />}
     </Row>
   );
 }
@@ -144,10 +174,20 @@ export function LineRow({ result, depth, tree }: { result: Result; depth: number
    dimmed; inside an ignored folder everything is, without asking git. An ignored folder's toggle (the bar's "Aa"
    look, an eye after its name, unpressed shown on hover) has the search look into it: it and what it holds lose the dimming. */
 export function Folder({ path, depth, tree, ignored }: { path: string; depth: number; tree: Tree; ignored: boolean }) {
-  const [entries, setEntries] = useState<[string, boolean][] | string>();
-  const [ignoredPaths, setIgnoredPaths] = useState(new Set<string>());
+  const [entries, setEntries] = useState<DirEntry[] | string>();
+  const [ignoredPaths, setIgnoredPaths] = useState<Set<string>>();
   // A folder goes to check-ignore with its "/": patterns like `target/` match only folders.
   const gitPath = (name: string, folder: boolean) => `${path ? `${path}/` : ""}${name}${folder ? "/" : ""}`;
+  const committed =
+    ignoredPaths && typeof entries === "object"
+      ? entries.flatMap(([name, folder]) => {
+          const child = path ? `${path}/${name}` : name;
+          return name === ".git" || ignoredPaths.has(gitPath(name, folder)) || (!folder && tree.statuses.has(child))
+            ? []
+            : [child];
+        })
+      : [];
+  const commits = useLastCommits(tree.cwd, path, ignored ? [] : committed);
   useEffect(() => {
     const list = () =>
       list_dir(tree.cwd, path).then(
@@ -171,15 +211,17 @@ export function Folder({ path, depth, tree, ignored }: { path: string; depth: nu
   if (typeof entries === "string") return <p class="section-note">{entries}</p>;
   return (
     <>
-      {entries?.map(([name, folder]) => {
+      {entries?.map(([name, folder, modified]) => {
         const child = path ? `${path}/${name}` : name,
           expanded = tree.expanded.includes(child),
-          ownIgnored = !ignored && ignoredPaths.has(gitPath(name, folder)),
+          ownIgnored = !ignored && !!ignoredPaths?.has(gitPath(name, folder)),
           childIgnored = ignored || ownIgnored;
         const row = (
           <PathRow
             path={child}
             folder={folder}
+            modified={modified}
+            commit={commits.get(child)}
             expanded={expanded}
             depth={depth}
             ignored={childIgnored && !isSearched(tree, child)}

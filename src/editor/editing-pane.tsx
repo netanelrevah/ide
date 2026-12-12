@@ -56,6 +56,7 @@ type PaneProps = {
   goTo?: { path: string; line: number; column: number };
   onOpen: (path: string, at?: { line: number; column: number }) => void;
   onCaret: (caret: Caret) => void;
+  onNewShell: (folder: string) => void;
   /** Each changed path's git status letter, for the search tree. */
   statuses: Map<string, string>;
   /** The open file's git state, for the status line. */
@@ -74,6 +75,7 @@ export function EditingPane({
   goTo,
   onOpen,
   onCaret,
+  onNewShell,
   statuses,
   fileGitState,
 }: PaneProps) {
@@ -133,6 +135,7 @@ export function EditingPane({
         error={file ? "" : error}
         statuses={statuses}
         onOpen={onOpen}
+        onNewShell={onNewShell}
       >
         {file && (
           <>

@@ -118,6 +118,8 @@ type TerminalProps = {
   cwd: string;
   /** Where a new shell runs: `cwd` or one of its worktrees. */
   checkout: string;
+  /** A folder inside `checkout` a new shell starts in. */
+  startIn?: string;
   attach?: string;
   onId?: (id: string) => void;
   onStatus?: (status: ProgramStatus | null) => void;
@@ -129,7 +131,7 @@ type TerminalProps = {
    it is gone or missing. `onId` hears the shell's id, `onStatus` its program's status (none once it exits), `onTitle`
    the title its program set (herdr-core repaints it on attach). `focusOnOpen`: one the user opened takes the keys; a
    reattached one leaves them where they are. */
-export function Terminal({ cwd, checkout, attach, onId, onStatus, onTitle, focusOnOpen }: TerminalProps) {
+export function Terminal({ cwd, checkout, startIn, attach, onId, onStatus, onTitle, focusOnOpen }: TerminalProps) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const { term, fit } = openXterm(host.current!);
@@ -140,7 +142,7 @@ export function Terminal({ cwd, checkout, attach, onId, onStatus, onTitle, focus
       onStatus?.(m.kind === "status" ? m.status : null);
       if (m.kind === "exit") term.write(`\r\n[exit ${m.code ?? "killed"}]\r\n`);
     };
-    const open = () => open_terminal(cwd, checkout, term.cols, term.rows, print);
+    const open = () => open_terminal(cwd, checkout, startIn ?? null, term.cols, term.rows, print);
     const id =
       attach === undefined ? open() : attach_terminal(attach, term.cols, term.rows, print).then(() => attach, open);
     id.then(onId, (e) => term.write(String(e)));

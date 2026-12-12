@@ -13,7 +13,10 @@ export const move_project = (path: string, to?: string) => invoke<void>("move_pr
 export const quit = () => invoke<void>("quit");
 export const recent_projects = () => invoke<string[]>("recent_projects");
 export const forget_project = (path: string) => invoke<void>("forget_project", { path });
-export const reveal_project = (path: string) => invoke<void>("reveal_project", { path });
+/** Explorer (Finder) with `path` selected. */
+export const reveal_path = (path: string) => invoke<void>("reveal_path", { path });
+/** The system's "Open with" dialog on `path` (Quick Look on a Mac); refused outside the project `root`. */
+export const open_with = (root: string, path: string) => invoke<void>("open_with", { root, path });
 /** This project window's projects, in tab order. */
 export const window_projects = () => invoke<string[]>("window_projects");
 /** A closed tab: this window no longer holds the project. */

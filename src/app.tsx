@@ -212,6 +212,7 @@ function Project({ cwd, root, current, configFileRequest, onShowing, projects, o
   const file = useOpenFile(root);
   const carets = useCaretHistory(root, file, current);
   const utility = useUtilityPane(cwd, file, configFileRequest);
+  const [newShell, setNewShell] = useState<{ checkout: string; startIn: string }>();
   const context = useContextPages({
     cwd: root,
     path: file.path,
@@ -258,6 +259,7 @@ function Project({ cwd, root, current, configFileRequest, onShowing, projects, o
           goTo={file.goTo}
           onOpen={file.open}
           onCaret={carets.record}
+          onNewShell={(startIn) => setNewShell({ checkout: root, startIn })}
           statuses={context.statuses}
           fileGitState={context.fileGitState}
         />
@@ -275,6 +277,7 @@ function Project({ cwd, root, current, configFileRequest, onShowing, projects, o
           onLock={file.open}
           projects={projects}
           onStatus={onStatus}
+          newShell={newShell}
         />
       </section>
       {carets.boxShown && <CaretHistoryBox history={carets.history} missing={carets.missing} onGo={carets.goFromBox} />}

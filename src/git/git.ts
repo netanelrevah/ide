@@ -57,6 +57,43 @@ export type Status = { branch: string; staged: Change[]; changes: Change[] };
 export const statusByPath = (status: Status) =>
   new Map([...status.changes, ...status.staged].map((c) => [c.path.split(" -> ").at(-1)!, c.status]));
 
+export type Commit = { hash: string; author: string; time: number; subject: string };
+/** Reads `git log --format=%H%x00%an%x00%at%x00%s --name-only` lines, newest first: the first commit touching an entry
+    (a path, or a folder holding it) is its last. `done` once every entry has one. */
+export function lastCommitReader(entries: string[]) {
+  const commits = new Map<string, Commit>();
+  let current: Commit | undefined;
+  return {
+    commits,
+    done: () => commits.size === entries.length,
+    read(line: string) {
+      if (line.includes("\0")) {
+        const [hash = "", author = "", seconds = "", ...subject] = line.split("\0");
+        current = { hash, author, time: Number(seconds) * 1000, subject: subject.join("\0") };
+        return;
+      }
+      for (const entry of entries)
+        if (current && !commits.has(entry) && (line === entry || line.startsWith(`${entry}/`)))
+          commits.set(entry, current);
+    },
+  };
+}
+
+const timeUnits: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 31536000],
+  ["month", 2592000],
+  ["day", 86400],
+  ["hour", 3600],
+  ["minute", 60],
+  ["second", 1],
+];
+/** "3 days ago", "yesterday", "now". */
+export function relativeTime(time: number, now = Date.now()) {
+  const seconds = Math.round((time - now) / 1000);
+  const [unit, size] = timeUnits.find(([, size]) => Math.abs(seconds) >= size) ?? timeUnits.at(-1)!;
+  return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(Math.trunc(seconds / size), unit);
+}
+
 export type Stash = { hash: string; age: string; message: string };
 /** `git stash list --format=%H%x09%cr%x09%gs` lines; the message last, so a tab in it stays. */
 export const parseStashes = (lines: string[]): Stash[] =>

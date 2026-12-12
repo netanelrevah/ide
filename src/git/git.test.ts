@@ -5,11 +5,38 @@ import {
   changeTree,
   coalesce,
   forgetOldRuns,
+  lastCommitReader,
   parseStatus,
   parseWorktrees,
+  relativeTime,
   trimRunOutput,
 } from "./git.ts";
 import type { Event } from "../ipc/runner.ts";
+
+test("an entry's last commit is the first one touching it or what it holds", () => {
+  const reader = lastCommitReader(["src", "a.txt"]);
+  for (const line of [
+    "h2\x00Ann\x00200\x00fix: x",
+    "",
+    "src/b.ts",
+    "src/c.ts",
+    "h1\x00Bob\x00100\x00add",
+    "",
+    "a.txt",
+  ]) {
+    assert.equal(reader.done(), false);
+    reader.read(line);
+  }
+  assert.equal(reader.done(), true);
+  assert.deepEqual(reader.commits.get("src"), { hash: "h2", author: "Ann", time: 200000, subject: "fix: x" });
+  assert.equal(reader.commits.get("a.txt")?.hash, "h1");
+});
+
+test("a time reads as how long ago it was", () => {
+  assert.equal(relativeTime(0, 3 * 86400 * 1000), "3 days ago");
+  assert.equal(relativeTime(0, 86400 * 1000), "yesterday");
+  assert.equal(relativeTime(5000, 5000), "now");
+});
 
 test("calls while a run is going make one run more after it", async () => {
   const finishes: (() => void)[] = [];

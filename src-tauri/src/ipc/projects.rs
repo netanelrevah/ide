@@ -1,7 +1,7 @@
 // Project commands: open a project, manage the recent projects list (tray panel); detect a project's kind.
 use crate::language_servers::LanguageServers;
 use crate::terminals::Terminals;
-use crate::{dialog, project, tray};
+use crate::{dialog, files, project, tray};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -118,15 +118,41 @@ pub fn detect_project(path: String) -> Option<project::Project> {
     project::detect(Path::new(&path))
 }
 
-/// Explorer with the project folder selected. Explorer exits 1 even on success, so only spawn.
+/// Explorer (Finder on a Mac) with `path` selected. Explorer exits 1 even on success, so only spawn.
 #[tauri::command(async)]
-#[cfg_attr(not(windows), allow(unused_variables))]
-pub fn reveal_project(path: String) -> tauri::Result<()> {
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
+pub fn reveal_path(path: String) -> tauri::Result<()> {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::raw_arg(
         &mut std::process::Command::new("explorer"),
         format!("/select,\"{path}\""),
     )
     .spawn()?;
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open").args(["-R", &path]).spawn()?;
+    Ok(())
+}
+
+#[tauri::command(async)]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
+pub fn open_with(
+    window: WebviewWindow,
+    windows: State<tray::Windows>,
+    root: String,
+    path: String,
+) -> Result<(), String> {
+    windows.check_project(window.label(), &root)?;
+    files::inside(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))?;
+    let file = Path::new(&root).join(&path);
+    #[cfg(windows)]
+    std::process::Command::new("rundll32")
+        .args(["shell32.dll,OpenAs_RunDLL", &file.to_string_lossy().replace('/', "\\")])
+        .spawn()
+        .map_err(|e| format!("{path}: {e}"))?;
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("qlmanage")
+        .args(["-p", &file.to_string_lossy()])
+        .spawn()
+        .map_err(|e| format!("{path}: {e}"))?;
     Ok(())
 }

@@ -30,6 +30,7 @@ fn a_shell_belongs_to_the_window_showing_it_until_its_project_detaches_then_kill
             .open(
                 project,
                 other,
+                other,
                 json!({"IDE_MCP_URL": "x"}),
                 80,
                 24,
@@ -70,7 +71,7 @@ fn a_core_restart_reattaches_the_shown_shell_without_an_exit() {
             Ok(())
         });
         let id = terminals
-            .open(project, project, json!({}), 80, 24, "w1", events)
+            .open(project, project, project, json!({}), 80, 24, "w1", events)
             .await
             .unwrap();
         let before = terminals.current().unwrap();

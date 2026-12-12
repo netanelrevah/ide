@@ -12,6 +12,8 @@ export const call_git_diff_head = (path: string) => call("call_git_diff_head", {
 export const call_git_ls_files = (path: string) => call("call_git_ls_files", { path });
 /** `path`: project-relative, "/"-separated. */
 export const call_git_show_head = (path: string) => call("call_git_show_head", { path });
+/** `path`: project-relative, "." for the project; each commit's `hash NUL author NUL time NUL subject` line, then its files. */
+export const call_git_last_commits = (path: string) => call("call_git_last_commits", { path });
 export const call_git_check_ignore = (paths: string[]) => call("call_git_check_ignore", { paths });
 export const call_git_init = call("call_git_init");
 /** `path: null`: everything. */

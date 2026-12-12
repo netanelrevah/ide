@@ -1090,7 +1090,9 @@ test("Files dims what git ignores, and everything inside an ignored folder", asy
   expect(await calls(page, "call_git_check_ignore")).toHaveLength(1);
 });
 
-test("Files colours rows by git status; a folder holding changes shows as modified", async ({ page }) => {
+test("Files colours rows by git status; a folder holding changes shows as modified; a changed file says when", async ({
+  page,
+}) => {
   await launch(page, {
     projects: [alpha],
     files: { [file]: "one\n", [`${alpha}/new.ts`]: "x\n", [`${alpha}/README.md`]: "# alpha\n" },
@@ -1098,7 +1100,7 @@ test("Files colours rows by git status; a folder holding changes shows as modifi
   });
   const rows = searchRows(page);
   await rows.first().click();
-  await expect(rows).toHaveText(["▾src", "main.ts", "new.ts", "README.md"]);
+  await expect(rows).toHaveText(["▾src", "main.tsmodified now", "new.tsmodified now", "README.md"]);
   for (const [row, letter] of [
     [0, "M"],
     [1, "M"],

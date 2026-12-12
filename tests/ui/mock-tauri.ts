@@ -182,9 +182,9 @@ mockIPC(
             .map((f) => f.slice(prefix.length).split("/"))
             .map(([name = "", ...rest]) => [name, rest.length > 0]),
         );
-        return [...entries].sort(
-          ([a, aFolder], [b, bFolder]) => Number(bFolder) - Number(aFolder) || a.localeCompare(b),
-        );
+        return [...entries]
+          .sort(([a, aFolder], [b, bFolder]) => Number(bFolder) - Number(aFolder) || a.localeCompare(b))
+          .map(([name, folder]) => [name, folder, Date.now()]);
       }
       case "open_checkout":
         checkProject(args.cwd);

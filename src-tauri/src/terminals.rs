@@ -218,13 +218,14 @@ impl Terminals {
         })
     }
 
-    /// Runs the machine's shell in `checkout` (one of project `cwd`'s), kept across core restarts, and shows it in
-    /// `window`, with `env` on top of the core's environment; returns its id.
+    /// Runs the machine's shell labelled with `checkout` (one of project `cwd`'s), starting in `start_in`, kept across
+    /// core restarts, and shows it in `window`, with `env` on top of the core's environment; returns its id.
     #[allow(clippy::too_many_arguments)]
     pub async fn open(
         self: &Arc<Self>,
         cwd: &str,
         checkout: &str,
+        start_in: &str,
         env: Value,
         cols: u16,
         rows: u16,
@@ -233,7 +234,7 @@ impl Terminals {
     ) -> Result<String> {
         let labels = json!({PROJECT: cwd, CHECKOUT: checkout});
         let size = json!({"cols": cols, "rows": rows});
-        let run = json!({"cwd": checkout, "size": size, "keep": true, "labels": labels, "env": env});
+        let run = json!({"cwd": start_in, "size": size, "keep": true, "labels": labels, "env": env});
         let herdr = self.herdr().await?;
         let run = herdr.call("terminal.run", run).await?;
         let id = run["address"]

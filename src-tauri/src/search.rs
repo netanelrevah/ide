@@ -3,27 +3,32 @@
 // no shell reads it; the bar's options come as booleans. Dot folders are searched (`.git` isn't); a git-ignored one only
 // once `files::set_searched` lists it.
 
-pub fn build_fd_fzf_pipeline(query: &str, match_case: bool) -> Vec<Vec<String>> {
+pub fn build_fd_fzf_pipeline(query: &str, match_case: bool, path: Option<&str>) -> Vec<Vec<String>> {
     let case = if match_case {
         "--no-ignore-case"
     } else {
         "--ignore-case"
     };
-    vec![
-        arguments(&[
-            "fd",
-            "--type",
-            "file",
-            "--hidden",
-            "--exclude=.git",
-            "--path-separator",
-            "/",
-        ]),
-        arguments(&["fzf", case, &format!("--filter={query}")]),
-    ]
+    let mut fd = arguments(&[
+        "fd",
+        "--type",
+        "file",
+        "--hidden",
+        "--exclude=.git",
+        "--path-separator",
+        "/",
+    ]);
+    fd.extend(path.map(|path| format!("--search-path={path}")));
+    vec![fd, arguments(&["fzf", case, &format!("--filter={query}")])]
 }
 
-pub fn build_rg_pipeline(pattern: &str, match_case: bool, whole_word: bool, regex: bool) -> Vec<Vec<String>> {
+pub fn build_rg_pipeline(
+    pattern: &str,
+    match_case: bool,
+    whole_word: bool,
+    regex: bool,
+    path: Option<&str>,
+) -> Vec<Vec<String>> {
     let mut argv = arguments(&["rg", "--json", "--hidden", "--glob=!.git", "--path-separator", "/"]);
     argv.push(
         if match_case {
@@ -40,22 +45,25 @@ pub fn build_rg_pipeline(pattern: &str, match_case: bool, whole_word: bool, rege
         argv.push("--fixed-strings".into());
     }
     argv.push(format!("--regexp={pattern}"));
+    argv.extend(path_arguments(path));
     vec![argv]
 }
 
-pub fn build_ast_grep_pipeline(pattern: &str) -> Vec<Vec<String>> {
-    vec![arguments(&[
-        "ast-grep",
-        "run",
-        &format!("--pattern={pattern}"),
-        "--json=stream",
-    ])]
+pub fn build_ast_grep_pipeline(pattern: &str, path: Option<&str>) -> Vec<Vec<String>> {
+    let mut argv = arguments(&["ast-grep", "run", &format!("--pattern={pattern}"), "--json=stream"]);
+    argv.extend(path_arguments(path));
+    vec![argv]
 }
 
-/// The bar's values, as the builders take them.
+fn path_arguments(path: Option<&str>) -> impl Iterator<Item = String> {
+    path.into_iter().flat_map(|path| ["--".to_string(), path.to_string()])
+}
+
+/// The bar's values, as the builders take them; `path` is the folder searched, none for the project.
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchValues {
+    pub path: Option<String>,
     pub query: String,
     pub match_case: bool,
     pub whole_word: bool,
@@ -67,7 +75,7 @@ pub type Build = fn(&SearchValues) -> Vec<Vec<String>>;
 /// The values `build` builds `pipeline` from, its flags in any order: the bar's editable command line runs only a line
 /// it could have shown. Tries each `=` value as the query with every option, so the builders stay the one place that
 /// knows the flags.
-pub fn read_search_pipeline(build: Build, pipeline: &[Vec<String>]) -> Option<SearchValues> {
+pub fn read_search_pipeline(build: Build, pipeline: &[Vec<String>], path: Option<&str>) -> Option<SearchValues> {
     let wanted = sort_flags(pipeline);
     let queries = pipeline
         .iter()
@@ -76,6 +84,7 @@ pub fn read_search_pipeline(build: Build, pipeline: &[Vec<String>]) -> Option<Se
     queries
         .flat_map(|(_, query)| {
             (0..8).map(move |bits| SearchValues {
+                path: path.map(String::from),
                 query: query.into(),
                 match_case: bits & 1 != 0,
                 whole_word: bits & 2 != 0,
