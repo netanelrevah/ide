@@ -77,36 +77,36 @@ pub async fn check(app: &AppHandle) {
     }
 }
 
+/// `[updates] folder` (`npm run local-release`) replaces the lane: its latest.json names the bundle by a file URL.
 pub async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let endpoint = Config::load()?
-        .updates
-        .endpoint
-        .unwrap_or_else(|| Lane::load(app).endpoint().to_owned());
     let handle = app.clone();
     let updater = app
         .updater_builder()
-        .endpoints(vec![endpoint_url(&endpoint)?])?
+        .endpoints(vec![Url::parse(Lane::load(app).endpoint())?])?
         // The Windows installer starts with `process::exit`, which skips `RunEvent::Exit`.
         .on_before_exit(move || crate::stop_children(&handle))
         .build()?;
-    let Some(update) = updater.check().await? else {
+    let folder = Config::load()?.updates.folder;
+    let update = match folder {
+        Some(folder) => {
+            let manifest = std::fs::read(folder.join("latest.json"))?;
+            updater.restore_update(serde_json::from_slice(&manifest)?)?
+        }
+        None => updater.check().await?,
+    };
+    let Some(update) = update else {
         return Ok(());
     };
     let pending = app.state::<PendingUpdate>();
     if pending.version().as_ref() == Some(&update.version) {
         return Ok(());
     }
-    let bytes = update.download(|_, _| {}, || {}).await?;
+    let bytes = match update.download_url.to_file_path() {
+        Ok(file) => std::fs::read(file)?,
+        Err(()) => update.download(|_, _| {}, || {}).await?,
+    };
+    update.verify(&bytes)?;
     Ok(set_pending(app, Some((update, bytes)))?)
-}
-
-/// The plugin takes http (`dangerousInsecureTransportProtocol`) for `npm run local-update`; only from this machine.
-fn endpoint_url(endpoint: &str) -> Result<Url, Box<dyn std::error::Error>> {
-    let url = Url::parse(endpoint)?;
-    if url.scheme() != "https" && !matches!(url.host_str(), Some("localhost" | "127.0.0.1")) {
-        return Err(format!("update endpoint {url}: https only, or http on localhost").into());
-    }
-    Ok(url)
 }
 
 /// The tray icon's dot and the panel's "Restart to update" follow it; None: a lane change drops the other lane's.
@@ -145,7 +145,3 @@ pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     app.exit(0);
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "updater_tests.rs"]
-mod tests;

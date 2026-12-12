@@ -146,11 +146,12 @@ The updater checks every download against `plugins.updater.pubkey` (tauri.conf.j
 `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD`, and a local `npm run release` needs them in the environment too. The repo's
 immutable releases setting stays off: the lanes overwrite their latest.json. A dev build (`npm run app`) never checks.
 
-To try the working tree in the installed IDE before pushing, `npm run local-update` (signing key in the environment, `gh`
-logged in). It builds the checkout as `<canary lane's version>.<unix time>`, just above the installed canary and below
-the next one, serves it on `127.0.0.1` and points the updater at it with `[updates] endpoint` in the user config. The
-tray's "Check for updates" downloads it; the script then restores the config and stops, and "Restart to update" installs
-it. The updater takes http (`dangerousInsecureTransportProtocol`) only from this machine: `endpoint_url` in updater.rs.
+To update the installed IDE from the working tree, without a push: set `folder = 'C:/ide-releases'` under `[updates]` in
+the user config, and run `npm run local-release` (signing key in the environment). It builds the checkout as
+`<package.json version>-local.<unix time>` into that folder, with a latest.json naming the bundle by a file URL. With a
+folder set, the IDE reads it instead of its lane, at the usual times or the tray's "Check for updates". `-local` sorts
+above `-canary`, so after removing the folder the lane takes over at the next version only. An IDE older than the folder
+setting needs the first one installed by hand: the folder's `ide-setup.exe`.
 
 ## Config
 

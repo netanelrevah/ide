@@ -28,9 +28,9 @@ pub struct Config {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Updates {
-    /// Replaces the lane's latest.json URL, e.g. a local folder served over http while the repo is private. The
-    /// signature is still checked, so it only reaches builds signed with our key.
-    pub endpoint: Option<String>,
+    /// Replaces the lane with the releases `npm run local-release` writes there. The signature is still checked, so
+    /// it only takes builds signed with our key.
+    pub folder: Option<PathBuf>,
 }
 
 impl Config {

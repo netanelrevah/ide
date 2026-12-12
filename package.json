@@ -19,7 +19,7 @@
     "app": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "app:restore": "tauri dev --config src-tauri/tauri.dev.conf.json -- -- --restore-session",
     "release": "tauri build",
-    "local-update": "node scripts/local-update.ts"
+    "local-release": "node scripts/local-release.ts"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
