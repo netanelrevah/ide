@@ -10,14 +10,14 @@ on:
 concurrency:
   group: site
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
