@@ -146,26 +146,11 @@ The updater checks every download against `plugins.updater.pubkey` (tauri.conf.j
 `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD`, and a local `npm run release` needs them in the environment too. The repo's
 immutable releases setting stays off: the lanes overwrite their latest.json. A dev build (`npm run app`) never checks.
 
-To test an update without GitHub, serve a newer signed build over http and point an older installed one at it:
-
-1. Install the old version, built to accept http (release builds take only https). Put
-   `{ "plugins": { "updater": { "dangerousInsecureTransportProtocol": true } } }` in `.scratch/http-updates.json`, run
-   `npm run release '--' --config .scratch/http-updates.json`, then run the setup it writes.
-2. `npm version patch --no-git-tag-version`, then `npm run release`. Copy the setup and its `.sig` into a folder, with
-   this latest.json (`signature` is the `.sig` file's text; on a Mac the key is `darwin-aarch64` and the file is
-   the `.app.tar.gz`):
-   ```json
-   { "version": "0.1.1", "platforms": { "windows-x86_64": { "url": "http://localhost:8000/ide_0.1.1_x64-setup.exe", "signature": "…" } } }
-   ```
-3. In that folder, `uv run python -m http.server 8000`.
-4. Point the updater at it in the user config, `~/.config/ide/config.toml` (read at each check, so no restart):
-   ```toml
-   [updates]
-   endpoint = "http://localhost:8000/latest.json"
-   ```
-5. "Restart to update" shows in the panel. Clicking it reopens the same windows on the new version.
-
-Undo the version bump and remove `endpoint` afterwards.
+To try the working tree in the installed IDE before pushing, `npm run local-update` (signing key in the environment, `gh`
+logged in). It builds the checkout as `<canary lane's version>.<unix time>`, just above the installed canary and below
+the next one, serves it on `127.0.0.1` and points the updater at it with `[updates] endpoint` in the user config. The
+tray's "Check for updates" downloads it; the script then restores the config and stops, and "Restart to update" installs
+it. The updater takes http (`dangerousInsecureTransportProtocol`) only from this machine: `endpoint_url` in updater.rs.
 
 ## Config
 
