@@ -72,6 +72,42 @@ test("the scroll thumb drags and a track press jumps, both moving scrollTop", as
   await expectScrollTop((track.height / 2 - start.height / 2) * ratio);
 });
 
+test("past 2004 px the editor card grows by the minimap's 100 px, the text where it was and as wide", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(1000) } }, { [`last-file:${alpha}`]: file });
+  const [editing, content] = [page.locator(".editing"), page.locator(".cm-content")];
+  // Past the text and from the card's edge: setViewportSize sets the screen too, so at 1904 px the font is FHD's 12 px.
+  const measure = async () => {
+    const [card, text] = [(await editing.boundingBox())!, (await content.boundingBox())!];
+    return { left: text.x - card.x, past: card.width - text.width };
+  };
+  await page.setViewportSize({ width: 1904, height: 1080 });
+  await expect(page.locator(".cm-minimap")).toHaveCount(0);
+  const narrow = await measure();
+  await page.setViewportSize({ width: 2100, height: 1080 });
+  await expect(page.locator(".cm-minimap canvas")).toBeVisible();
+  expect(await measure()).toEqual({ left: narrow.left, past: narrow.past + 100 });
+});
+
+test("the minimap: a press scrolls there, a change mark on it still scrolls to its line", async ({ page }) => {
+  await page.setViewportSize({ width: 2100, height: 1080 });
+  const diff = `call_git_diff_head ${file}`;
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "line\n".repeat(1000) }, stdout: { [diff]: ["@@ -700 +700 @@"] } },
+    { [`last-file:${alpha}`]: file },
+  );
+  const scroller = page.locator(".cm-scroller");
+  const minimap = (await page.locator(".cm-minimap canvas").boundingBox())!;
+  await page.mouse.click(minimap.x + 20, minimap.y + minimap.height / 2);
+  await expect.poll(() => scroller.evaluate((s) => s.scrollTop)).toBeGreaterThan(0);
+  const changed = page.locator(".cm-lineNumbers .cm-changed");
+  await page.locator(".cm-minimap .cm-scroll-mark").click();
+  await expect(changed).toHaveText(["700"]);
+  await expect(changed).toBeInViewport();
+});
+
 test("switching tabs keeps the hidden project mounted: no second shell, none killed", async ({ page }) => {
   await launch(page, { projects: [alpha, beta] });
   await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();

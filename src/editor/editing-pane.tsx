@@ -51,6 +51,8 @@ type PaneProps = {
   cwd: string;
   /** The project is on screen. */
   active: boolean;
+  /** The editor shows its minimap. */
+  minimap: boolean;
   path: string;
   restore?: EditorSnapshot;
   goTo?: { path: string; line: number; column: number };
@@ -70,6 +72,7 @@ export function EditingPane({
   project,
   cwd,
   active,
+  minimap,
   path,
   restore,
   goTo,
@@ -145,6 +148,7 @@ export function EditingPane({
               cwd={cwd}
               doc={file.text}
               path={file.path}
+              minimap={minimap}
               restore={restoring.current?.path === file.path ? restoring.current : undefined}
               onSave={save}
               goTo={goTo?.path === file.path ? goTo : undefined}

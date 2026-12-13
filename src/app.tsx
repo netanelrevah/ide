@@ -199,6 +199,8 @@ type ProjectProps = {
   /** The editor's checkout: the editor, Files and Git work in it; the shells and the utility pane stay the project's. */
   root: string;
   current: boolean;
+  /** The window has room for the editor's minimap (project.css). */
+  minimap: boolean;
   configFileRequest?: ConfigFileRequest;
   onShowing: (paths: string[]) => void;
   /** The sidebar's project list, its shells under their checkouts, when the window is wide enough for the sidebar. */
@@ -207,7 +209,7 @@ type ProjectProps = {
 };
 
 /* A hidden project stays mounted (inert, invisible), so its shells and editor live on. */
-function Project({ cwd, root, current, configFileRequest, onShowing, projects, onStatus }: ProjectProps) {
+function Project({ cwd, root, current, minimap, configFileRequest, onShowing, projects, onStatus }: ProjectProps) {
   const handoff = useHandoff(cwd, root);
   const file = useOpenFile(root);
   const carets = useCaretHistory(root, file, current);
@@ -254,6 +256,7 @@ function Project({ cwd, root, current, configFileRequest, onShowing, projects, o
           project={cwd}
           cwd={root}
           active={current}
+          minimap={minimap}
           path={file.path}
           restore={handoff?.editor}
           goTo={file.goTo}
@@ -384,6 +387,7 @@ function useMedia(query: string) {
 function useViews() {
   const full = useMedia("(min-width: 1904px)");
   const wide = useMedia("(min-width: 990px), (max-device-width: 1920px) and (min-width: 918px)");
+  const minimap = useMedia("(min-width: 2004px)");
   const [splitView, setSplitView] = useRemembered<SplitView>("split-view", "stacked");
   const [shown, setShown] = useState<"editing" | "utility">("editing");
   useBinding(true, {
@@ -392,7 +396,7 @@ function useViews() {
     name: "Editor ↔ terminal (tabs view)",
     action: () => setShown((pane) => (pane === "editing" ? "utility" : "editing")),
   });
-  return { view: full ? "side" : splitView, full, wide, setSplitView, shown };
+  return { view: full ? "side" : splitView, full, wide, minimap, setSplitView, shown };
 }
 
 function ProjectWindow() {
@@ -401,7 +405,7 @@ function ProjectWindow() {
   // Its project's only: another tab becoming current mustn't take it.
   const [configFileRequest, setConfigFileRequest] = useState<ConfigFileRequest & { cwd: string }>();
   const [showing, setShowing] = useState<string[]>([]);
-  const { view, full, wide, setSplitView, shown } = useViews();
+  const { view, full, wide, minimap, setSplitView, shown } = useViews();
   const [statuses, setStatuses] = useState<Record<string, ProgramStatus | null>>({});
   const worktrees = useWorktrees(cwds);
   const { checkouts, choose } = useCheckouts(cwds);
@@ -431,6 +435,7 @@ function ProjectWindow() {
               {...tab}
               root={checkouts[tab.cwd]!}
               current={tab.cwd === current}
+              minimap={minimap}
               configFileRequest={configFileRequest?.cwd === tab.cwd ? configFileRequest : undefined}
               onShowing={setShowing}
               projects={
