@@ -184,7 +184,7 @@ mockIPC(
         );
         return [...entries]
           .sort(([a, aFolder], [b, bFolder]) => Number(bFolder) - Number(aFolder) || a.localeCompare(b))
-          .map(([name, folder]) => [name, folder, Date.now()]);
+          .map(([name, folder]) => [name, folder, Date.now() - 2 * 60 * 60 * 1000]);
       }
       case "open_checkout":
         checkProject(args.cwd);

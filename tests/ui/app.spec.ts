@@ -1100,7 +1100,7 @@ test("Files colours rows by git status; a folder holding changes shows as modifi
   });
   const rows = searchRows(page);
   await rows.first().click();
-  await expect(rows).toHaveText(["▾src", "main.tsmodified now", "new.tsmodified now", "README.md"]);
+  await expect(rows).toHaveText(["▾src", "main.tsmodified 2 hours ago", "new.tsmodified 2 hours ago", "README.md"]);
   for (const [row, letter] of [
     [0, "M"],
     [1, "M"],
