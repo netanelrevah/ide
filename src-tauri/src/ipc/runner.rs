@@ -35,19 +35,24 @@ pub(super) fn start_in_project(
 }
 
 /// A command that runs the pipeline its body builds from its arguments, in `cwd`, as `start_in_project`.
+/// `name[cwd](…)` names the project's folder for the body, which runs once it's checked.
 macro_rules! call_command {
     ($name:ident($($argument:ident: $type:ty),*) => $pipeline:expr) => {
+        super::runner::call_command!($name[cwd]($($argument: $type),*) => $pipeline);
+    };
+    ($name:ident[$cwd:ident]($($argument:ident: $type:ty),*) => $pipeline:expr) => {
         #[tauri::command(async)]
         #[allow(clippy::too_many_arguments)] // window, states, cwd and channel come before the tool's own
         pub fn $name(
             window: tauri::Window,
             windows: tauri::State<crate::tray::Windows>,
             runs: tauri::State<crate::runner::Runs>,
-            cwd: String,
+            $cwd: String,
             $($argument: $type,)*
             events: tauri::ipc::Channel<crate::runner::Event>,
         ) -> Result<super::runner::Started, String> {
-            super::runner::start_in_project(&window, &windows, &runs, &cwd, $pipeline, events)
+            windows.check_project(window.label(), &$cwd)?;
+            super::runner::start_in_project(&window, &windows, &runs, &$cwd, $pipeline, events)
         }
     };
 }

@@ -22,8 +22,33 @@ pub fn build_diff_numstat_pipeline(staged: bool) -> Vec<Vec<String>> {
         .chain(["--numstat", "--no-renames"]))
 }
 
-pub fn build_diff_head_pipeline(path: &str) -> Vec<Vec<String>> {
-    git(["diff", "--no-ext-diff", "--unified=0", "HEAD", "--", path])
+/// `base`: `read_branch_base`'s.
+pub fn build_diff_base_pipeline(base: &str, path: &str) -> Vec<Vec<String>> {
+    git(["diff", "--no-ext-diff", "--unified=0", base, "--", path])
+}
+
+/// Where the checked-out branch left its base, as a hash, so a branch's change bars show all its work: the base is
+/// `branch.<name>.gh-merge-base` (gh's pull request target) when set, else the remote's default branch, else main or
+/// master. HEAD on a detached HEAD or with no base.
+pub fn read_branch_base(cwd: &Path) -> String {
+    let read = |arguments: &[&str]| {
+        read_output(cwd, arguments)
+            .map(|output| output.trim_end().to_string())
+            .filter(|output| !output.is_empty())
+    };
+    read(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .and_then(|branch| {
+            read(&["config", &format!("branch.{branch}.gh-merge-base")])
+                .or_else(|| read(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]))
+                .or_else(|| {
+                    ["main", "master"]
+                        .into_iter()
+                        .find(|name| read(&["rev-parse", "--verify", "--quiet", name]).is_some())
+                        .map(String::from)
+                })
+        })
+        .and_then(|base| read(&["merge-base", "--end-of-options", "HEAD", &base]))
+        .unwrap_or_else(|| "HEAD".into())
 }
 
 /// Fails for a file not in the index (untracked, ignored, outside a repository).
@@ -31,9 +56,9 @@ pub fn build_ls_files_pipeline(path: &str) -> Vec<Vec<String>> {
     git(["ls-files", "--error-unmatch", "--", path])
 }
 
-/// `path`: project-relative, `/`-separated.
-pub fn build_show_head_pipeline(path: &str) -> Vec<Vec<String>> {
-    git(["show", &format!("HEAD:./{path}")])
+/// `base`: `read_branch_base`'s; `path`: project-relative, `/`-separated.
+pub fn build_show_base_pipeline(base: &str, path: &str) -> Vec<Vec<String>> {
+    git(["show", &format!("{base}:./{path}")])
 }
 
 pub fn build_last_commits_pipeline(path: &str) -> Vec<Vec<String>> {

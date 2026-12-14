@@ -24,7 +24,7 @@ export const close_project = (path: string) => invoke<void>("close_project", { p
 
 /** Mirrors `project::Project`; manifests and configs are root-relative with `/`. */
 export type Project = {
-  kind: "Tauri app" | "Rust crate" | "Go service" | "Python CLI";
+  kind: "Tauri app" | "Rust crate" | "Go service" | "Go workspace" | "Python CLI";
   manifests: string[];
   configs: string[];
 };

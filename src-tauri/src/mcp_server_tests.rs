@@ -112,3 +112,17 @@ fn the_default_endpoint_answers_without_a_token_with_no_tools() {
         "{list}"
     );
 }
+
+#[test]
+fn the_registration_reads_a_shells_endpoint_falling_back_to_the_default_one() {
+    let registration = build_agent_registration();
+    assert_eq!(
+        registration[8..],
+        [
+            "${IDE_MCP_URL:-http://127.0.0.1:47300/mcp}",
+            "--header",
+            "Authorization: Bearer ${IDE_MCP_TOKEN:-none}"
+        ]
+    );
+    assert_eq!(registration[7], build_agent_lookup()[3]);
+}

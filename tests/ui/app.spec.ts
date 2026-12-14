@@ -92,7 +92,7 @@ test("past 2004 px the editor card grows by the minimap's 100 px, the text where
 
 test("the minimap: a press scrolls there, a change mark on it still scrolls to its line", async ({ page }) => {
   await page.setViewportSize({ width: 2100, height: 1080 });
-  const diff = `call_git_diff_head ${file}`;
+  const diff = `call_git_diff_base ${file}`;
   await launch(
     page,
     { projects: [alpha], files: { [file]: "line\n".repeat(1000) }, stdout: { [diff]: ["@@ -700 +700 @@"] } },
@@ -518,7 +518,7 @@ test.describe("a Mac", () => {
 test("change bars: git's changed lines, plus edited ones until git answers again after the save; one track mark per run", async ({
   page,
 }) => {
-  const diff = `call_git_diff_head ${file}`;
+  const diff = `call_git_diff_base ${file}`;
   await launch(
     page,
     {
@@ -542,16 +542,16 @@ test("change bars: git's changed lines, plus edited ones until git answers again
   await expect(changed).toHaveText(["2"]);
 });
 
-test("pressing a changed line's number toggles the diff against HEAD: deleted and added characters marked in the line", async ({
+test("pressing a changed line's number toggles the diff against the base: deleted and added characters marked in the line", async ({
   page,
 }) => {
-  const diff = `call_git_diff_head ${file}`;
+  const diff = `call_git_diff_base ${file}`;
   await launch(
     page,
     {
       projects: [alpha],
       files: { [file]: "one\ntwo!\nthree\n" },
-      stdout: { [diff]: ["@@ -2 +2 @@", "-tw0", "+two!"], "call_git_show_head src/main.ts": ["one", "tw0", "three"] },
+      stdout: { [diff]: ["@@ -2 +2 @@", "-tw0", "+two!"], "call_git_show_base src/main.ts": ["one", "tw0", "three"] },
     },
     { [`last-file:${alpha}`]: file },
   );
@@ -573,7 +573,7 @@ test("a file git doesn't track has no change bars, edited lines neither", async 
     {
       projects: [alpha],
       files: { [file]: "one\ntwo\n" },
-      stdout: { [`call_git_diff_head ${file}`]: ["@@ -1 +1 @@"] },
+      stdout: { [`call_git_diff_base ${file}`]: ["@@ -1 +1 @@"] },
       stderr: { [`call_git_ls_files ${file}`]: [`error: pathspec '${file}' did not match any file(s) known to git`] },
     },
     { [`last-file:${alpha}`]: file },
@@ -582,17 +582,17 @@ test("a file git doesn't track has no change bars, edited lines neither", async 
   await page.locator(".cm-line").first().click();
   await page.keyboard.type("!");
   await expect(page.locator(".cm-lineNumbers .cm-changed")).toHaveCount(0);
-  expect(await calls(page, "call_git_diff_head")).toHaveLength(0);
+  expect(await calls(page, "call_git_diff_base")).toHaveLength(0);
 });
 
-test("a file new since HEAD: all its lines changed, its diff all added", async ({ page }) => {
+test("a file new since the base: all its lines changed, its diff all added", async ({ page }) => {
   await launch(
     page,
     {
       projects: [alpha],
       files: { [file]: "one\ntwo\n" },
-      stdout: { [`call_git_diff_head ${file}`]: ["@@ -0,0 +1,2 @@", "+one", "+two"] },
-      stderr: { "call_git_show_head src/main.ts": ["fatal: path 'src/main.ts' exists on disk, but not in 'HEAD'"] },
+      stdout: { [`call_git_diff_base ${file}`]: ["@@ -0,0 +1,2 @@", "+one", "+two"] },
+      stderr: { "call_git_show_base src/main.ts": ["fatal: path 'src/main.ts' exists on disk, but not in 'HEAD'"] },
     },
     { [`last-file:${alpha}`]: file },
   );
@@ -604,7 +604,7 @@ test("a file new since HEAD: all its lines changed, its diff all added", async (
 });
 
 test("pressing a change's track mark scrolls to it", async ({ page }) => {
-  const diff = `call_git_diff_head ${file}`;
+  const diff = `call_git_diff_base ${file}`;
   await launch(
     page,
     { projects: [alpha], files: { [file]: "line\n".repeat(1000) }, stdout: { [diff]: ["@@ -700 +700 @@"] } },

@@ -10,6 +10,8 @@ pub enum Kind {
     RustCrate,
     #[serde(rename = "Go service")]
     GoService,
+    #[serde(rename = "Go workspace")]
+    GoWorkspace,
     #[serde(rename = "Python CLI")]
     PythonCli,
 }
@@ -23,12 +25,14 @@ pub struct Project {
 }
 
 const CARGO: [&str; 2] = ["Cargo.toml", "src-tauri/Cargo.toml"];
-const CONFIGS: [&str; 5] = [
+const CONFIGS: [&str; 7] = [
     "tsconfig.json",
     "biome.json",
     "vite.config.ts",
     "playwright.config.ts",
     ".pre-commit-config.yaml",
+    "Taskfile.yml",
+    "Taskfile.yaml",
 ];
 
 /// `None` for a folder with no manifest this IDE knows.
@@ -52,11 +56,13 @@ pub fn detect(root: &Path) -> Option<Project> {
     {
         return project(Kind::TauriApp, vec!["package.json", cargo]);
     }
-    match ["Cargo.toml", "go.mod", "pyproject.toml"]
+    // A go.work before a go.mod: the workspace holds the modules, its root's own among them.
+    match ["Cargo.toml", "go.work", "go.mod", "pyproject.toml"]
         .into_iter()
         .find(|m| has(m))?
     {
         "Cargo.toml" => project(Kind::RustCrate, vec!["Cargo.toml"]),
+        "go.work" => project(Kind::GoWorkspace, vec!["go.work"]),
         "go.mod" => project(Kind::GoService, vec!["go.mod"]),
         manifest => project(Kind::PythonCli, vec![manifest]),
     }

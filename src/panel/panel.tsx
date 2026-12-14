@@ -1,11 +1,12 @@
 /* Tray panel: a header (open count, version, "Restart to update" once one is downloaded, settings: the update lane,
-   Check for updates, Quit) over two tabs. Projects: search, "Open now" and "Recent"
+   Check for updates, the editor tools' registration with Claude Code, Quit) over two tabs. Projects: search, "Open now" and "Recent"
    groups, a ⋮ menu per row, "+" to open a folder. Terminals: every IDE shell, where it's shown, Show and Kill; herdr-core
    restarted or updated in place (the shells keep running). A project window's "+" shows the project list alone (`tray` off); `onOpened` hears a project opened from it. */
 import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ask } from "../ask";
+import { agent_registered, register_agent } from "../ipc/mcp";
 import { kill_terminal, restart_terminal_core, terminals, type Terminal, update_terminal_core } from "../ipc/runner";
 import { commandKey } from "../keymap";
 import {
@@ -30,6 +31,9 @@ import {
 } from "../ipc/updater";
 import { ShellIcon, shellName, TechIcon, type Tech } from "../shell-icon";
 
+const agentRegistered = "Claude Code has the editor tools",
+  addingAgent = "Adding the editor tools…";
+
 /** A kind's main tech: its badge icon and --badge-* colour token; "none" for an unknown or undetected project. */
 export const techOf = (project?: Project | null): Tech | "none" =>
   project
@@ -38,6 +42,7 @@ export const techOf = (project?: Project | null): Tech | "none" =>
           "Tauri app": "tauri",
           "Rust crate": "rust",
           "Go service": "go",
+          "Go workspace": "go",
           "Python CLI": "python",
         } as const
       )[project.kind]
@@ -176,6 +181,15 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
       (error) => setChecked(String(error)),
     );
   };
+  // Unregistered (none, a new install): the item adds the tools; registered, it says so.
+  const [agent, setAgent] = useState<string>();
+  const registerAgent = () => {
+    setAgent(addingAgent);
+    register_agent().then(
+      () => setAgent(agentRegistered),
+      (error) => setAgent(String(error)),
+    );
+  };
   const [menuFor, setMenuFor] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const rowMenu = useRef<HTMLDivElement>(null);
@@ -231,6 +245,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
     if (!tray) return;
     pending_update().then((v) => setUpdate(v ?? null));
     update_lane().then((l) => setLane(l ?? "stable"));
+    agent_registered().then((registered) => registered && setAgent(agentRegistered));
     const unlisten = getCurrentWindow().listen<string | null>("update-ready", ({ payload }) => setUpdate(payload));
     return () => void unlisten.then((stop) => stop());
   }, []);
@@ -374,6 +389,16 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
             >
               {icon("M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3", 14)}
               {checked ?? "Check for updates"}
+            </button>
+            <button
+              class="menu-item"
+              role="menuitem"
+              disabled={agent === agentRegistered || agent === addingAgent}
+              title={agent}
+              onClick={registerAgent}
+            >
+              {icon(agent === agentRegistered ? "M3 8.5l3 3 7-7" : "M8 3v10M3 8h10", 14)}
+              {agent ?? "Add the editor tools to Claude Code"}
             </button>
             <hr />
             <button class="menu-item danger" role="menuitem" onClick={quit}>
