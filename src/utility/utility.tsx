@@ -39,11 +39,12 @@ type Props = {
   /** Each new object opens a shell in `checkout`, starting in its project-relative folder `startIn` ("" for its own). */
   newShell?: { checkout: string; startIn: string };
 };
-/** Project `cwd`'s shells for the sidebar: `checkouts` those with one, `of` a checkout's rows, `add` a new one there. */
+/** Project `cwd`'s shells for the sidebar: `checkouts` those with one, `of` a checkout's rows (`onPick` hears a row
+    picked), `add` a new one there. */
 export type Shells = {
   cwd: string;
   checkouts: string[];
-  of: (checkout: string, name: string) => ComponentChildren;
+  of: (checkout: string, name: string, onPick: () => void) => ComponentChildren;
   add: (checkout: string) => void;
 };
 // A view that isn't a shell; one with `close` comes and goes with `open`, one without is always there.
@@ -272,7 +273,7 @@ function UtilityTabs({
     const app = statuses[t]?.app;
     return app ? titles[t]?.replace(/^[^\p{L}\p{N}]\s+/u, "") || app : shell;
   };
-  const shellTab = (t: number, named: boolean) => {
+  const shellTab = (t: number, named: boolean, onPick?: () => void) => {
     const app = statuses[t]?.app,
       name = shellTitle(t);
     return (
@@ -290,6 +291,11 @@ function UtilityTabs({
         onSelect={() => {
           setView(t);
           start(t);
+          onPick?.();
+          // The picked shell takes the keys, once shown (a new one takes them itself, focusOnOpen).
+          requestAnimationFrame(() =>
+            document.querySelector<HTMLElement>(`[data-shell="${ids[t]}"] textarea`)?.focus(),
+          );
         }}
         onClose={shells.length > 1 ? () => close(t) : undefined}
       />
@@ -298,9 +304,9 @@ function UtilityTabs({
   const sidebarShells: Shells = {
     cwd,
     checkouts: shells.map(checkoutOf),
-    of: (checkout, name) => (
+    of: (checkout, name, onPick) => (
       <div class="sidebar-shells" role="tablist" aria-label={`Shells of ${name}`} aria-orientation="vertical">
-        {shells.filter((t) => checkoutOf(t) === checkout).map((t) => shellTab(t, true))}
+        {shells.filter((t) => checkoutOf(t) === checkout).map((t) => shellTab(t, true, onPick))}
       </div>
     ),
     add,

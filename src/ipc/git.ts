@@ -7,11 +7,12 @@ export const open_checkout = (cwd: string, checkout: string) => invoke<void>("op
 
 export const call_git_status = call("call_git_status");
 export const call_git_diff_numstat = (staged: boolean) => call("call_git_diff_numstat", { staged });
-export const call_git_diff_head = (path: string) => call("call_git_diff_head", { path });
+/** Against where the branch left its base (git.rs `read_branch_base`), HEAD when it has none. */
+export const call_git_diff_base = (path: string) => call("call_git_diff_base", { path });
 /** Fails for a file not in the index. */
 export const call_git_ls_files = (path: string) => call("call_git_ls_files", { path });
-/** `path`: project-relative, "/"-separated. */
-export const call_git_show_head = (path: string) => call("call_git_show_head", { path });
+/** The file at the branch's base, as `call_git_diff_base`; `path`: project-relative, "/"-separated. */
+export const call_git_show_base = (path: string) => call("call_git_show_base", { path });
 /** `path`: project-relative, "." for the project; each commit's `hash NUL author NUL time NUL subject` line, then its files. */
 export const call_git_last_commits = (path: string) => call("call_git_last_commits", { path });
 export const call_git_check_ignore = (paths: string[]) => call("call_git_check_ignore", { paths });

@@ -9,6 +9,7 @@
     font: 13px / 20px var(--font-sans);
     overflow-y: auto;
     border-top: 1px solid var(--border-pane);
+    user-select: none;
   }
   > .problem {
     flex: none;

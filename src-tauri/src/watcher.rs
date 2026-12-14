@@ -1,5 +1,5 @@
-// File watcher: one recursive OS watch per project root (ReadDirectoryChangesW on Windows), plus the folders of git's
-// global files (`crate::git_config`), its debounced batches sorted here into events for the webview: `git-changed`
+// File watcher: one recursive OS watch per project root (ReadDirectoryChangesW on Windows), plus the repository's
+// folder when outside it (a worktree's main `.git`) and the folders of git's global files (`crate::git_config`), its debounced batches sorted here into events for the webview: `git-changed`
 // (payload: the root), `files-changed` (the folders whose entries changed) and `ignore-changed` (the folders whose
 // ignore rules changed). notify drops a buffer overflow silently, so the webview also refreshes on window focus.
 use crate::git_config;
@@ -19,6 +19,9 @@ struct Watched {
     debouncer: Debouncer<RecommendedWatcher>,
     outside_files: Vec<PathBuf>,
     outside_folders: HashSet<PathBuf>,
+    /// The repository's folder when outside the root: a worktree's HEAD, index and refs are in its main checkout's
+    /// `.git`, a project's in a repository above it in the repository's; a reset changes only those.
+    outside_repository: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -71,11 +74,17 @@ impl Watchers {
                 if !sorted.ignores.is_empty() {
                     emit("ignore-changed", Some(sorted.ignores));
                 }
-                if sorted.git {
+                if sorted.git || watchers.changed_repository_outside(&root, &paths) {
                     let _ = app.emit("git-changed", &root);
                 }
             })?;
             debouncer.watcher().watch(Path::new(&cwd), RecursiveMode::Recursive)?;
+            let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+            let outside_repository = crate::git::read_output(Path::new(&cwd), &common)
+                .map(|output| PathBuf::from(output.trim_end()))
+                .filter(|folder| {
+                    !folder.starts_with(&cwd) && debouncer.watcher().watch(folder, RecursiveMode::Recursive).is_ok()
+                });
             watched.insert(
                 cwd.clone(),
                 Watched {
@@ -83,6 +92,7 @@ impl Watchers {
                     debouncer,
                     outside_files: vec![],
                     outside_folders: HashSet::new(),
+                    outside_repository,
                 },
             );
         }
@@ -123,6 +133,15 @@ impl Watchers {
             .unwrap()
             .get(root)
             .is_some_and(|entry| paths.iter().any(|path| entry.outside_files.contains(path)))
+    }
+
+    fn changed_repository_outside(&self, root: &str, paths: &[PathBuf]) -> bool {
+        self.0.lock().unwrap().get(root).is_some_and(|entry| {
+            entry
+                .outside_repository
+                .as_ref()
+                .is_some_and(|folder| paths.iter().any(|path| path.starts_with(folder)))
+        })
     }
 
     /// Drops one of `window`'s watches of `cwd`; another window's stay.

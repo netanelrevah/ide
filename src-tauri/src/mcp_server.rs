@@ -87,6 +87,35 @@ impl Token {
     }
 }
 
+/// The name Claude Code knows these tools by: `ide` is its own IDE integration's.
+const AGENT_SERVER_NAME: &str = "ide-editor";
+
+/// `claude mcp add`, user scope, reading a shell's `IDE_MCP_*`; outside the IDE's shells the defaults reach `/mcp`
+/// (no tools), so Claude Code doesn't report the entry invalid there.
+pub fn build_agent_registration() -> Vec<String> {
+    let url = format!("${{IDE_MCP_URL:-http://127.0.0.1:{PORT}/mcp}}");
+    let header = "Authorization: Bearer ${IDE_MCP_TOKEN:-none}";
+    let add = [
+        "claude",
+        "mcp",
+        "add",
+        "--scope",
+        "user",
+        "--transport",
+        "http",
+        AGENT_SERVER_NAME,
+    ];
+    add.into_iter()
+        .chain([url.as_str(), "--header", header])
+        .map(String::from)
+        .collect()
+}
+
+/// `claude mcp get`: succeeds once the tools are registered.
+pub fn build_agent_lookup() -> Vec<String> {
+    ["claude", "mcp", "get", AGENT_SERVER_NAME].map(String::from).into()
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

@@ -38,6 +38,8 @@ export function openXterm(host: HTMLElement) {
     // The editor's caret; a program can still ask for another shape (DECSCUSR).
     cursorStyle: "bar",
     cursorWidth: 2,
+    // Under a program reading the mouse (Claude Code), a Mac's ⌥ drag selects, as Shift does elsewhere.
+    macOptionClickForcesSelection: true,
     theme: {
       background: token("--bg-editor"),
       foreground: token("--text"),

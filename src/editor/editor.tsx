@@ -1,15 +1,23 @@
 /* The editor: a header (breadcrumb) over CodeMirror 6 on one file of the project. Text starts 37px
    in (34px gutter + 3px inset), so 120 columns of the pane's code font fill the pane's 120ch + 40px with the
-   column-120 guide 3px before its edge; longer lines wrap there. Colours from tokens.css. */
+   column-120 guide 3px before its edge; longer lines wrap there, indented. Colours from tokens.css. */
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { HighlightStyle, indentUnit, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
+import {
+  getIndentUnit,
+  HighlightStyle,
+  indentUnit,
+  LanguageDescription,
+  syntaxHighlighting,
+} from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { unifiedMergeView } from "@codemirror/merge";
 import {
   Compartment,
+  countColumn,
   EditorState,
   type Extension,
   RangeSet,
+  RangeSetBuilder,
   StateEffect,
   StateField,
   Text,
@@ -27,13 +35,14 @@ import {
   keymap,
   lineNumbers,
   ViewPlugin,
+  type ViewUpdate,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { changedLines, coalesce } from "../git/git";
 import { git } from "../git/git-output";
-import { call_git_diff_head, call_git_ls_files, call_git_show_head } from "../ipc/git";
+import { call_git_diff_base, call_git_ls_files, call_git_show_base } from "../ipc/git";
 import { read_file, write_file } from "../ipc/files";
 import { onGitChanged } from "../ipc/watcher";
 
@@ -221,6 +230,32 @@ const highlightStyle = HighlightStyle.define([
   { tag: tags.invalid, color: "var(--problem-text)" },
 ]);
 
+/* A wrapped line goes on under its own indentation and one step further, as a formatter would break it: the line
+   padded that far, its first row pulled back. */
+const wrapIndent = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = this.indent(view);
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.viewportChanged) this.decorations = this.indent(update.view);
+    }
+    indent({ state, viewport }: EditorView) {
+      const lines = new RangeSetBuilder<Decoration>();
+      for (let at = viewport.from; at <= viewport.to; ) {
+        const line = state.doc.lineAt(at);
+        const columns = countColumn(/^\s*/.exec(line.text)![0], state.tabSize) + getIndentUnit(state);
+        const style = `padding-left: calc(3px + ${columns}ch); text-indent: -${columns}ch`;
+        lines.add(line.from, line.from, Decoration.line({ attributes: { style } }));
+        at = line.to + 1;
+      }
+      return lines.finish();
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
+
 // The middle button is kept for "Declaration or Usages": it neither moves the caret nor starts WebView2's autoscroll.
 const middleClick = EditorView.domEventHandlers({
   mousedown: (event) => {
@@ -240,6 +275,7 @@ const extensions = [
   keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
   indentUnit.compute([], (state) => guessIndentation(state.doc)),
   EditorView.lineWrapping,
+  wrapIndent,
   theme,
   syntaxHighlighting(highlightStyle),
   scrollThumb,
@@ -407,7 +443,7 @@ export function Editor({
       const asked = view.state.doc;
       if (asked.eq(saved))
         git(cwd, call_git_ls_files(path))
-          .then(() => git(cwd, call_git_diff_head(path)))
+          .then(() => git(cwd, call_git_diff_base(path)))
           .then(
             (diff) =>
               destroyed ||
@@ -426,9 +462,9 @@ export function Editor({
             () => destroyed || view.dispatch({ effects: setChangeBars.of(null) }),
           );
     };
-    /* Pressing a changed line's number toggles the diff against HEAD (@codemirror/merge's unified view): deleted lines
-       over the new ones, added, deleted and changed characters marked, kept up to date while editing. A file new
-       since HEAD (only a tracked one has bars) diffs against nothing: all added. */
+    /* Pressing a changed line's number toggles the diff against the branch's base, as the bars (@codemirror/merge's
+       unified view): deleted lines over the new ones, added, deleted and changed characters marked, kept up to date
+       while editing. A file new since the base (only a tracked one has bars) diffs against nothing: all added. */
     const diff = new Compartment();
     let diffShown = false;
     const toggleDiff = (): void => {
@@ -437,7 +473,7 @@ export function Editor({
         view.dispatch({ effects: diff.reconfigure([]) });
         return;
       }
-      git(cwd, call_git_show_head(path.slice(cwd.length + 1).replaceAll("\\", "/")))
+      git(cwd, call_git_show_base(path.slice(cwd.length + 1).replaceAll("\\", "/")))
         .catch((): string[] => [])
         .then((lines) => {
           if (destroyed) return;

@@ -51,10 +51,43 @@ fn a_worktree_is_added_in_a_new_folder_and_removed_refused_with_changes_unless_f
 }
 
 #[test]
+fn a_branch_is_based_where_it_left_main_or_its_gh_merge_base_and_a_detached_head_on_itself() {
+    let root = create_test_root("ide-git-branch-base");
+    std::fs::create_dir_all(&root).unwrap();
+    let run = |arguments: &[&str]| read_output(&root, arguments).unwrap().trim_end().to_string();
+    let commit = |message: &str| {
+        run(&[
+            "-c",
+            "user.name=ide",
+            "-c",
+            "user.email=ide@localhost",
+            "commit",
+            "--allow-empty",
+            "--quiet",
+            message,
+        ]);
+        run(&["rev-parse", "HEAD"])
+    };
+    run(&["init", "--quiet", "--initial-branch=main"]);
+    let first = commit("-mfirst");
+    run(&["switch", "--quiet", "--create", "release"]);
+    let second = commit("-msecond");
+    run(&["switch", "--quiet", "--create", "feature"]);
+    commit("-mthird");
+    assert_eq!(read_branch_base(&root), first);
+    run(&["config", "branch.feature.gh-merge-base", "release"]);
+    assert_eq!(read_branch_base(&root), second);
+    run(&["switch", "--quiet", "main"]);
+    assert_eq!(read_branch_base(&root), first);
+    run(&["switch", "--quiet", "--detach", "feature"]);
+    assert_eq!(read_branch_base(&root), "HEAD");
+}
+
+#[test]
 fn a_path_never_reads_as_an_option() {
     let path = "--output=C:/evil";
     assert_eq!(
-        arguments(build_diff_head_pipeline(path)),
+        arguments(build_diff_base_pipeline("HEAD", path)),
         ["diff", "--no-ext-diff", "--unified=0", "HEAD", "--", path]
     );
     assert_eq!(
@@ -62,7 +95,7 @@ fn a_path_never_reads_as_an_option() {
         ["ls-files", "--error-unmatch", "--", path]
     );
     assert_eq!(
-        arguments(build_show_head_pipeline(path)),
+        arguments(build_show_base_pipeline("HEAD", path)),
         ["show", "HEAD:./--output=C:/evil"]
     );
     assert_eq!(arguments(build_last_commits_pipeline(path))[5..], ["--", path]);

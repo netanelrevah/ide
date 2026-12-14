@@ -1,7 +1,12 @@
 /* src-tauri/src/mcp_server.rs's `mcp-request` event (an agent's tool call the editor answers) and the
-   src-tauri/src/ipc/mcp.rs command that answers it. */
+   src-tauri/src/ipc/mcp.rs commands: the one that answers it, the tools' registration with Claude Code. */
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+
+/** Claude Code has the editor tools (`claude mcp get ide-editor`). */
+export const agent_registered = () => invoke<boolean>("agent_registered");
+/** Registers them for the user, every project: fails with what `claude` said. */
+export const register_agent = () => invoke<void>("register_agent");
 
 type AgentRequest = { id: number; project: string; tool: string; arguments: Record<string, unknown> };
 

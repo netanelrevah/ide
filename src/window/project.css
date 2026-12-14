@@ -427,7 +427,9 @@
   overflow: hidden;
 }
 /* The sidebar (utility.tsx `Sidebar`): Spaces over Git, a line between to drag; stacked, tabs show one of them. */
+/* Rows a comfortable press tall, the text as small as elsewhere. */
 .sidebar {
+  --sidebar-row: 32px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -487,7 +489,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 26px;
+  height: var(--sidebar-row);
   border-radius: var(--radius-4);
 }
 .sidebar .sidebar-row,
@@ -551,7 +553,7 @@
 :is(.sidebar-add, .sidebar-close) {
   display: flex;
   align-items: center;
-  height: 26px;
+  height: var(--sidebar-row);
   padding: 0 6px;
   border: 0;
   background: none;
@@ -647,11 +649,13 @@
   color: var(--text-dim);
   font-style: normal;
 }
+/* Wrapped: git's lines run to the code's 120 columns, the views card holds the terminal's 80. */
 .run pre {
   margin: 0;
   padding: 4px 8px;
   font: inherit;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .run pre > * {
   display: block;

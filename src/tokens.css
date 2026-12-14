@@ -65,7 +65,8 @@
   --syntax-number: #d19a66;
   --syntax-comment: #7f848e;
   --syntax-function: #61afef;
-  --syntax-property: #e06c75;
+  /* Cyan, not One Dark's red: red is the problems' colour. */
+  --syntax-property: #56b6c2;
   --syntax-meta: #e5c07b;
 
   --ansi-black: #3f4451;

@@ -18,8 +18,9 @@ import typescript from "devicon/icons/typescript/typescript-original.svg";
 import vite from "devicon/icons/vitejs/vitejs-original.svg";
 import yaml from "devicon/icons/yaml/yaml-original.svg";
 import zsh from "devicon/icons/zsh/zsh-plain.svg";
-import { siClaude, siFishshell, siNushell, siPrecommit } from "simple-icons";
+import { siClaude, siFishshell, siNushell, siPrecommit, siTask } from "simple-icons";
 import precommit from "simple-icons/icons/precommit.svg";
+import task from "simple-icons/icons/task.svg";
 
 const techs = {
   biome,
@@ -34,6 +35,7 @@ const techs = {
   precommit,
   python,
   rust,
+  task,
   tauri,
   typescript,
   vite,
@@ -46,6 +48,7 @@ const fileNameTechs: Record<string, Tech> = {
   "package.json": "npm",
   "Cargo.toml": "rust",
   "go.mod": "go",
+  "go.work": "go",
   "pyproject.toml": "python",
   "tsconfig.json": "typescript",
   "biome.json": "biome",
@@ -53,6 +56,8 @@ const fileNameTechs: Record<string, Tech> = {
   "vite.config.ts": "vite",
   "playwright.config.ts": "playwright",
   ".pre-commit-config.yaml": "precommit",
+  "Taskfile.yml": "task",
+  "Taskfile.yaml": "task",
 };
 const extensionTechs: Record<string, Tech> = {
   css: "css",
@@ -78,6 +83,7 @@ const maskColours: Partial<Record<Tech, string>> = {
   markdown: "var(--text-muted)",
   rust: "var(--badge-rust)",
   precommit: `#${siPrecommit.hex}`,
+  task: `#${siTask.hex}`,
 };
 
 export function TechIcon({ name }: { name: Tech }) {

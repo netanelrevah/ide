@@ -139,7 +139,7 @@ export function useWorktrees(cwds: string[]) {
 /* The window's projects, each with its opened worktrees under it; a click switches, a worktree's makes it the editor's
    checkout (the project's row, its folder), the current project's marked. The pane's own project (`shells.cwd`) lists
    every checkout's shells under it: worktrees are parallel work on one repository, so they all show at once, any of
-   them a click away. A checkout's row, hovered, starts a shell there; the project's branch lists its other worktrees
+   them a click away; picking a shell makes its checkout the editor's too. A checkout's row, hovered, starts a shell there; the project's branch lists its other worktrees
    to open and "New worktree…"; × on one forgets it (the worktree stays), the bin removes it, neither while it has
    shells. */
 export function ProjectList({
@@ -213,7 +213,7 @@ export function ProjectList({
                 </button>
               )}
             </div>
-            {own && <div class="sidebar-checkout">{shells.of(t.cwd, name(t.cwd))}</div>}
+            {own && <div class="sidebar-checkout">{shells.of(t.cwd, name(t.cwd), () => onCheckout(t.cwd, t.cwd))}</div>}
             {rows.map((w) => (
               <Fragment key={w.path}>
                 <div class="sidebar-worktree-row">
@@ -261,7 +261,9 @@ export function ProjectList({
                     </>
                   )}
                 </div>
-                {own && <div class="sidebar-checkout">{shells.of(w.path, w.label)}</div>}
+                {own && (
+                  <div class="sidebar-checkout">{shells.of(w.path, w.label, () => onCheckout(t.cwd, w.path))}</div>
+                )}
               </Fragment>
             ))}
           </Fragment>
