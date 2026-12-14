@@ -117,6 +117,13 @@
     grid-area: 1 / 2;
   }
 }
+/* The editor's minimap (editor.tsx, app.tsx's `minimap`) past the guide: the card grows by its 100 px, the terminal
+   keeping its 80 columns. */
+@media (min-width: 2004px) {
+  .editing {
+    width: calc(120ch + 140px);
+  }
+}
 /* Tabs: one card at a time, the other kept (a hidden terminal keeps its size); Alt+F12 switches. */
 [data-view="tabs"] .panes {
   display: grid;

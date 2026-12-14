@@ -1,6 +1,7 @@
 /* The editor: a header (breadcrumb) over CodeMirror 6 on one file of the project. Text starts 37px
    in (34px gutter + 3px inset), so 120 columns of the pane's code font fill the pane's 120ch + 40px with the
-   column-120 guide 3px before its edge; longer lines wrap there, indented. Colours from tokens.css. */
+   column-120 guide 3px before its edge; longer lines wrap there, indented. A wider pane holds the minimap past the
+   guide, the text still wrapping at it. Colours from tokens.css. */
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
 import {
   getIndentUnit,
@@ -8,6 +9,7 @@ import {
   indentUnit,
   LanguageDescription,
   syntaxHighlighting,
+  syntaxTree,
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { unifiedMergeView } from "@codemirror/merge";
@@ -16,6 +18,7 @@ import {
   countColumn,
   EditorState,
   type Extension,
+  Facet,
   RangeSet,
   RangeSetBuilder,
   StateEffect,
@@ -37,7 +40,7 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
+import { highlightTree, type Tag, tagHighlighter, tags } from "@lezer/highlight";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { changedLines, coalesce } from "../git/git";
@@ -50,6 +53,7 @@ import { onGitChanged } from "../ipc/watcher";
 export type At = { line: number; column: number; length: number };
 
 const guide = "calc(3px + 120ch)";
+const [minimapWidth, minimapColumns] = [100, 120];
 const theme = EditorView.theme(
   {
     "&": { height: "100%", color: "var(--text)", backgroundColor: "var(--bg-editor)" },
@@ -57,6 +61,7 @@ const theme = EditorView.theme(
     ".cm-scroller": { fontFamily: "inherit", lineHeight: "inherit" },
     ".cm-content": {
       padding: "6px 0 40px",
+      maxWidth: "calc(120ch + 6px)",
       caretColor: "var(--set-state)",
       backgroundImage: `linear-gradient(to right, transparent ${guide}, var(--border-pane) ${guide}, var(--border-pane) calc(${guide} + 1px), transparent calc(${guide} + 1px))`,
     },
@@ -89,6 +94,23 @@ const theme = EditorView.theme(
       minHeight: "2px",
       background: "var(--change-bar)",
       cursor: "pointer",
+    },
+    ".cm-minimap": { width: `${minimapWidth}px` },
+    ".cm-minimap canvas": { position: "absolute", top: 0, left: 0, width: "100%", pointerEvents: "none" },
+    ".cm-minimap .cm-scroll-thumb": {
+      right: 0,
+      width: "100%",
+      borderRadius: 0,
+      background: "color-mix(in srgb, var(--text) 8%, transparent)",
+    },
+    "&:hover .cm-minimap .cm-scroll-thumb": { background: "color-mix(in srgb, var(--text) 14%, transparent)" },
+    ".cm-scroll-match": {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      minHeight: "2px",
+      background: "var(--bg-search-match)",
+      pointerEvents: "none",
     },
     ".cm-gutterElement.cm-changed": { boxShadow: "inset -3px 0 var(--change-bar)", cursor: "pointer" },
     ".cm-search-match": { backgroundColor: "var(--bg-search-match)" },
@@ -137,36 +159,90 @@ const changeBars = StateField.define<RangeSet<GutterMarker> | null>({
   provide: (field) => gutterLineClass.from(field, (bars) => bars ?? RangeSet.empty),
 });
 
+/* Syntax tags → tokens.css colours, for the text and the minimap. Sub-tags (controlKeyword, docString, …) fall back to
+   their parent's. */
+const syntaxColours: { tag: Tag | Tag[]; colour: string; fontWeight?: string }[] = [
+  { tag: [tags.keyword, tags.modifier, tags.self, tags.bool, tags.null, tags.escape], colour: "--syntax-keyword" },
+  { tag: [tags.string, tags.regexp], colour: "--syntax-string" },
+  { tag: tags.number, colour: "--syntax-number" },
+  { tag: tags.comment, colour: "--syntax-comment" },
+  {
+    tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.macroName],
+    colour: "--syntax-function",
+  },
+  { tag: tags.propertyName, colour: "--syntax-property" },
+  { tag: [tags.meta, tags.annotation], colour: "--syntax-meta" },
+  { tag: [tags.heading, tags.strong], colour: "--text-strong", fontWeight: "500" },
+  { tag: tags.link, colour: "--computed" },
+  { tag: tags.invalid, colour: "--problem-text" },
+];
+const highlightStyle = HighlightStyle.define([
+  ...syntaxColours.map(({ colour, ...rest }) => ({ ...rest, color: `var(${colour})` })),
+  { tag: tags.emphasis, fontStyle: "italic" },
+]);
+// The minimap's: each token's class is its colour's custom property.
+const minimapHighlighter = tagHighlighter(syntaxColours.map(({ tag, colour }) => ({ tag, class: colour })));
+
+/** The window has room for the minimap past the guide (app.tsx's `minimap`, project.css). */
+const minimapShown = Facet.define<boolean, boolean>({ combine: (values) => values.some(Boolean) });
+const minimapMode = new Compartment();
+
 /* A scroll thumb over the right edge: a native scrollbar would take its width from the 120 columns.
    Drag the thumb, or press on the track to jump there and drag on. The change bars show on the track too, a run of
-   changed lines as one mark, drawn over the thumb; pressing a mark centres its first line. */
+   changed lines as one mark, drawn over the thumb; pressing a mark centres its first line.
+   With `minimapShown` the track is the minimap: the text drawn on a canvas, each row 2 px high (squeezed to fit the
+   editor's height), 120 columns in its 100 px, in its syntax colours; the thumb a box over the rows in view; the search
+   matches marked too. It's drawn again when the doc, the viewport, the geometry or the syntax tree changes, once a
+   frame (requestMeasure's key). CodeMirror parses lazily: a big file's unparsed part draws in the text colour. */
 const scrollThumb = ViewPlugin.fromClass(
   class {
     view: EditorView;
     track = document.createElement("div");
+    canvas = this.track.appendChild(document.createElement("canvas"));
     thumb = this.track.appendChild(document.createElement("div"));
     marks = this.track.appendChild(document.createElement("div"));
+    // The track's height the document maps onto: the editor's, or the minimap's rows.
+    extent = 0;
+    stale = true;
     place = () =>
       this.view.requestMeasure({
         key: this,
         read: (view) => {
+          const minimap = view.state.facet(minimapShown);
           const changed: [top: number, bottom: number, from: number][] = [];
           for (const bars = (view.state.field(changeBars) ?? RangeSet.empty).iter(); bars.value; bars.next()) {
             const { top, bottom } = view.lineBlockAt(bars.from);
             if (changed.at(-1)?.[1] === top) changed.at(-1)![1] = bottom;
             else changed.push([top, bottom, bars.from]);
           }
-          return [view.scrollDOM.scrollTop, view.scrollDOM.scrollHeight, view.scrollDOM.clientHeight, changed] as const;
+          const found: [top: number, bottom: number][] = [];
+          for (const matches = view.state.field(searchMatches).iter(); minimap && matches.value; matches.next()) {
+            const { top, bottom } = view.lineBlockAt(matches.from);
+            if (found.at(-1)?.[0] !== top) found.push([top, bottom]);
+          }
+          const { scrollTop: top, scrollHeight: height, clientHeight: visible } = view.scrollDOM;
+          const extent = minimap ? Math.min(visible, (height / view.defaultLineHeight) * 2) : visible;
+          return { minimap, top, height, visible, extent, changed, found };
         },
-        write: ([top, height, visible, changed]) => {
-          const size = Math.max(24, (visible * visible) / height);
+        write: ({ minimap, top, height, visible, extent, changed, found }) => {
+          const size = minimap ? (visible / height) * extent : Math.max(24, (visible * visible) / height);
+          const at = (y: number) => (y / height) * extent;
+          this.extent = extent;
           this.track.hidden = height <= visible;
-          this.thumb.style.cssText = `top: ${(top / (height - visible)) * (visible - size)}px; height: ${size}px`;
+          this.track.classList.toggle("cm-minimap", minimap);
+          this.canvas.hidden = !minimap;
+          this.thumb.style.cssText = `top: ${(top / (height - visible)) * (extent - size)}px; height: ${size}px`;
           this.marks.replaceChildren(
+            ...found.map(([first, last]) =>
+              Object.assign(document.createElement("div"), {
+                className: "cm-scroll-match",
+                style: `top: ${at(first)}px; height: ${at(last) - at(first)}px`,
+              }),
+            ),
             ...changed.map(([first, last, from]) =>
               Object.assign(document.createElement("div"), {
                 className: "cm-scroll-mark",
-                style: `top: ${(first / height) * visible}px; height: ${((last - first) / height) * visible}px`,
+                style: `top: ${at(first)}px; height: ${at(last) - at(first)}px`,
                 onpointerdown: (e: PointerEvent) => {
                   e.stopPropagation();
                   e.preventDefault();
@@ -175,13 +251,44 @@ const scrollThumb = ViewPlugin.fromClass(
               }),
             ),
           );
+          if (!minimap || !this.stale) return;
+          this.stale = false;
+          this.draw(height, extent);
         },
       });
+    draw(height: number, extent: number) {
+      const { view, canvas } = this;
+      const { doc } = view.state;
+      const style = getComputedStyle(view.dom);
+      [canvas.width, canvas.height] = [minimapWidth * devicePixelRatio, extent * devicePixelRatio];
+      canvas.style.height = `${extent}px`;
+      const context = canvas.getContext("2d")!;
+      context.scale(devicePixelRatio, devicePixelRatio);
+      const [row, column] = [(view.defaultLineHeight / height) * extent, minimapWidth / minimapColumns];
+      // Each word of [from, to) a bar in `colour`, a wrapped line's columns past 120 on its next rows.
+      const paint = (from: number, to: number, colour: string) => {
+        context.fillStyle = colour;
+        for (let position = from; position < to; ) {
+          const line = doc.lineAt(position);
+          const top = (view.lineBlockAt(line.from).top / height) * extent;
+          const start = position - line.from;
+          for (const word of line.text.slice(start, Math.min(to, line.to) - line.from).matchAll(/\S+/g)) {
+            const at = start + word.index;
+            const y = top + Math.floor(at / minimapColumns) * row;
+            context.fillRect((at % minimapColumns) * column, y, word[0].length * column, row * 0.75);
+          }
+          position = line.to + 1;
+        }
+      };
+      paint(0, doc.length, style.color);
+      highlightTree(syntaxTree(view.state), minimapHighlighter, (from, to, classes) =>
+        paint(from, to, style.getPropertyValue(classes.split(" ")[0]!)),
+      );
+    }
     // Pointer movement × (scrollable height / thumb travel) = scroll movement.
     drag = (e: PointerEvent) => {
       const { scrollDOM } = this.view;
-      const ratio =
-        (scrollDOM.scrollHeight - scrollDOM.clientHeight) / (scrollDOM.clientHeight - this.thumb.offsetHeight);
+      const ratio = (scrollDOM.scrollHeight - scrollDOM.clientHeight) / (this.extent - this.thumb.offsetHeight);
       if (e.target === this.track) scrollDOM.scrollTop = (e.offsetY - this.thumb.offsetHeight / 2) * ratio;
       const [start, top] = [e.clientY, scrollDOM.scrollTop];
       e.preventDefault();
@@ -202,7 +309,14 @@ const scrollThumb = ViewPlugin.fromClass(
       view.scrollDOM.addEventListener("scroll", this.place);
       this.place();
     }
-    update() {
+    update(update: ViewUpdate) {
+      const { state, startState } = update;
+      this.stale ||=
+        update.docChanged ||
+        update.viewportChanged ||
+        update.geometryChanged ||
+        syntaxTree(state) !== syntaxTree(startState) ||
+        state.facet(minimapShown) !== startState.facet(minimapShown);
       this.place();
     }
     destroy() {
@@ -211,24 +325,6 @@ const scrollThumb = ViewPlugin.fromClass(
     }
   },
 );
-
-/* Syntax tags → tokens.css colours. Sub-tags (controlKeyword, docString, …) fall back to their parent's style. */
-const highlightStyle = HighlightStyle.define([
-  { tag: [tags.keyword, tags.modifier, tags.self, tags.bool, tags.null, tags.escape], color: "var(--syntax-keyword)" },
-  { tag: [tags.string, tags.regexp], color: "var(--syntax-string)" },
-  { tag: tags.number, color: "var(--syntax-number)" },
-  { tag: tags.comment, color: "var(--syntax-comment)" },
-  {
-    tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.macroName],
-    color: "var(--syntax-function)",
-  },
-  { tag: tags.propertyName, color: "var(--syntax-property)" },
-  { tag: [tags.meta, tags.annotation], color: "var(--syntax-meta)" },
-  { tag: [tags.heading, tags.strong], color: "var(--text-strong)", fontWeight: "500" },
-  { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: tags.link, color: "var(--computed)" },
-  { tag: tags.invalid, color: "var(--problem-text)" },
-]);
 
 /* A wrapped line goes on under its own indentation and one step further, as a formatter would break it: the line
    padded that far, its first row pulled back. */
@@ -374,6 +470,8 @@ type EditorProps = {
   path: string;
   restore?: EditorSnapshot;
   live?: boolean;
+  /** The scroll track is the minimap. */
+  minimap?: boolean;
   /** `expected`: the text the file should still hold, null to save over whatever it holds. */
   onSave?: (text: string, expected: string | null) => Promise<void>;
   goTo?: { line: number; column: number };
@@ -402,6 +500,7 @@ export function Editor({
   path,
   restore,
   live = true,
+  minimap = false,
   onSave,
   goTo,
   onCaret,
@@ -551,6 +650,7 @@ export function Editor({
       extensions: [
         extensions,
         ownExtensions,
+        minimapMode.of(minimapShown.of(minimap)),
         language.of([]),
         diff.of([]),
         keymap.of([{ key: "Mod-s", run: (view) => save(view, refused), preventDefault: true }]),
@@ -618,6 +718,9 @@ export function Editor({
       view.destroy();
     };
   }, [doc]);
+  useEffect(() => {
+    editor.current?.dispatch({ effects: minimapMode.reconfigure(minimapShown.of(minimap)) });
+  }, [minimap]);
   useEffect(() => {
     const view = editor.current;
     if (!goTo || !view) return;
