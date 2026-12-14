@@ -82,6 +82,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         updater::install_update,
         updater::check_for_updates,
         updater::update_lane,
+        updater::update_folder,
         updater::set_update_lane,
     ]
 }

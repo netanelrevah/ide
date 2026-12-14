@@ -18,7 +18,8 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     terminals (the `terminals` command), and when set the page is the tray panel (window "main"); `detected`:
     what detect_project finds in every project (none when unset); `notOnPath`: programs programs_on_path leaves out;
     `languageServer`: the mocked server's stderr lines and its definition's place (a file and 0-based line, character);
-    it answers initialize and publishes one error on every opened file's first word. */
+    it answers initialize and publishes one error on every opened file's first word; `updateFolder`: config.toml's
+    `[updates] folder` (none when unset). */
 export type Scenario = {
   languageServer?: { stderr?: string[]; definition?: { path: string; line: number; character: number } };
   projects: string[];
@@ -32,6 +33,7 @@ export type Scenario = {
   slowWrites?: boolean;
   listed?: Terminal[];
   notOnPath?: string[];
+  updateFolder?: string;
 };
 export type Call = { cmd: string; args: Record<string, unknown> };
 declare global {
@@ -55,6 +57,7 @@ const {
   listed,
   notOnPath = [],
   languageServer = {},
+  updateFolder,
 } = window.scenario;
 window.calls = [];
 window.emit = emit;
@@ -196,6 +199,8 @@ mockIPC(
       case "open_project":
         open.add(args.path);
         return emit("show-project", args.path);
+      case "update_folder":
+        return updateFolder ?? null;
     }
   },
   { shouldMockEvents: true },

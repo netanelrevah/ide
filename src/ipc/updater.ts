@@ -9,4 +9,6 @@ export const install_update = () => invoke<void>("install_update");
 /** Checks now: the downloaded update's version, null when up to date. */
 export const check_for_updates = () => invoke<string | null>("check_for_updates");
 export const update_lane = () => invoke<Lane>("update_lane");
+/** config.toml's `[updates] folder`, read next to the lane; null: the lane alone. */
+export const update_folder = () => invoke<string | null>("update_folder");
 export const set_update_lane = (lane: Lane) => invoke<void>("set_update_lane", { lane });

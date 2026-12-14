@@ -77,7 +77,8 @@ pub async fn check(app: &AppHandle) {
     }
 }
 
-/// `[updates] folder` (`npm run local-release`) replaces the lane: its latest.json names the bundle by a file URL.
+/// The lane's update, or `[updates] folder`'s (`npm run local-release`) when newer: its latest.json names the bundle by
+/// a file URL.
 pub async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.clone();
     let updater = app
@@ -86,15 +87,18 @@ pub async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::E
         // The Windows installer starts with `process::exit`, which skips `RunEvent::Exit`.
         .on_before_exit(move || crate::stop_children(&handle))
         .build()?;
-    let folder = Config::load()?.updates.folder;
-    let update = match folder {
+    let from_folder = match Config::load()?.updates.folder {
         Some(folder) => {
             let manifest = std::fs::read(folder.join("latest.json"))?;
             updater.restore_update(serde_json::from_slice(&manifest)?)?
         }
-        None => updater.check().await?,
+        None => None,
     };
-    let Some(update) = update else {
+    let newest = [updater.check().await?, from_folder]
+        .into_iter()
+        .flatten()
+        .max_by_key(|update| semver::Version::parse(&update.version).ok());
+    let Some(update) = newest else {
         return Ok(());
     };
     let pending = app.state::<PendingUpdate>();

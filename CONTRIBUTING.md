@@ -130,7 +130,7 @@ case to `tests/ui/mock-tauri.ts` when a test needs one. The Rust side (window re
 The installed IDE updates itself from GitHub releases (`src-tauri/src/updater.rs`), in the lane picked in the tray's
 settings. `.github/workflows/release.yml` publishes them:
 
-- **canary**: every master push, `<package.json version>-canary.<run number>`; only the newest is kept.
+- **canary**: every master push, `<package.json version>-canary.<unix time>`; only the newest is kept.
 - **beta**: a `v0.2.0-beta.N` tag. **stable**: a `v0.2.0` tag.
 
 `package.json`'s version (tauri.conf.json reads it) is the *next* one: after a stable tag,
@@ -148,9 +148,9 @@ immutable releases setting stays off: the lanes overwrite their latest.json. A d
 
 To update the installed IDE from the working tree, without a push: set `folder = 'C:/ide-releases'` under `[updates]` in
 the user config, and run `npm run local-release` (signing key in the environment). It builds the checkout as
-`<package.json version>-local.<unix time>` into that folder, with a latest.json naming the bundle by a file URL. With a
-folder set, the IDE reads it instead of its lane, at the usual times or the tray's "Check for updates". `-local` sorts
-above `-canary`, so after removing the folder the lane takes over at the next version only. An IDE older than the folder
+`<package.json version>-canary.<unix time>.local` into that folder, with a latest.json naming the bundle by a file URL.
+With a folder set, the IDE reads it next to its lane, at the usual times or the tray's "Check for updates", and takes
+the newer: both carry their build time, so the later of a local build and a canary wins. An IDE older than the folder
 setting needs the first one installed by hand: the folder's `ide-setup.exe`.
 
 ## Config

@@ -1,5 +1,5 @@
 /* npm run local-release: builds this checkout, signed with the key in TAURI_SIGNING_PRIVATE_KEY, into the user config's
-   `[updates] folder`, which the installed IDE reads instead of its lane. */
+   `[updates] folder`, which the installed IDE reads next to its lane, the later build winning. */
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
@@ -13,7 +13,8 @@ const userConfig = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"
 const folder = readFileSync(userConfig, "utf8").match(/^folder\s*=\s*['"](.+)['"]\s*$/m)?.[1];
 if (!folder) throw new Error(`${userConfig} has no [updates] folder = '<path>'`);
 
-const version = `${JSON.parse(readFileSync("package.json", "utf8")).version}-local.${Math.floor(Date.now() / 1000)}`;
+// A canary's version and build time, marked local: the later of the two wins (release.yml).
+const version = `${JSON.parse(readFileSync("package.json", "utf8")).version}-canary.${Math.floor(Date.now() / 1000)}.local`;
 const buildConfig = join(tmpdir(), "ide-local-release.json");
 writeFileSync(buildConfig, JSON.stringify({ version }));
 execFileSync("npm", ["run", "release", "--", "--config", buildConfig], { stdio: "inherit", shell: windows });
