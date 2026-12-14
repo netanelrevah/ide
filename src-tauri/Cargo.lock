@@ -1746,6 +1746,7 @@ dependencies = [
  "notify-debouncer-mini",
  "portable-pty",
  "rfd",
+ "semver",
  "serde",
  "serde_json",
  "tauri",

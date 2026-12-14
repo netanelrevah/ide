@@ -27,6 +27,7 @@ import {
   lanes,
   pending_update,
   set_update_lane,
+  update_folder,
   update_lane,
 } from "../ipc/updater";
 import { ShellIcon, shellName, TechIcon, type Tech } from "../shell-icon";
@@ -173,6 +174,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
   const [version, setVersion] = useState("");
   const [update, setUpdate] = useState<string | null>(null);
   const [lane, setLane] = useState<Lane>("stable");
+  const [updateFolder, setUpdateFolder] = useState<string | null>(null);
   const [checked, setChecked] = useState<string>();
   const checkForUpdates = () => {
     setChecked("Checking…");
@@ -245,6 +247,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
     if (!tray) return;
     pending_update().then((v) => setUpdate(v ?? null));
     update_lane().then((l) => setLane(l ?? "stable"));
+    update_folder().then((f) => setUpdateFolder(f ?? null));
     agent_registered().then((registered) => registered && setAgent(agentRegistered));
     const unlisten = getCurrentWindow().listen<string | null>("update-ready", ({ payload }) => setUpdate(payload));
     return () => void unlisten.then((stop) => stop());
@@ -380,6 +383,16 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
                 {l[0]!.toUpperCase() + l.slice(1)} updates
               </button>
             ))}
+            {updateFolder && (
+              <button
+                class="menu-item"
+                role="menuitem"
+                disabled
+                title="[updates] folder in ~/.config/ide/config.toml: the newer of it and the lane wins"
+              >
+                {icon("", 14)}Also from {updateFolder} (config.toml)
+              </button>
+            )}
             <button
               class="menu-item"
               role="menuitem"

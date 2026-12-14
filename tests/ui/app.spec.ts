@@ -224,6 +224,13 @@ test("a downloaded update shows Restart to update in the tray; a lane change goe
   await expect(page.getByRole("menuitemradio", { name: "Canary updates" })).toHaveAttribute("aria-checked", "true");
 });
 
+test("a config.toml updates folder shows in the tray's settings, next to the lane", async ({ page }) => {
+  await launch(page, { projects: [alpha], listed: [], updateFolder: "C:/ide-releases" });
+  await page.getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("menuitem", { name: "Also from C:/ide-releases (config.toml)" })).toBeVisible();
+  await expect(page.getByRole("menuitemradio", { name: "Canary updates" })).toBeEnabled();
+});
+
 test("a reopened window selects the project that was current last", async ({ page }) => {
   await launch(page, { projects: [alpha, beta, gamma] });
   await tab(page, "beta").click();

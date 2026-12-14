@@ -28,8 +28,8 @@ pub struct Config {
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Updates {
-    /// Replaces the lane with the releases `npm run local-release` writes there. The signature is still checked, so
-    /// it only takes builds signed with our key.
+    /// Read next to the lane, the newer build winning: the releases `npm run local-release` writes there. The
+    /// signature is still checked, so it only takes builds signed with our key.
     pub folder: Option<PathBuf>,
 }
 

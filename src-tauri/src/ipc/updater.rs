@@ -1,5 +1,7 @@
-// Updater commands (tray panel): the downloaded update's version, its install, the update lane.
+// Updater commands (tray panel): the downloaded update's version, its install, the update lane and the folder beside it.
+use crate::config::Config;
 use crate::updater::{self, Lane, PendingUpdate};
+use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 
 /// The downloaded update's version, waiting for the restart; None: up to date, or not downloaded yet.
@@ -28,6 +30,12 @@ pub async fn check_for_updates(app: AppHandle) -> Result<Option<String>, String>
 #[tauri::command(async)]
 pub fn update_lane(app: AppHandle) -> Lane {
     Lane::load(&app)
+}
+
+/// config.toml's `[updates] folder`, read next to the lane; None: the lane alone.
+#[tauri::command(async)]
+pub fn update_folder() -> Option<PathBuf> {
+    Config::load().ok()?.updates.folder
 }
 
 /// Drops the other lane's downloaded update, then checks the new lane.

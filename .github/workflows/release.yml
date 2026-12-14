@@ -1,5 +1,5 @@
 # Publishes the updater's lanes. A tag publishes stable (v0.2.0) or beta (v0.2.0-beta.N); a master push publishes a canary
-# (<package.json version>-canary.<run number>) and deletes the older one. A release's latest.json is then copied to the
+# (<package.json version>-canary.<unix time>) and deletes the older one. A release's latest.json is then copied to the
 # fixed-tag `beta` / `canary` releases at or below its lane, where the updater reads them (stable is GitHub's latest).
 name: release
 
@@ -32,7 +32,8 @@ jobs:
             version=${GITHUB_REF_NAME#v}
             lanes="beta canary"
           else
-            version=$(jq --raw-output .version package.json)-canary.$GITHUB_RUN_NUMBER
+            # The build time, as local-release's: the later of a canary and a local build wins.
+            version=$(jq --raw-output .version package.json)-canary.$(date +%s)
             lanes="canary"
           fi
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|canary)\.[0-9]+)?$ ]] || { echo "::error::bad version $version"; exit 1; }
