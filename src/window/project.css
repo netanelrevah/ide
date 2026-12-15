@@ -785,6 +785,15 @@
 .terminal .xterm .xterm-viewport {
   background: var(--bg-editor);
 }
+.reconnect {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--bg-editor);
+  color: var(--problem-text);
+  font: 13px var(--font-sans);
+}
 .hint {
   border: 0;
   background: none;

@@ -48,6 +48,8 @@ declare global {
     emit: typeof emit;
     /** Shell `id` exits, as herdr-core tells its tab. */
     exitTerminal: (id: string) => void;
+    /** Rust gave up reconnecting to herdr-core and tells the tab of shell `id`. */
+    giveUpReconnecting: (id: string) => void;
   }
 }
 
@@ -72,6 +74,7 @@ window.emit = emit;
 let nextTerminal = 1;
 const terminalEvents: Record<string, Channel<unknown>> = {};
 window.exitTerminal = (id) => terminalEvents[id]!.onmessage({ kind: "exit", code: 0 });
+window.giveUpReconnecting = (id) => terminalEvents[id]!.onmessage({ kind: "unreachable" });
 // As Rust: the file commands take only a project open in this window.
 const open = new Set(projects);
 function checkProject(root: string) {

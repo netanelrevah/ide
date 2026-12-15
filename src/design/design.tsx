@@ -14,7 +14,7 @@ import { PanelTabs, TerminalList } from "../panel/panel";
 import { Settings } from "../panel/settings";
 import { Bar, modes } from "../search/search";
 import { ShellIcon } from "../shell-icon";
-import { openXterm } from "../utility/terminal";
+import { openXterm, ReconnectBar } from "../utility/terminal";
 import { Tab } from "../utility/utility";
 import { TopBar } from "../window/topbar";
 
@@ -373,6 +373,10 @@ function Design() {
       <p>xterm with the tokens' font and colours; bold is drawn at 500, the heaviest bundled weight.</p>
       <div class="box utility" style={{ height: "auto", width: "640px" }}>
         <SampleTerminal />
+      </div>
+      <p>Once reconnecting to herdr-core gave up (after 5 minutes), the tab offers Reconnect.</p>
+      <div class="box utility" style={{ height: "auto", width: "640px" }}>
+        <ReconnectBar onReconnect={noop} />
       </div>
 
       <h3>Shell icons</h3>

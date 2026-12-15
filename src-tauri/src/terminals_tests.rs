@@ -57,6 +57,15 @@ fn a_shell_belongs_to_the_window_showing_it_until_its_project_detaches_then_kill
 }
 
 #[test]
+fn reconnecting_backs_off_to_thirty_seconds_and_gives_up_after_the_limit() {
+    let delays: Vec<Duration> = retry_delays(GIVE_UP_AFTER).collect();
+    let waited: Duration = delays.iter().sum();
+    assert_eq!(delays[..3], [250, 500, 1000].map(Duration::from_millis));
+    assert_eq!(delays.iter().max(), Some(&Duration::from_secs(30)));
+    assert!(waited >= GIVE_UP_AFTER && waited - *delays.last().unwrap() < GIVE_UP_AFTER);
+}
+
+#[test]
 fn a_core_restart_reattaches_the_shown_shell_without_an_exit() {
     let project = std::env::temp_dir();
     let project = project.to_str().unwrap();
