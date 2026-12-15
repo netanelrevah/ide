@@ -99,6 +99,17 @@ fn a_windows_place_goes_to_its_projects_as_it_moves_maximized_over_its_last_size
 }
 
 #[test]
+fn only_the_last_of_many_moves_saves() {
+    let mut placements = Placements::default();
+    let counts: Vec<u64> = (0..50).map(|_| placements.count_move()).collect();
+    let saving: Vec<u64> = counts
+        .into_iter()
+        .filter(|&count| placements.is_last_move(count))
+        .collect();
+    assert_eq!(saving, [50]);
+}
+
+#[test]
 fn the_open_windows_go_front_first_as_they_open_and_gain_focus_and_drop_out_as_they_close() {
     let mut placements = Placements::default();
     let mut windows = ProjectsByWindow::default();

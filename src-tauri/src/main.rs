@@ -109,6 +109,7 @@ fn main() {
         // A quit drops herdr-core's connection, which detaches the shells.
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                tray::save_placements(app);
                 stop_children(app)
             }
         });

@@ -175,10 +175,13 @@ pub struct Placement {
 }
 
 /// Where project windows were, so a project's new window opens where its last one was. Kept in the app data dir,
-/// written on every move and resize, with the open windows (`OpenWindows`) beside it.
+/// written once moves and resizes go quiet and on exit, with the open windows (`OpenWindows`) beside it.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Placements {
     by_project: HashMap<String, Placement>,
+    /// Counts the moves and resizes: a delayed save runs only if no later one came.
+    #[serde(skip)]
+    moves_counted: u64,
     /// Open windows by label, from their moves and resizes.
     #[serde(skip)]
     by_window: HashMap<String, Placement>,
@@ -246,6 +249,15 @@ impl Placements {
             focused: self.project_window_focused,
             front_first: front_first.collect(),
         }
+    }
+
+    fn count_move(&mut self) -> u64 {
+        self.moves_counted += 1;
+        self.moves_counted
+    }
+
+    fn is_last_move(&self, count: u64) -> bool {
+        self.moves_counted == count
     }
 
     fn focus_changed(&mut self, label: &str, focused: bool) {
@@ -327,7 +339,29 @@ pub fn remember_place(window: &tauri::Window) {
     if let Some(placement) = placement {
         placements.record(label, placement)
     }
-    placements.save(window.app_handle());
+    let count = placements.count_move();
+    let app = window.app_handle().clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SAVE_QUIET_TIME).await;
+        save_if_latest(&app, count)
+    });
+}
+
+const SAVE_QUIET_TIME: Duration = Duration::from_millis(500);
+
+fn save_if_latest(app: &AppHandle, count: u64) {
+    let placements = app.state::<Mutex<Placements>>();
+    let placements = placements.lock().expect("placements lock");
+    if placements.is_last_move(count) {
+        placements.save(app)
+    }
+}
+
+/// Writes what the delayed saves haven't yet.
+pub fn save_placements(app: &AppHandle) {
+    if let Some(placements) = app.try_state::<Mutex<Placements>>() {
+        placements.lock().expect("placements lock").save(app)
+    }
 }
 
 /// A project window gained or lost focus: the open windows' order and focus follow.
