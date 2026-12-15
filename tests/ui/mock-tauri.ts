@@ -107,7 +107,17 @@ mockIPC(
   (cmd, payload) => {
     const args = JSON.parse(JSON.stringify(payload ?? {}));
     window.calls.push({ cmd, args });
-    if (["read_file", "missing_files", "write_file", "list_dir", "searched_folders", "set_searched"].includes(cmd))
+    if (
+      [
+        "read_file",
+        "missing_files",
+        "write_file",
+        "delete_file",
+        "list_dir",
+        "searched_folders",
+        "set_searched",
+      ].includes(cmd)
+    )
       checkProject(args.root);
     // Rust builds a call's pipeline (search_tests.rs, git_tests.rs check it); here it's the command and its values, a
     // true option by its name, a false one left out.

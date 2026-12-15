@@ -18,6 +18,11 @@ pub fn read(root: &Path, path: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(inside(root, path)?)
 }
 
+/// Removes a file for good: no trash, git keeps the tracked ones.
+pub fn delete(root: &Path, path: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(inside(root, path)?)
+}
+
 /// Overwrites an existing file; `inside` resolves only existing paths, so it never creates one. With `expected`, only
 /// while the file still holds it: a change made on disk since the editor read it is refused, not lost.
 pub fn write(root: &Path, path: &Path, text: &str, expected: Option<&str>) -> std::io::Result<()> {

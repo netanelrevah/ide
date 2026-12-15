@@ -6,9 +6,10 @@ import type { EditorSelection, Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { ask } from "../ask";
 import { toggled } from "../context/section";
 import { type At, Preview, setSearchMatches } from "../editor/editor";
-import { searched_folders, set_searched } from "../ipc/files";
+import { delete_file, searched_folders, set_searched } from "../ipc/files";
 import { kill, programs_on_path, write_terminal } from "../ipc/runner";
 import { type Options, read_search_command_line, searches } from "../ipc/search";
 import { commandKey, mac, platformKeys, useBinding } from "../keymap";
@@ -632,6 +633,15 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
         row={menuRow}
         onSearchFolder={searchFolder}
         onHistory={(historyPath) => writeToShell(`git log --follow -- ${quoted(historyPath)}`)}
+        onDelete={(deleted) =>
+          ask(
+            "Delete the file",
+            <>
+              Delete <code>{deleted}</code>?{" "}
+              {statuses.get(deleted) === "U" ? "It's untracked: nothing can bring it back." : "git can bring it back."}
+            </>,
+          ).then((yes) => (yes ? delete_file(cwd, deleted) : undefined))
+        }
         onTerminal={onNewShell}
       />
       <Bar

@@ -19,6 +19,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         files::searched_folders,
         files::set_searched,
         files::write_file,
+        files::delete_file,
         projects::pick_project,
         projects::open_project,
         projects::recent_projects,

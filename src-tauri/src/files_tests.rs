@@ -25,6 +25,20 @@ fn writes_inside_refuses_outside() {
 }
 
 #[test]
+fn deletes_files_inside_refuses_outside_and_folders() {
+    let root = std::env::temp_dir().join("ide-files-delete");
+    std::fs::create_dir_all(root.join("folder")).unwrap();
+    std::fs::write(root.join("a.txt"), "").unwrap();
+    delete(&root, Path::new("a.txt")).unwrap();
+    assert!(!root.join("a.txt").exists());
+    assert!(delete(&root, Path::new("folder")).is_err());
+    assert_eq!(
+        delete(&root, Path::new("../ide-files-write")).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
 fn writes_only_over_what_was_read() {
     let root = std::env::temp_dir().join("ide-files-expected");
     std::fs::create_dir_all(&root).unwrap();

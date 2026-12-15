@@ -1194,6 +1194,32 @@ test("Files colours rows by git status; a folder holding changes shows as modifi
   await expect(rows.nth(3)).not.toHaveAttribute("data-status");
 });
 
+test("a file row's menu deletes it once asked, saying when it's untracked; a folder's has no Delete", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    files: { [file]: "one\n", [`${alpha}/new.ts`]: "x\n", [`${alpha}/README.md`]: "# alpha\n" },
+    stdout: { [status]: ["## main", "?? new.ts"] },
+  });
+  const rows = searchRows(page);
+  const remove = page.getByRole("menuitem", { name: "Delete…" });
+  const question = page.getByRole("dialog");
+  await rows.filter({ hasText: "README.md" }).click({ button: "right" });
+  await remove.click();
+  await expect(question).toContainText("git can bring it back.");
+  await page.keyboard.press("Escape");
+  expect(await calls(page, "delete_file")).toEqual([]);
+  await rows.filter({ hasText: "new.ts" }).click({ button: "right" });
+  await remove.click();
+  await expect(question).toContainText("It's untracked: nothing can bring it back.");
+  await question.getByRole("button", { name: "Yes" }).click();
+  await expect.poll(() => calls(page, "delete_file")).toEqual([{ root: alpha, path: "new.ts" }]);
+  await rows.first().click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Copy name" })).toBeVisible();
+  await expect(remove).toHaveCount(0);
+});
+
 test("an ignored folder's toggle has the search look into it: it and what it holds lose the dimming", async ({
   page,
 }) => {
