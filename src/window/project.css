@@ -673,6 +673,10 @@
 }
 .editor {
   min-height: 0;
+  /* editor.tsx's split diff: two editors side by side, the pane's height */
+  > .cm-mergeView {
+    height: 100%;
+  }
 }
 .pane-header {
   flex: none;

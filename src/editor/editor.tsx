@@ -12,7 +12,7 @@ import {
   syntaxTree,
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { unifiedMergeView } from "@codemirror/merge";
+import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import {
   Compartment,
   countColumn,
@@ -585,30 +585,33 @@ export function Editor({
        has bars) diffs against nothing: all added. */
     const diff = new Compartment();
     let diffShown = false;
-    const toggleDiff = (kind: ChangeKind): void => {
-      if (diffShown) {
-        diffShown = false;
-        view.dispatch({ effects: diff.reconfigure([]) });
-        return;
-      }
+    const hideDiff = () => {
+      diffShown = false;
+      view.dispatch({ effects: diff.reconfigure([]) });
+    };
+    const readOriginal = (kind: ChangeKind) => {
       const show = kind === "branch" ? call_git_show_base : call_git_show_head;
-      git(cwd, show(path.slice(cwd.length + 1).replaceAll("\\", "/")))
+      return git(cwd, show(path.slice(cwd.length + 1).replaceAll("\\", "/")))
         .catch((): string[] => [])
         .then((lines) => {
-          if (destroyed) return;
           const original = view.state.doc.line(view.state.doc.lines).length ? lines : [...lines, ""];
-          diffShown = true;
-          view.dispatch({
-            effects: diff.reconfigure(
-              unifiedMergeView({
-                original: Text.of(original.length ? original : [""]),
-                gutter: false,
-                mergeControls: false,
-                allowInlineDiffs: true,
-              }),
-            ),
-          });
+          return Text.of(original.length ? original : [""]);
         });
+    };
+    const toggleDiff = (kind: ChangeKind): void => {
+      if (diffShown) {
+        hideDiff();
+        return;
+      }
+      readOriginal(kind).then((original) => {
+        if (destroyed || split) return;
+        diffShown = true;
+        view.dispatch({
+          effects: diff.reconfigure(
+            unifiedMergeView({ original, gutter: false, mergeControls: false, allowInlineDiffs: true }),
+          ),
+        });
+      });
     };
     const savedText = () => saved.sliceString(0, undefined, view.state.lineBreak);
     /* A save sends what the editor last read or saved, so one over a change made on disk since is refused; then
@@ -666,6 +669,79 @@ export function Editor({
         () => destroyed || view.state.doc !== asked || onGone?.(),
       );
     });
+    const saveKeys = keymap.of([{ key: "Mod-s", run: () => save(view, refused), preventDefault: true }]);
+    /* A double click on a changed line's number opens the whole file against its bar's revision (@codemirror/merge's
+       side by side view, the old text read-only) in place of the editor, which stays underneath and takes the new
+       side's edits, saves and caret. The card widens to hold two 120-column sides; where the pane's row can't, the
+       press's unified diff stays. Esc, or a double click on a number, closes it. */
+    let split: MergeView | undefined;
+    const parent = host.current!;
+    const card = parent.closest<HTMLElement>(".editing");
+    const closeSplit = () => {
+      if (!split) return false;
+      const { selection } = split.b.state;
+      split.destroy();
+      split = undefined;
+      card!.style.width = "";
+      view.dom.style.display = "";
+      view.dispatch({ selection, effects: EditorView.scrollIntoView(selection.main.head, { y: "nearest" }) });
+      view.focus();
+      return true;
+    };
+    const openSplit = (kind: ChangeKind) => {
+      const needed = 2 * (120 * view.defaultCharacterWidth + 40);
+      if (split || !card || card.parentElement!.clientWidth < needed + 40) return;
+      Promise.all([readOriginal(kind), loadLanguage(path)]).then(([original, support]) => {
+        if (destroyed || split) return;
+        if (diffShown) hideDiff();
+        card.style.width = `${needed}px`;
+        view.dom.style.display = "none";
+        const sides = [
+          support ?? [],
+          lineNumbers({ domEventHandlers: { dblclick: closeSplit } }),
+          keymap.of([{ key: "Escape", run: closeSplit }]),
+        ];
+        split = new MergeView({
+          parent,
+          a: {
+            doc: original,
+            extensions: [
+              EditorState.readOnly.of(true),
+              theme,
+              syntaxHighlighting(highlightStyle),
+              EditorView.lineWrapping,
+              sides,
+            ],
+          },
+          b: {
+            doc: view.state.doc,
+            selection: view.state.selection,
+            extensions: [
+              sides,
+              extensions,
+              saveKeys,
+              EditorView.updateListener.of((update) => {
+                if (update.docChanged) view.dispatch({ changes: update.changes });
+              }),
+              EditorView.domEventHandlers({
+                blur: () => {
+                  save(view);
+                },
+              }),
+            ],
+          },
+        });
+        split.b.focus();
+      });
+    };
+    let pressedBar: ChangeKind | undefined;
+    const barKind = (event: Event): ChangeKind | undefined => {
+      const bar =
+        event instanceof MouseEvent && event.button === 0 && event.target instanceof Element
+          ? event.target.closest(".cm-changed")
+          : null;
+      return bar?.classList.contains("cm-changed-branch") ? "branch" : bar ? "local" : undefined;
+    };
     const config = {
       extensions: [
         extensions,
@@ -673,16 +749,20 @@ export function Editor({
         minimapMode.of(minimapShown.of(minimap)),
         language.of([]),
         diff.of([]),
-        keymap.of([{ key: "Mod-s", run: (view) => save(view, refused), preventDefault: true }]),
+        saveKeys,
         lineNumbers({
           domEventHandlers: {
+            // The second press opens the split: the first press's unified diff moves the lines under the pointer, so
+            // the gutter gets no dblclick and the second press lands on another line.
             mousedown: (_view, _line, event) => {
-              const bar =
-                event instanceof MouseEvent && event.button === 0 && event.target instanceof Element
-                  ? event.target.closest(".cm-changed")
-                  : null;
-              if (bar) toggleDiff(bar.classList.contains("cm-changed-branch") ? "branch" : "local");
-              return !!bar;
+              const presses = event instanceof MouseEvent ? event.detail : 1;
+              if (presses === 2 && pressedBar) {
+                openSplit(pressedBar);
+                return true;
+              }
+              pressedBar = barKind(event);
+              if (pressedBar && presses === 1) toggleDiff(pressedBar);
+              return !!pressedBar;
             },
           },
         }),
@@ -731,6 +811,7 @@ export function Editor({
     return () => {
       destroyed = true;
       stopRefreshing();
+      closeSplit();
       save(view);
       if (live) liveEditors.delete(path);
       onView?.();

@@ -664,6 +664,45 @@ test("local bars (HEAD → worktree) and branch bars (base → HEAD) differ; eac
   await expect(deleted).toHaveCount(0);
 });
 
+const splitScenario = {
+  projects: [alpha],
+  files: { [file]: "one\ntwo!\nthree\n" },
+  stdout: {
+    [`call_git_diff_head ${file}`]: ["@@ -2 +2 @@", "-tw0", "+two!"],
+    "call_git_show_head src/main.ts": ["one", "tw0", "three"],
+  },
+};
+
+test("a double click on a local bar opens the file side by side against HEAD, read-only on the old side; Esc closes it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2100, height: 1080 });
+  await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
+  const changed = page.locator(".cm-lineNumbers .cm-changed-local");
+  await expect(changed).toHaveText(["2"]);
+  await page.locator(".cm-line").nth(2).click();
+  await changed.dblclick();
+  const [old, current] = [page.locator(".cm-merge-a .cm-line"), page.locator(".cm-merge-b .cm-line")];
+  await expect(old).toHaveText(["one", "tw0", "three", ""]);
+  await expect(current).toHaveText(["one", "two!", "three", ""]);
+  await expect(page.locator(".cm-merge-a .cm-content")).toHaveAttribute("aria-readonly", "true");
+  await current.nth(2).click();
+  await page.keyboard.type("!");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cm-mergeView")).toHaveCount(0);
+  await expect(page.locator(".cm-line")).toHaveText(["one", "two!", "three!", ""]);
+  await page.keyboard.type("?");
+  await expect(page.locator(".cm-line").nth(2)).toHaveText("three!?");
+});
+
+test("a narrow window keeps the unified diff on a double click", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
+  await expect(page.locator(".cm-deletedText")).toHaveText("0");
+  await expect(page.locator(".cm-mergeView")).toHaveCount(0);
+});
+
 test("a file git doesn't track has no change bars, edited lines neither", async ({ page }) => {
   await launch(
     page,
