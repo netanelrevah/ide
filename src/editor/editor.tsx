@@ -564,19 +564,20 @@ export function Editor({
     let saved: Text;
     let destroyed = false;
     const language = new Compartment();
-    // The edits made since each change-bar question was asked: git's answer is about the doc it was asked for.
-    const editsSinceAsked = new Set<{ changes: ChangeSet }>();
+    // The edits made since git was last asked for the change bars: its answer is about the doc it was asked for. An
+    // answer to an earlier question is dropped.
+    let sinceAsked: { changes: ChangeSet } | undefined;
     const showChangeBars = () => {
       const asked = view.state.doc;
       if (asked.eq(saved)) {
         const since = { changes: ChangeSet.empty(asked.length) };
-        editsSinceAsked.add(since);
+        sinceAsked = since;
         git(cwd, call_git_ls_files(path))
           .then(() => Promise.all([git(cwd, call_git_diff_base(path)), git(cwd, call_git_diff_head(path))] as const))
           .then(([branchDiff, localDiff]) => changeBarLines(branchDiff, localDiff))
           .then(
             (bars) => {
-              if (destroyed) return;
+              if (destroyed || sinceAsked !== since) return;
               const { doc } = view.state;
               const edited = editedLineStartsOf(since.changes, doc);
               const gitRanges = Object.entries(bars).flatMap(([kind, lines]) =>
@@ -597,9 +598,8 @@ export function Editor({
                 ),
               });
             },
-            () => destroyed || view.dispatch({ effects: setChangeBars.of(null) }),
-          )
-          .finally(() => editsSinceAsked.delete(since));
+            () => destroyed || sinceAsked !== since || view.dispatch({ effects: setChangeBars.of(null) }),
+          );
       }
     };
     /* Pressing a changed line's number toggles the diff of its bar's kind, against the branch's base for a branch
@@ -796,8 +796,7 @@ export function Editor({
           // The split's new side holds a copy of the doc: a change that didn't come from it closes the split.
           if (split && update.docChanged && !update.transactions.some((t) => t.annotation(forwarded)))
             queueMicrotask(closeSplit);
-          if (update.docChanged)
-            for (const since of editsSinceAsked) since.changes = since.changes.compose(update.changes);
+          if (sinceAsked && update.docChanged) sinceAsked.changes = sinceAsked.changes.compose(update.changes);
           if (refused && update.docChanged && update.state.doc.eq(saved)) reload();
           if (!update.selectionSet) return;
           rememberPosition();
