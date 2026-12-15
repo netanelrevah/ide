@@ -148,7 +148,10 @@ fn a_switch_never_reads_the_branch_as_an_option_and_a_push_forces_only_with_a_le
     assert_eq!(arguments(build_push_pipeline(false)), ["push"]);
     assert_eq!(arguments(build_push_pipeline(true)), ["push", "--force-with-lease"]);
     assert!(arguments(build_branch_list_pipeline(false))[1].starts_with("--format="));
-    assert_eq!(arguments(build_branch_list_pipeline(true))[..2], ["branch", "--remotes"]);
+    assert_eq!(
+        arguments(build_branch_list_pipeline(true))[..2],
+        ["branch", "--remotes"]
+    );
 }
 
 #[test]
