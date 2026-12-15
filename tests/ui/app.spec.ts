@@ -289,6 +289,36 @@ test("the settings page registers the editor tools with Claude Code", async ({ p
   await expect(page.getByRole("button", { name: "Claude Code has the editor tools" })).toBeDisabled();
 });
 
+test("the settings page saves a project's language server: off, its command, environment and JSON settings", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], listed: [] });
+  await openSettings(page);
+  const go = page.getByRole("group", { name: "go" });
+  await go.getByRole("checkbox", { name: "go server on" }).uncheck();
+  await go.getByRole("textbox", { name: /^Command/ }).fill("gopls\n-remote=auto");
+  await go.getByRole("textbox", { name: /^Environment/ }).fill("GOWORK=off\nGOFLAGS=-mod=mod");
+  await go.getByRole("textbox", { name: /^Settings/ }).fill('{"diagnosticsDelay": "5s"}');
+  await go.getByRole("button", { name: "Save go server settings" }).click();
+  await expect(go.getByRole("status")).toHaveText("Saved: restart the server to apply");
+  expect(await calls(page, "set_language_server_settings")).toEqual([
+    {
+      project: alpha,
+      language: "go",
+      settings: {
+        disabled: true,
+        command: ["gopls", "-remote=auto"],
+        environment: { GOWORK: "off", GOFLAGS: "-mod=mod" },
+        options: { diagnosticsDelay: "5s" },
+      },
+    },
+  ]);
+  await go.getByRole("textbox", { name: /^Settings/ }).fill("{");
+  await go.getByRole("button", { name: "Save go server settings" }).click();
+  await expect(go.getByRole("status")).toContainText("JSON");
+  expect(await calls(page, "set_language_server_settings")).toHaveLength(1);
+});
+
 test("a reopened window selects the project that was current last", async ({ page }) => {
   await launch(page, { projects: [alpha, beta, gamma] });
   await tab(page, "beta").click();
@@ -1595,6 +1625,38 @@ test("a Python file starts its language server: its diagnostic underlined, its s
   await expect.poll(() => calls(page, "stop_language_server")).toEqual([{ id: 1 }]);
   await expect.poll(async () => (await calls(page, "start_language_server")).length).toBe(2);
   await expect(state).toHaveText("python server: ready");
+});
+
+test("a language server that is off for the project does not start, the status line says so", async ({ page }) => {
+  const settings = { disabled: true, command: [], environment: {}, options: null };
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [pythonFile]: "main = 1\n" },
+      languageServerSettings: { [`${alpha}:python`]: settings },
+    },
+    { [`last-file:${alpha}`]: pythonFile },
+  );
+  await expect(page.locator(".panes:not([inert]) .status-line .language-server")).toHaveText("python server: off");
+  expect(await calls(page, "start_language_server")).toEqual([]);
+});
+
+test("the project's language server settings reach the server unchanged as initializationOptions", async ({ page }) => {
+  const goFile = `${alpha}/main.go`;
+  const options = { directoryFilters: ["-**/vendor"], diagnosticsDelay: "2s" };
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [goFile]: "package main\n" },
+      languageServerSettings: { [`${alpha}:go`]: { disabled: false, command: [], environment: {}, options } },
+    },
+    { [`last-file:${alpha}`]: goFile },
+  );
+  await expect(page.locator(".panes:not([inert]) .status-line .language-server")).toHaveText("go server: ready");
+  const sent = (await calls(page, "write_language_server")).map((c) => JSON.parse(c.message as string));
+  expect(sent.find((message) => message.method === "initialize").params.initializationOptions).toEqual(options);
 });
 
 test("an exited language server shows Restart in the status line, and the next file in its language starts it again", async ({

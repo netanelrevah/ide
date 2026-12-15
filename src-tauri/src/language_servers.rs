@@ -1,6 +1,7 @@
 use crate::runner::{fresh_environment, on_path, spawn};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 use std::process::{Child, Stdio};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -38,6 +39,61 @@ pub fn server_command(language: &str) -> Option<ServerCommand> {
         _ => return None,
     };
     Some(ServerCommand { argv, install })
+}
+
+/// A project's settings for one language's server, kept in the app data folder (`language-servers.json`, project →
+/// language → settings). An empty `command` or no `options` mean the defaults.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub disabled: bool,
+    pub command: Vec<String>,
+    pub environment: HashMap<String, String>,
+    /// Sent unchanged as `initializationOptions`.
+    pub options: Option<serde_json::Value>,
+}
+
+impl Settings {
+    /// gopls on a huge monorepo needs its work cut down; the others have no defaults.
+    pub fn with_defaults(mut self, language: &str) -> Settings {
+        if self.command.is_empty() {
+            self.command = server_command(language)
+                .map(|command| command.argv.iter().map(|a| a.to_string()).collect())
+                .unwrap_or_default();
+        }
+        if self.options.is_none() && language == "go" {
+            self.options = Some(serde_json::json!({
+                "directoryFilters": ["-**/node_modules", "-**/vendor"],
+                "diagnosticsDelay": "2s",
+            }));
+        }
+        self
+    }
+
+    fn read_all(file: &Path) -> HashMap<String, HashMap<String, Settings>> {
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn load(file: &Path, project: &str, language: &str) -> Settings {
+        Settings::read_all(file)
+            .remove(project)
+            .and_then(|mut languages| languages.remove(language))
+            .unwrap_or_default()
+    }
+
+    pub fn save(self, file: &Path, project: &str, language: &str) -> Result<(), String> {
+        server_command(language).ok_or_else(|| format!("no language server for {language}"))?;
+        let mut all = Settings::read_all(file);
+        all.entry(project.into()).or_default().insert(language.into(), self);
+        let write = || -> std::io::Result<()> {
+            std::fs::create_dir_all(file.parent().expect("file in app data dir"))?;
+            std::fs::write(file, serde_json::to_string_pretty(&all)?)
+        };
+        write().map_err(|e| e.to_string())
+    }
 }
 
 pub fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
@@ -79,14 +135,32 @@ impl LanguageServers {
         project: &str,
         checkout: &str,
         language: &str,
+        settings: Settings,
         send: impl Fn(Event) + Send + 'static,
     ) -> Result<u32, String> {
         let command = server_command(language).ok_or_else(|| format!("no language server for {language}"))?;
-        if !on_path(command.argv[0]) {
-            return Err(format!("{} is not on PATH: {}", command.argv[0], command.install));
+        let Settings {
+            disabled,
+            command: argv,
+            environment,
+            ..
+        } = settings.with_defaults(language);
+        if disabled {
+            return Err(format!("the {language} server is off for this project"));
         }
-        let argv: Vec<String> = command.argv.iter().map(|a| a.to_string()).collect();
-        let mut child = spawn(&argv, checkout, &fresh_environment(), &HashMap::new(), Stdio::piped())
+        if !on_path(&argv[0]) {
+            let default = argv == command.argv;
+            return Err(format!(
+                "{} is not on PATH{}",
+                argv[0],
+                if default {
+                    format!(": {}", command.install)
+                } else {
+                    String::new()
+                }
+            ));
+        }
+        let mut child = spawn(&argv, checkout, &fresh_environment(), &environment, Stdio::piped())
             .map_err(|e| format!("{argv:?}: {e}"))?;
         let id = child.id();
         let (mut stdin, stdout, stderr) = (

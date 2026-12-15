@@ -49,9 +49,53 @@ fn a_frame_cut_short_is_an_error() {
 #[test]
 fn an_unknown_language_has_no_server() {
     let error = LanguageServers::default()
-        .start("w", ".", ".", "cobol", |_| {})
+        .start("w", ".", ".", "cobol", Settings::default(), |_| {})
         .unwrap_err();
     assert_eq!(error, "no language server for cobol");
+}
+
+#[test]
+fn a_server_that_is_off_does_not_start() {
+    let settings = Settings {
+        disabled: true,
+        ..Settings::default()
+    };
+    let error = LanguageServers::default()
+        .start("w", ".", ".", "go", settings, |_| {})
+        .unwrap_err();
+    assert_eq!(error, "the go server is off for this project");
+}
+
+#[test]
+fn gopls_gets_defaults_until_the_user_sets_something() {
+    let defaults = Settings::default().with_defaults("go");
+    assert_eq!(defaults.command, ["gopls"]);
+    assert_eq!(defaults.options.unwrap()["diagnosticsDelay"], "2s");
+    let set = Settings {
+        command: vec!["gopls".into(), "-remote=auto".into()],
+        options: Some(serde_json::json!({})),
+        ..Settings::default()
+    };
+    assert_eq!(set.clone().with_defaults("go"), set);
+    assert_eq!(Settings::default().with_defaults("rust").options, None);
+}
+
+#[test]
+fn settings_are_kept_per_project_and_language() {
+    let file = std::env::temp_dir()
+        .join("ide-language-servers-settings")
+        .join("language-servers.json");
+    let _ = std::fs::remove_file(&file);
+    let settings = Settings {
+        environment: HashMap::from([("GOWORK".into(), "off".into())]),
+        options: Some(serde_json::json!({"expandWorkspaceToModule": false})),
+        ..Settings::default()
+    };
+    settings.clone().save(&file, "/work/big", "go").unwrap();
+    assert_eq!(Settings::load(&file, "/work/big", "go"), settings);
+    assert_eq!(Settings::load(&file, "/work/big", "rust"), Settings::default());
+    assert_eq!(Settings::load(&file, "/work/other", "go"), Settings::default());
+    assert!(settings.save(&file, "/work/big", "cobol").is_err());
 }
 
 #[test]
@@ -62,7 +106,9 @@ fn ty_answers_initialize() {
     let servers = LanguageServers::default();
     let (tx, rx) = channel();
     let id = servers
-        .start("w", ".", ".", "python", move |e| tx.send(e).unwrap())
+        .start("w", ".", ".", "python", Settings::default(), move |e| {
+            tx.send(e).unwrap()
+        })
         .unwrap();
     let initialize = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}}"#;
     servers.write(id, initialize.into()).unwrap();

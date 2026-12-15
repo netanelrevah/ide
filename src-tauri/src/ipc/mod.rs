@@ -78,6 +78,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         git::open_checkout,
         watcher::watch,
         watcher::unwatch,
+        language_servers::language_server_settings,
+        language_servers::set_language_server_settings,
         language_servers::start_language_server,
         language_servers::write_language_server,
         language_servers::language_server_stderr,

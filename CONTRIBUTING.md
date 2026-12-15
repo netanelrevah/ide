@@ -55,7 +55,8 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
   shell-icon.tsx      A shell's tab icon (Devicon plain, Simple Icons, drawn cmd, ">_"), a tech's icon
   ipc/                Typed `invoke` wrappers, one file per src-tauri/src/ipc module
   panel/              Tray panel: Projects (recents, search, open) | Terminals (every IDE shell: Show, Kill; restart, update the core);
-                      settings.tsx: its Settings page (update lane and folder, Claude Code registration)
+                      settings.tsx: its Settings page (update lane and folder, Claude Code registration);
+                      language-server-settings.tsx: its per-project language servers (on / off, command, environment, JSON)
   window/             Project window: topbar.tsx (project tabs, "+", own buttons, drag strip), project.css (layout, panes)
   context/            Context's utility tabs (context.tsx): git-section.tsx, branches-section.tsx (switch, push), and
                       section.tsx (the rows it shares with the search tree); watches its project (ipc/watcher.ts);
@@ -86,7 +87,8 @@ src-tauri/            Rust shell
                       (the registry's over the IDE's, as new terminals get), so installs show without a restart
   src/language_servers.rs  Language servers (ty, rust-analyzer, gopls): spawned per checkout and language,
                       Content-Length frames relayed both ways, the last stderr lines kept; stopped with their tab,
-                      window and the app
+                      window and the app; a project's settings per language (off, command, environment,
+                      `initializationOptions`) are kept in the app data folder's `language-servers.json`, read at each start
   src/search.rs       The search's pipelines, built here and never from the webview: only these programs and
                       flags, the user's text always one option's value
   src/git.rs          Git's runs, one per operation the IDE uses, built here: paths after `--`, no optional locks

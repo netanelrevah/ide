@@ -1,8 +1,9 @@
 /* The tray panel's Settings page: the update lane, the config.toml updates folder (read-only), the editor tools'
-   registration with Claude Code. */
+   registration with Claude Code, the language servers' settings per project. */
 import { useEffect, useState } from "preact/hooks";
 import { agent_registered, register_agent } from "../ipc/mcp";
 import { type Lane, lanes, set_update_lane, update_folder, update_lane } from "../ipc/updater";
+import { LanguageServerSettings } from "./language-server-settings";
 
 const agentRegistered = "Claude Code has the editor tools",
   addingAgent = "Adding the editor tools…";
@@ -56,6 +57,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
       >
         {agent ?? "Add the editor tools to Claude Code"}
       </button>
+      <LanguageServerSettings />
     </section>
   );
 }

@@ -1,10 +1,36 @@
-use crate::language_servers::{Event, LanguageServers};
+use crate::language_servers::{Event, LanguageServers, Settings};
 use crate::tray;
+use std::path::PathBuf;
 use tauri::ipc::Channel;
-use tauri::{State, Window};
+use tauri::{AppHandle, State, Window};
+
+const SETTINGS_FILE: &str = "language-servers.json";
+
+fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+    tray::app_data_file(app, SETTINGS_FILE).map_err(|e| e.to_string())
+}
+
+/// The project's settings for the language's server, the defaults filled in. The tray's settings page names the project
+/// (any it lists), so no window check; starting a server does check.
+#[tauri::command(async)]
+pub fn language_server_settings(app: AppHandle, project: String, language: String) -> Result<Settings, String> {
+    Ok(Settings::load(&settings_file(&app)?, &project, &language).with_defaults(&language))
+}
 
 #[tauri::command(async)]
+pub fn set_language_server_settings(
+    app: AppHandle,
+    project: String,
+    language: String,
+    settings: Settings,
+) -> Result<(), String> {
+    settings.save(&settings_file(&app)?, &project, &language)
+}
+
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub fn start_language_server(
+    app: AppHandle,
     window: Window,
     windows: State<tray::Windows>,
     servers: State<LanguageServers>,
@@ -15,7 +41,8 @@ pub fn start_language_server(
 ) -> Result<u32, String> {
     windows.check_project(window.label(), &cwd)?;
     windows.check_project(window.label(), &checkout)?;
-    servers.start(window.label(), &cwd, &checkout, &language, move |e| {
+    let settings = Settings::load(&settings_file(&app)?, &cwd, &language);
+    servers.start(window.label(), &cwd, &checkout, &language, settings, move |e| {
         let _ = events.send(e);
     })
 }

@@ -5,7 +5,7 @@ import type { Channel } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { uriOf } from "../../src/editor/file-uri";
-import type { LanguageServerEvent } from "../../src/ipc/language-servers";
+import type { LanguageServerEvent, LanguageServerSettings } from "../../src/ipc/language-servers";
 import type { Project } from "../../src/ipc/projects";
 import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
 
@@ -19,13 +19,15 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     what detect_project finds in every project (none when unset); `notOnPath`: programs programs_on_path leaves out;
     `languageServer`: the mocked server's stderr lines and its definition's place (a file and 0-based line, character);
     it answers initialize and publishes one error on every opened file's first word; `exitsFirst`: the first server
-    started exits with 2 before it answers; `updateFolder`: config.toml's `[updates] folder` (none when unset). */
+    started exits with 2 before it answers; `languageServerSettings`: "project:language" → what Rust holds for it
+    (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset). */
 export type Scenario = {
   languageServer?: {
     stderr?: string[];
     definition?: { path: string; line: number; character: number };
     exitsFirst?: boolean;
   };
+  languageServerSettings?: Record<string, LanguageServerSettings>;
   projects: string[];
   detected?: Project;
   files?: Record<string, string>;
@@ -67,6 +69,7 @@ const {
   listed,
   notOnPath = [],
   languageServer = {},
+  languageServerSettings = {},
   updateFolder,
 } = window.scenario;
 window.calls = [];
@@ -88,6 +91,7 @@ function emitOutput(key: string, payload: unknown) {
   events.onmessage([{ kind: "exit", code: key in stderr ? 128 : 0 }]);
 }
 const languageServers: Channel<LanguageServerEvent>[] = [];
+const savedLanguageServerSettings: Record<string, LanguageServerSettings> = { ...languageServerSettings };
 type LanguageServerMessage = { id?: number; method?: string; params?: { textDocument?: { uri: string } } };
 function answerLanguageServer(events: Channel<LanguageServerEvent>, { id, method, params }: LanguageServerMessage) {
   const send = (body: object) =>
@@ -155,6 +159,19 @@ mockIPC(
         if (languageServer.exitsFirst && id === 1) setTimeout(() => events.onmessage({ kind: "exit", code: 2 }), 50);
         return id;
       }
+      // As Rust: the defaults where nothing was saved (gopls's directory filters are Rust's own, tested there).
+      case "language_server_settings":
+        return (
+          savedLanguageServerSettings[`${args.project}:${args.language}`] ?? {
+            disabled: false,
+            command: [],
+            environment: {},
+            options: null,
+          }
+        );
+      case "set_language_server_settings":
+        savedLanguageServerSettings[`${args.project}:${args.language}`] = args.settings;
+        return;
       case "write_language_server":
         return answerLanguageServer(languageServers[args.id - 1]!, JSON.parse(args.message));
       case "language_server_stderr":
