@@ -2,7 +2,7 @@
    editor's text; the others run real tools and show the command line they run, so they teach them. While it searches,
    the pane is a preview (the editor itself for In file) over the results' tree over the bar; Enter opens, Esc cancels
    back to the open file as it was. A mode whose programs aren't on PATH shows what to install instead. */
-import type { EditorSelection, Text } from "@codemirror/state";
+import { Compartment, type EditorSelection, StateEffect, type Text } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -112,6 +112,8 @@ const programs = modes.flatMap((mode) => Object.keys(mode.tool?.install ?? {}));
 const missingPrograms = (tool?: Tool, onPath?: string[]) =>
   tool && onPath ? Object.keys(tool.install).filter((program) => !onPath.includes(program)) : [];
 const RESULTS_KEPT = 200;
+/** The listener Search puts on the open view to see its document change. */
+const docListener = new Compartment();
 const optionButtons: [keyof Options, string, string, string][] = [
   ["matchCase", "Aa", "Match case", "C"],
   ["wholeWord", "W", "Whole word", "W"],
@@ -394,11 +396,25 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
   const run = useRun(cwd, mode.tool ?? filesTool, options, folder, ready && mode.tool ? query : undefined);
   const command = edited?.line ?? (run.pipeline && commandLine(run.pipeline));
   const relative = (absolute: string) => absolute.slice(cwd.length + 1).replaceAll("\\", "/");
+  // The open file's text, so In file's matches follow an edit made under the bar (a reload from disk).
+  const [doc, setDoc] = useState<Text>();
+  useEffect(() => {
+    setDoc(view?.state.doc);
+    if (!view) return;
+    const listener = EditorView.updateListener.of((update) => update.docChanged && setDoc(update.state.doc));
+    view.dispatch({
+      effects: docListener.get(view.state)
+        ? docListener.reconfigure(listener)
+        : StateEffect.appendConfig.of(docListener.of(listener)),
+    });
+    // A destroyed view takes a dispatch quietly (it only updates its state).
+    return () => view.dispatch({ effects: docListener.reconfigure([]) });
+  }, [view]);
   const found = useMemo(() => {
     if (!inFile || !view) return { ranges: [], results: [] };
     const ranges = findMatches(view.state.doc, query, options);
     return { ranges, results: ranges.map((range) => resultOf(view.state.doc, relative(path), range)) };
-  }, [inFile, view, query, options]);
+  }, [inFile, view, doc, query, options]);
   const results = inFile ? found.results : run.results;
 
   const start = () => {
