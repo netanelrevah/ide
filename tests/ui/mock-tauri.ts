@@ -81,11 +81,11 @@ function checkProject(root: string) {
   if (!open.has(root)) throw `${root}: not a project of this window`;
 }
 function emitOutput(key: string, payload: unknown) {
-  const { events } = payload as { events: Channel<Event> };
-  for (const line of progress[key] ?? []) events.onmessage({ kind: "progress", line });
-  for (const line of stdout[key] ?? []) events.onmessage({ kind: "stdout", line });
-  for (const line of stderr[key] ?? []) events.onmessage({ kind: "stderr", line });
-  events.onmessage({ kind: "exit", code: key in stderr ? 128 : 0 });
+  const { events } = payload as { events: Channel<Event[]> };
+  const lines = (kind: "progress" | "stdout" | "stderr", from: Record<string, string[]>) =>
+    (from[key] ?? []).map((line) => ({ kind, line }));
+  events.onmessage([...lines("progress", progress), ...lines("stdout", stdout), ...lines("stderr", stderr)]);
+  events.onmessage([{ kind: "exit", code: key in stderr ? 128 : 0 }]);
 }
 const languageServers: Channel<LanguageServerEvent>[] = [];
 type LanguageServerMessage = { id?: number; method?: string; params?: { textDocument?: { uri: string } } };

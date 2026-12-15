@@ -7,8 +7,15 @@ fn command(argv: &[&str]) -> Vec<String> {
 }
 
 fn run(runs: &Runs, pipeline: &[Vec<String>]) -> (u32, Receiver<Event>) {
+    run_with(runs, pipeline, HashMap::new())
+}
+
+fn run_with(runs: &Runs, pipeline: &[Vec<String>], env: HashMap<String, String>) -> (u32, Receiver<Event>) {
     let (tx, rx) = channel();
-    let id = start(runs, pipeline, ".", HashMap::new(), move |e| tx.send(e).unwrap()).unwrap();
+    let id = start(runs, pipeline, ".", env, move |batch| {
+        batch.into_iter().for_each(|e| tx.send(e).unwrap())
+    })
+    .unwrap();
     (id, rx)
 }
 
@@ -41,27 +48,33 @@ fn streams_output_then_exit() {
 }
 
 #[test]
-fn a_lone_carriage_return_sends_progress_and_a_crlf_is_one_line() {
+fn a_lone_carriage_return_sends_progress_and_a_crlf_is_one_line_a_batch_per_read() {
     let (tx, rx) = channel();
     // One read each: "é" is split across the first two, and the last CRLF across the last two.
     let pipe = std::io::Cursor::new(b"\xc3".to_vec())
         .chain(std::io::Cursor::new(b"\xa9 1%\r2%\r\nlast\n\nsplit\r".to_vec()))
         .chain(std::io::Cursor::new(b"\nend".to_vec()));
-    stream(pipe, move |e| tx.send(e).unwrap(), |line| Event::Stdout { line })
-        .join()
-        .unwrap();
+    stream(
+        pipe,
+        move |batch| tx.send(batch).unwrap(),
+        |line| Event::Stdout { line },
+    )
+    .join()
+    .unwrap();
     let progress = |line: &str| Event::Progress { line: line.into() };
     let stdout = |line: &str| Event::Stdout { line: line.into() };
     assert_eq!(
         rx.iter().collect::<Vec<_>>(),
         [
-            progress("é 1%"),
-            stdout("2%"),
-            stdout("last"),
-            stdout(""),
-            progress("split"),
-            stdout("split"),
-            stdout("end")
+            vec![
+                progress("é 1%"),
+                stdout("2%"),
+                stdout("last"),
+                stdout(""),
+                progress("split")
+            ],
+            vec![stdout("split")],
+            vec![stdout("end")]
         ]
     );
 }
@@ -93,8 +106,7 @@ fn the_callers_env_wins_over_the_fresh_one() {
         command(&["/bin/sh", "-c", "echo $PATH"])
     };
     let env = HashMap::from([("PATH".to_string(), "no-such-folder".to_string())]);
-    let (tx, rx) = channel();
-    start(&Runs::default(), &[echo], ".", env, move |e| tx.send(e).unwrap()).unwrap();
+    let (_, rx) = run_with(&Runs::default(), &[echo], env);
     assert_eq!(
         rx.recv().unwrap(),
         Event::Stdout {

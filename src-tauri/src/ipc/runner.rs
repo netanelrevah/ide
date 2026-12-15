@@ -16,15 +16,15 @@ pub struct Started {
     pipeline: Vec<Vec<String>>,
 }
 
-/// Runs `pipeline` in `cwd`, which must be one of the calling window's projects. Output arrives on `events`, `Exit`
-/// last.
+/// Runs `pipeline` in `cwd`, which must be one of the calling window's projects. Output arrives on `events` in batches,
+/// `Exit` last.
 pub(super) fn start_in_project(
     window: &Window,
     windows: &tray::Windows,
     runs: &Runs,
     cwd: &str,
     pipeline: Vec<Vec<String>>,
-    events: Channel<Event>,
+    events: Channel<Vec<Event>>,
 ) -> Result<Started, String> {
     windows.check_project(window.label(), cwd)?;
     let id = start(runs, &pipeline, cwd, HashMap::new(), move |e| {
@@ -49,7 +49,7 @@ macro_rules! call_command {
             runs: tauri::State<crate::runner::Runs>,
             $cwd: String,
             $($argument: $type,)*
-            events: tauri::ipc::Channel<crate::runner::Event>,
+            events: tauri::ipc::Channel<Vec<crate::runner::Event>>,
         ) -> Result<super::runner::Started, String> {
             windows.check_project(window.label(), &$cwd)?;
             super::runner::start_in_project(&window, &windows, &runs, &$cwd, $pipeline, events)
