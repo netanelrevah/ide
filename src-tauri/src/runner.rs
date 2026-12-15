@@ -166,7 +166,8 @@ pub fn dump_environment() {
 
 /// A Dock- or Finder-started app gets launchd's bare environment, so Homebrew's git, rg, fd and the rest aren't on
 /// PATH: the login shell's environment becomes the process's own, for every child to inherit. Called first in `main`.
-/// A failing or hanging profile (5 s) leaves launchd's (herdr-core's way, its `platform/unix_login.rs`).
+/// Interactive too, as VS Code resolves it: zsh reads `.zshrc` only then, and installers (Claude Code's
+/// `~/.local/bin`) put PATH there. A failing or hanging profile (5 s) leaves launchd's.
 #[cfg(target_os = "macos")]
 pub fn adopt_login_environment() {
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
@@ -177,7 +178,7 @@ pub fn adopt_login_environment() {
         "printf '\\0IDE_ENVIRONMENT\\0'; \"$IDE_EXECUTABLE\" {DUMP_ENVIRONMENT}; printf '\\0IDE_ENVIRONMENT_END\\0'"
     );
     let Ok(mut child) = Command::new(shell)
-        .args(["-l", "-c", &script])
+        .args(["-i", "-l", "-c", &script])
         .env("IDE_EXECUTABLE", executable)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
