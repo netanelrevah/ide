@@ -274,10 +274,11 @@ function UtilityTabs({
   const closeExited = useRef(close);
   closeExited.current = close;
   // A program reporting its status (Claude Code, app "claude-code") gives the tab its icon while it runs, and its
-  // title its name (Claude's session name, after the state glyph it leads with); `named`: the sidebar's.
+  // title its name (Claude's session name, the state glyph it leads with, a spinner while working, dropped as it
+  // comes: each turn would render the pane again); `named`: the sidebar's.
   const shellTitle = (t: number) => {
     const app = statuses[t]?.app;
-    return app ? titles[t]?.replace(/^[^\p{L}\p{N}]\s+/u, "") || app : shell;
+    return app ? titles[t] || app : shell;
   };
   const shellTab = (t: number, named: boolean, onPick?: () => void) => {
     const app = statuses[t]?.app,
@@ -377,8 +378,13 @@ function UtilityTabs({
                   startIn={startIns[t]}
                   attach={ids[t]}
                   onId={(id) => setIds((all) => ({ ...all, [t]: id }))}
-                  onStatus={(status) => setStatuses((s) => ({ ...s, [t]: status }))}
-                  onTitle={(title) => setTitles((s) => ({ ...s, [t]: title }))}
+                  onStatus={(status) =>
+                    setStatuses((s) => (JSON.stringify(s[t]) === JSON.stringify(status) ? s : { ...s, [t]: status }))
+                  }
+                  onTitle={(title) => {
+                    const name = title.replace(/^[^\p{L}\p{N}]\s+/u, "");
+                    setTitles((s) => (s[t] === name ? s : { ...s, [t]: name }));
+                  }}
                   onExit={() => closeExited.current(t, true)}
                   focusOnOpen={t >= restored.length || t === focused}
                 />
