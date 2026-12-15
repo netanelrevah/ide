@@ -373,6 +373,14 @@ test("git outputs open at the last run and stay when focus leaves", async ({ pag
   await expect(page.getByRole("tab", { name: "git outputs" })).toBeVisible();
 });
 
+test("a progress bar in git outputs redraws one line in place", async ({ page }) => {
+  await launch(page, { projects: [alpha], progress: { [status]: ["Receiving 1%", "Receiving 50%"] } });
+  await page.setViewportSize({ width: 1600, height: 720 });
+  await showUtilityTab(page, "git");
+  await page.getByRole("button", { name: "Git outputs" }).click();
+  await expect(page.locator(".output pre > span")).toHaveText(["Receiving 50%"]);
+});
+
 test("a project's git outputs show its own git runs only", async ({ page }) => {
   await launch(page, { projects: [alpha, beta] });
   await tab(page, "beta").click();

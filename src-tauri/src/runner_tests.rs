@@ -41,6 +41,30 @@ fn streams_output_then_exit() {
 }
 
 #[test]
+fn a_carriage_return_sends_progress_at_once_and_a_crlf_is_one_line() {
+    let (tx, rx) = channel();
+    // "é" split across two reads.
+    let pipe =
+        std::io::Cursor::new(b"\xc3".to_vec()).chain(std::io::Cursor::new(b"\xa9 1%\r2%\r\nlast\n\ntail".to_vec()));
+    stream(pipe, move |e| tx.send(e).unwrap(), |line| Event::Stdout { line })
+        .join()
+        .unwrap();
+    let progress = |line: &str| Event::Progress { line: line.into() };
+    let stdout = |line: &str| Event::Stdout { line: line.into() };
+    assert_eq!(
+        rx.iter().collect::<Vec<_>>(),
+        [
+            progress("é 1%"),
+            progress("2%"),
+            stdout("2%"),
+            stdout("last"),
+            stdout(""),
+            stdout("tail")
+        ]
+    );
+}
+
+#[test]
 fn pipes_each_command_into_the_next() {
     let pipeline = [
         command(&["rustc", "--version"]),
@@ -70,7 +94,7 @@ fn the_callers_env_wins_over_the_fresh_one() {
     let (tx, rx) = channel();
     start(&Runs::default(), &[echo], ".", env, move |e| tx.send(e).unwrap()).unwrap();
     assert_eq!(
-        rx.recv().unwrap(),
+        rx.iter().find(|e| !matches!(e, Event::Progress { .. })).unwrap(), // cmd's CRLF draws it first
         Event::Stdout {
             line: "no-such-folder".into()
         }

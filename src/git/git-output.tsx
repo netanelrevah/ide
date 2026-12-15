@@ -20,6 +20,7 @@ export function git(cwd: string, start: Call) {
   return new Promise<string[]>((resolve, reject) => {
     const lines = (kind: Event["kind"]) => r.events.flatMap((e) => ("line" in e && e.kind === kind ? [e.line] : []));
     const push = (e: Event) => {
+      if (e.kind !== "exit" && r.events.at(-1)?.kind === "progress") r.events.pop();
       r.events.push(e);
       rerenderAll();
       if (e.kind !== "exit") return;

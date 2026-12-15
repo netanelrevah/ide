@@ -175,7 +175,7 @@ function useRun(cwd: string, tool: Tool, options: Options, folder: string, query
       void started.then(({ id }) => kill(id));
     };
     const started = searches[tool.command](cwd, query, options, folder, (event) => {
-      if (done) return;
+      if (done || event.kind === "progress") return;
       if (event.kind === "exit") {
         done = true;
         return;
