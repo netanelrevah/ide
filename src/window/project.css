@@ -59,6 +59,13 @@
 .layer[hidden] {
   display: none;
 }
+/* A hidden shell stays laid out (xterm measures its glyphs in the DOM: in none they're 0 wide, letters drawn a cell
+   apart), out of the viewport so xterm stops drawing it. */
+.layer[hidden]:has(> .terminal) {
+  display: flex;
+  visibility: hidden;
+  translate: -200vw;
+}
 
 /* From the editor card's 990 px (918 at FHD's 12 px; app.tsx's `wide`), stacked: the sidebar and the terminal over
    the editor. */

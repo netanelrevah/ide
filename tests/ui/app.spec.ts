@@ -204,6 +204,15 @@ test("herdr-core's shells come back as tabs, reattached at the view's size: none
   expect(await calls(page, "open_terminal")).toHaveLength(0);
 });
 
+test("a shell opened behind another draws its letters a cell apart once shown", async ({ page }) => {
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] } });
+  const utility = page.locator(".panes:not([inert])");
+  await utility.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
+  const rows = utility.locator(".layer:not([hidden]) .xterm-rows");
+  await expect(rows).toContainText("shell t8");
+  expect(Math.abs(Number.parseFloat(await rows.evaluate((r) => r.style.letterSpacing)))).toBeLessThan(1);
+});
+
 test("after a restart the shell that had the keys gets them back, its tab selected; the editor doesn't take them", async ({
   page,
 }) => {
