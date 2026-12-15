@@ -39,6 +39,10 @@ impl FileLists {
     pub fn forget(&self, cwd: &str) {
         self.0.lock().unwrap().retain(|(root, _), _| root != cwd);
     }
+
+    pub fn forget_all(&self) {
+        self.0.lock().unwrap().clear();
+    }
 }
 
 pub fn build_fd_fzf_pipeline(query: &str, match_case: bool, path: Option<&str>) -> Vec<Vec<String>> {

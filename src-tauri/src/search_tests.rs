@@ -29,7 +29,10 @@ fn a_change_during_a_walk_keeps_no_list_and_other_folders_walk_meanwhile() {
     let walked = lists
         .get_or_list("a", None, || {
             // Another folder's walk and the watcher's change, both while this walk runs.
-            assert_eq!(*lists.get_or_list("a", Some("src"), || Ok(b"s".to_vec())).unwrap(), b"s");
+            assert_eq!(
+                *lists.get_or_list("a", Some("src"), || Ok(b"s".to_vec())).unwrap(),
+                b"s"
+            );
             lists.forget("a");
             Ok(b"old".to_vec())
         })
