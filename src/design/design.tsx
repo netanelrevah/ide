@@ -10,6 +10,7 @@ import type { Status } from "../git/git";
 import type { Project } from "../ipc/projects";
 import type { Terminal } from "../ipc/runner";
 import { PanelTabs, TerminalList } from "../panel/panel";
+import { Settings } from "../panel/settings";
 import { Bar, modes } from "../search/search";
 import { ShellIcon } from "../shell-icon";
 import { openXterm } from "../utility/terminal";
@@ -448,6 +449,15 @@ function Design() {
             />
           </div>
         ))}
+      </div>
+
+      <h3>Tray: Settings</h3>
+      <p>
+        The gear menu's Settings… opens it in the panel, Back returns: the update lane, the config.toml updates folder
+        (read-only, "none" when unset) and the editor tools' registration with Claude Code.
+      </p>
+      <div class="panel" style={{ width: "380px", height: "auto" }}>
+        <Settings onBack={noop} />
       </div>
 
       <h3>Search bar</h3>

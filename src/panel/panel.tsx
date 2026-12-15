@@ -370,122 +370,118 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
           </div>
         </header>
       )}
-      {tray && settingsOpen ? (
+      {tray && !settingsOpen && <PanelTabs tab={tab} onSelect={setTab} />}
+      {settingsOpen ? (
         <Settings onBack={() => setSettingsOpen(false)} />
+      ) : tab === "Terminals" ? (
+        <>
+          <TerminalList
+            terminals={shells}
+            windows={windows}
+            error={hostError}
+            onShow={(cwd) => openProject(cwd)}
+            onKill={killShell}
+          />
+          <footer class="panel-footer">
+            <button
+              class="menu-item"
+              onClick={() =>
+                callCore(
+                  restart_terminal_core().then(() => ""),
+                  "Restarting herdr-core…",
+                )
+              }
+            >
+              {icon("M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3", 14)}Restart core
+            </button>
+            <button class="menu-item" onClick={() => callCore(update_terminal_core(), "Updating herdr-core…")}>
+              {icon("M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10", 14)}Update core
+            </button>
+            {coreAnswer && (
+              <small class="core-answer" role="status">
+                {coreAnswer}
+              </small>
+            )}
+          </footer>
+        </>
       ) : (
         <>
-          {tray && <PanelTabs tab={tab} onSelect={setTab} />}
-          {tab === "Terminals" ? (
-            <>
-              <TerminalList
-                terminals={shells}
-                windows={windows}
-                error={hostError}
-                onShow={(cwd) => openProject(cwd)}
-                onKill={killShell}
-              />
-              <footer class="panel-footer">
-                <button
-                  class="menu-item"
-                  onClick={() =>
-                    callCore(
-                      restart_terminal_core().then(() => ""),
-                      "Restarting herdr-core…",
-                    )
-                  }
-                >
-                  {icon("M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3", 14)}Restart core
-                </button>
-                <button class="menu-item" onClick={() => callCore(update_terminal_core(), "Updating herdr-core…")}>
-                  {icon("M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10", 14)}Update core
-                </button>
-                {coreAnswer && (
-                  <small class="core-answer" role="status">
-                    {coreAnswer}
-                  </small>
-                )}
-              </footer>
-            </>
-          ) : (
-            <>
-              <label class="search">
-                {icon("M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M10.5 10.5 14 14", 14)}
-                <input
-                  ref={search}
-                  type="search"
-                  placeholder="Search projects"
-                  aria-label="Search projects"
-                  autofocus
-                  value={query}
-                  onInput={(e) => setQuery(e.currentTarget.value)}
-                />
-                <kbd>/</kbd>
-              </label>
-              <ul class="project-list">
-                {groups
-                  .filter(([, paths]) => paths.length)
-                  .map(([title, paths]) => [
-                    <li key={title} class="group">
-                      {title}
-                      <span>{paths.length}</span>
-                    </li>,
-                    ...paths.map(row),
-                  ])}
-                {!groups.some(([, paths]) => paths.length) && (
-                  <li class="empty">{query ? `No projects match “${query}”.` : "No projects yet."}</li>
-                )}
-                {error && <li class="empty problem">{error}</li>}
-              </ul>
-              <div
-                class="menu row-menu"
-                popover="auto"
-                ref={rowMenu}
-                role="menu"
-                aria-label={`${name(menuFor)} actions`}
-                onToggle={(e) => e.newState === "closed" && setMenuFor("")}
-              >
-                <button class="menu-item" role="menuitem" onClick={item(() => openProject(menuFor))}>
-                  {projectsOfLine(menuFor).every((p) => open.includes(p)) ? "Switch to window" : "Open"}
-                  <kbd>Enter</kbd>
-                </button>
-                <button class="menu-item" role="menuitem" onClick={item(() => openProject(menuFor, true))}>
-                  Open in new window<kbd>Ctrl Enter</kbd>
-                </button>
-                <hr />
-                {!menuFor.includes("\t") && (
-                  <button class="menu-item" role="menuitem" onClick={item(() => run(reveal_path(menuFor)))}>
-                    Show in folder
-                  </button>
-                )}
-                <button
-                  class="menu-item"
-                  role="menuitem"
-                  onClick={item(() => navigator.clipboard.writeText(projectsOfLine(menuFor).join("\n")))}
-                >
-                  Copy path
-                </button>
-                <hr />
-                <button class="menu-item danger" role="menuitem" onClick={item(() => run(forget_project(menuFor)))}>
-                  Remove from list
-                </button>
-              </div>
-              <button class="fab" aria-label="Add a project" aria-haspopup="menu" popovertarget="add-menu">
-                {icon("M8 3v10M3 8h10", 20)}
+          <label class="search">
+            {icon("M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M10.5 10.5 14 14", 14)}
+            <input
+              ref={search}
+              type="search"
+              placeholder="Search projects"
+              aria-label="Search projects"
+              autofocus
+              value={query}
+              onInput={(e) => setQuery(e.currentTarget.value)}
+            />
+            <kbd>/</kbd>
+          </label>
+          <ul class="project-list">
+            {groups
+              .filter(([, paths]) => paths.length)
+              .map(([title, paths]) => [
+                <li key={title} class="group">
+                  {title}
+                  <span>{paths.length}</span>
+                </li>,
+                ...paths.map(row),
+              ])}
+            {!groups.some(([, paths]) => paths.length) && (
+              <li class="empty">{query ? `No projects match “${query}”.` : "No projects yet."}</li>
+            )}
+            {error && <li class="empty problem">{error}</li>}
+          </ul>
+          <div
+            class="menu row-menu"
+            popover="auto"
+            ref={rowMenu}
+            role="menu"
+            aria-label={`${name(menuFor)} actions`}
+            onToggle={(e) => e.newState === "closed" && setMenuFor("")}
+          >
+            <button class="menu-item" role="menuitem" onClick={item(() => openProject(menuFor))}>
+              {projectsOfLine(menuFor).every((p) => open.includes(p)) ? "Switch to window" : "Open"}
+              <kbd>Enter</kbd>
+            </button>
+            <button class="menu-item" role="menuitem" onClick={item(() => openProject(menuFor, true))}>
+              Open in new window<kbd>Ctrl Enter</kbd>
+            </button>
+            <hr />
+            {!menuFor.includes("\t") && (
+              <button class="menu-item" role="menuitem" onClick={item(() => run(reveal_path(menuFor)))}>
+                Show in folder
               </button>
-              <div id="add-menu" class="menu add-menu" popover="auto" role="menu" aria-label="Add a project">
-                <button
-                  class="menu-item"
-                  role="menuitem"
-                  onClick={(event) => {
-                    event.currentTarget.parentElement!.hidePopover();
-                    openFolder();
-                  }}
-                >
-                  {icon("M2 4.5h4l1.5 1.5H14v6.5H2z", 14)}Open folder…<kbd>Ctrl O</kbd>
-                </button>
-              </div>
-            </>
-          )}
+            )}
+            <button
+              class="menu-item"
+              role="menuitem"
+              onClick={item(() => navigator.clipboard.writeText(projectsOfLine(menuFor).join("\n")))}
+            >
+              Copy path
+            </button>
+            <hr />
+            <button class="menu-item danger" role="menuitem" onClick={item(() => run(forget_project(menuFor)))}>
+              Remove from list
+            </button>
+          </div>
+          <button class="fab" aria-label="Add a project" aria-haspopup="menu" popovertarget="add-menu">
+            {icon("M8 3v10M3 8h10", 20)}
+          </button>
+          <div id="add-menu" class="menu add-menu" popover="auto" role="menu" aria-label="Add a project">
+            <button
+              class="menu-item"
+              role="menuitem"
+              onClick={(event) => {
+                event.currentTarget.parentElement!.hidePopover();
+                openFolder();
+              }}
+            >
+              {icon("M2 4.5h4l1.5 1.5H14v6.5H2z", 14)}Open folder…<kbd>Ctrl O</kbd>
+            </button>
+          </div>
         </>
       )}
     </main>

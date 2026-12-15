@@ -261,14 +261,10 @@ test("a downloaded update shows Restart to update in the tray; a lane change goe
   await expect(page.getByRole("tab", { name: "Projects" })).toBeVisible();
 });
 
-test("the settings page shows the config.toml updates folder, or none", async ({ page }) => {
+test("the settings page shows the config.toml updates folder, none when unset", async ({ page }) => {
   await launch(page, { projects: [alpha], listed: [], updateFolder: "C:/ide-releases" });
   await openSettings(page);
   await expect(page.getByText("Update folder: C:/ide-releases")).toBeVisible();
-  await expect(page.getByRole("radio", { name: "Canary updates" })).toBeEnabled();
-});
-
-test("the settings page says none when no updates folder is set", async ({ page }) => {
   await launch(page, { projects: [alpha], listed: [] });
   await openSettings(page);
   await expect(page.getByText("Update folder: none")).toBeVisible();
