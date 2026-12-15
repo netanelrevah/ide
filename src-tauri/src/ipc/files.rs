@@ -23,6 +23,17 @@ pub fn read_file(
 }
 
 #[tauri::command(async)]
+pub fn delete_file(
+    window: WebviewWindow,
+    windows: State<tray::Windows>,
+    root: String,
+    path: String,
+) -> Result<(), String> {
+    windows.check_project(window.label(), &root)?;
+    files::delete(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command(async)]
 pub fn missing_files(
     window: WebviewWindow,
     windows: State<tray::Windows>,
