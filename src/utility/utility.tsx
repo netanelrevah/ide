@@ -49,7 +49,7 @@ export type Shells = {
 };
 // A view that isn't a shell; one with `close` comes and goes with `open`, one without is always there.
 export type Page = {
-  key: "git" | "git-outputs" | "look";
+  key: "git" | "branches" | "git-outputs" | "look";
   name: string;
   label: ComponentChildren;
   open?: boolean;

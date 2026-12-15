@@ -934,6 +934,46 @@ test("stashes under the changes: apply / drop (asked) / a click's diff run on th
   ]);
 });
 
+test("branches: local and remote with ahead / behind; a click switches (a remote one tracked), git's refusal shows; Push, and Force push only when asked", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: {
+      call_git_branch_list: [
+        "*\trefs/heads/main\tahead 1, behind 2",
+        " \trefs/heads/fix\t",
+        " \trefs/remotes/origin/HEAD\t",
+        " \trefs/remotes/origin/main\t",
+      ],
+    },
+    stderr: { "call_git_switch fix": ["error: Your local changes would be overwritten"] },
+  });
+  const switchCalls = async () =>
+    (await gitCalls(page)).filter((c) => c.cmd !== "call_git_branch_list" && /switch|push/.test(c.cmd));
+  const question = page.getByRole("dialog");
+  const rows = page.locator(".section-row[title]");
+  await expect(rows.getByText("ahead 1, behind 2")).toBeVisible();
+  await expect(rows).toHaveText(["mainahead 1, behind 2", "fix", "origin/main"]);
+  await rows.nth(1).click();
+  await expect(page.getByRole("alert")).toHaveText("error: Your local changes would be overwritten");
+  await rows.nth(2).click();
+  await page.getByRole("button", { name: "Push", exact: true }).click();
+  await page.getByRole("button", { name: "Force push" }).click();
+  await question.getByRole("button", { name: "No" }).click();
+  await page.getByRole("button", { name: "Force push" }).click();
+  await question.getByRole("button", { name: "Yes" }).click();
+  await expect
+    .poll(async () => (await switchCalls()).map(({ cmd, args }) => [cmd, args.branch ?? args.force]))
+    .toEqual([
+      ["call_git_switch", "fix"],
+      ["call_git_switch", "origin/main"],
+      ["call_git_push", false],
+      ["call_git_push", true],
+    ]);
+  expect((await switchCalls()).find((c) => c.args.branch === "origin/main")?.args.track).toBe(true);
+});
+
 test("Commit (and Ctrl+Enter) is off without a message; it commits the message whole; git's error shows over the box, the lists stay, an edit clears it; git outputs' tab marks it", async ({
   page,
 }) => {

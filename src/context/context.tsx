@@ -4,13 +4,29 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { ask } from "../ask";
-import { coalesce, parseStashes, parseStatus, type Stash, type Status, statusByPath } from "../git/git";
+import {
+  type Branch,
+  coalesce,
+  parseBranches,
+  parseStashes,
+  parseStatus,
+  type Stash,
+  type Status,
+  statusByPath,
+} from "../git/git";
 import { git } from "../git/git-output";
-import { call_git_diff_numstat, call_git_init, call_git_stash_list, call_git_status } from "../ipc/git";
+import {
+  call_git_branch_list,
+  call_git_diff_numstat,
+  call_git_init,
+  call_git_stash_list,
+  call_git_status,
+} from "../ipc/git";
 import type { Call } from "../ipc/runner";
 import { onGitChanged, unwatch, watch } from "../ipc/watcher";
 import { useRemembered } from "../remembered";
 import type { Page } from "../utility/utility";
+import { Branches } from "./branches-section";
 import { Git } from "./git-section";
 
 type Props = {
@@ -30,6 +46,7 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
 } {
   const [status, setStatus] = useState<Status | string>();
   const [stashes, setStashes] = useState<Stash[]>([]);
+  const [branches, setBranches] = useState<Branch[]>([]);
   const [byDirectory, setByDirectory] = useRemembered("git-by-directory", false); // a view choice, the same in every project
   const [collapsed, setCollapsed] = useRemembered<string[]>(`git-collapsed:${cwd}`, []);
   // Status first: outside a repository `git diff` falls back to --no-index and fails with its usage, which could win the race.
@@ -42,9 +59,11 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
               git(cwd, call_git_diff_numstat(true)),
               git(cwd, call_git_diff_numstat(false)),
               git(cwd, call_git_stash_list),
-            ]).then(([staged, unstaged, stashes]) => {
+              git(cwd, call_git_branch_list),
+            ]).then(([staged, unstaged, stashes, branches]) => {
               setStatus(parseStatus(status, staged, unstaged));
               setStashes(parseStashes(stashes));
+              setBranches(parseBranches(branches));
             }),
           )
           .catch((e: Error) => setStatus(e.message)),
@@ -126,6 +145,7 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
         />
       ),
     },
+    { key: "branches", name: "branches", label: "branches", content: <Branches branches={branches} onGit={runGit} /> },
   ];
   return { pages, statuses, fileGitState };
 }

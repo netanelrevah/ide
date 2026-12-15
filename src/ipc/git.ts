@@ -37,6 +37,12 @@ export const call_git_stash_show = (index: number) => call("call_git_stash_show"
 export const call_git_stash_apply = (index: number) => call("call_git_stash_apply", { index });
 export const call_git_stash_pop = (index: number) => call("call_git_stash_pop", { index });
 export const call_git_stash_drop = (index: number) => call("call_git_stash_drop", { index });
+/** `*` or space, full ref name, ahead / behind tab-separated lines: parseBranches reads them. */
+export const call_git_branch_list = call("call_git_branch_list");
+/** `track`: `branch` is a remote one, and a local one that follows it is made. Git refuses with changes in the way. */
+export const call_git_switch = (branch: string, track: boolean) => call("call_git_switch", { branch, track });
+/** Pushes the checked-out branch; `force` only if the remote still holds what was last fetched. */
+export const call_git_push = (force: boolean) => call("call_git_push", { force });
 /** `git worktree list --porcelain`: parseWorktrees reads it. */
 export const call_git_worktree_list = call("call_git_worktree_list");
 /** A new checkout at `path` on a new branch from HEAD. */

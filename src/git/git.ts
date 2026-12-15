@@ -134,6 +134,16 @@ export const parseStashes = (lines: string[]): Stash[] =>
     return { hash, age, message: message.join("\t") };
   });
 
+/** `track`: "ahead 1, behind 2", "gone" or "" (none or in step). */
+export type Branch = { name: string; current: boolean; remote: boolean; track: string };
+/** `git branch --all --format=%(HEAD)%09%(refname)%09%(upstream:track,nobracket)` lines; a remote's HEAD and a detached HEAD are left out. */
+export const parseBranches = (lines: string[]): Branch[] =>
+  lines.flatMap((line) => {
+    const [head = "", ref = "", track = ""] = line.split("\t");
+    const [, kind, name = ""] = /^refs\/(heads|remotes)\/(.*)/.exec(ref) ?? [];
+    return kind && !name.endsWith("/HEAD") ? [{ name, current: head === "*", remote: kind === "remotes", track }] : [];
+  });
+
 /** `branch`: without `refs/heads/`, null when detached. */
 export type Worktree = { path: string; head: string; branch: string | null };
 /** `git worktree list --porcelain` lines: `worktree <path>` opens each, `HEAD <hash>` and `branch <ref>` follow. A bare
