@@ -31,6 +31,10 @@ async function launch(page: Page, scenario: Scenario, storage: Record<string, st
 
 const calls = (page: Page, cmd: string) =>
   page.evaluate((cmd) => window.calls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+const openSettings = async (page: Page) => {
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("menuitem", { name: "Settings…" }).click();
+};
 const gitCalls = (page: Page) => page.evaluate(() => window.calls.filter((c) => c.cmd.startsWith("call_git_")));
 const stagings = async (page: Page) =>
   (await gitCalls(page)).flatMap((c) =>
@@ -249,17 +253,29 @@ test("a downloaded update shows Restart to update in the tray; a lane change goe
   await page.evaluate(() => window.emit("update-ready", "0.2.0"));
   await restart.click();
   await expect.poll(() => calls(page, "install_update")).toHaveLength(1);
-  await page.getByRole("button", { name: "Settings" }).click();
-  await page.getByRole("menuitemradio", { name: "Canary updates" }).click();
+  await openSettings(page);
+  await page.getByRole("radio", { name: "Canary updates" }).click();
   await expect.poll(() => calls(page, "set_update_lane")).toEqual([{ lane: "canary" }]);
-  await expect(page.getByRole("menuitemradio", { name: "Canary updates" })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("radio", { name: "Canary updates" })).toBeChecked();
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("tab", { name: "Projects" })).toBeVisible();
 });
 
-test("a config.toml updates folder shows in the tray's settings, next to the lane", async ({ page }) => {
+test("the settings page shows the config.toml updates folder, none when unset", async ({ page }) => {
   await launch(page, { projects: [alpha], listed: [], updateFolder: "C:/ide-releases" });
-  await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByRole("menuitem", { name: "Also from C:/ide-releases (config.toml)" })).toBeVisible();
-  await expect(page.getByRole("menuitemradio", { name: "Canary updates" })).toBeEnabled();
+  await openSettings(page);
+  await expect(page.getByText("Update folder: C:/ide-releases")).toBeVisible();
+  await launch(page, { projects: [alpha], listed: [] });
+  await openSettings(page);
+  await expect(page.getByText("Update folder: none")).toBeVisible();
+});
+
+test("the settings page registers the editor tools with Claude Code", async ({ page }) => {
+  await launch(page, { projects: [alpha], listed: [] });
+  await openSettings(page);
+  await page.getByRole("button", { name: "Add the editor tools to Claude Code" }).click();
+  await expect.poll(() => calls(page, "register_agent")).toHaveLength(1);
+  await expect(page.getByRole("button", { name: "Claude Code has the editor tools" })).toBeDisabled();
 });
 
 test("a reopened window selects the project that was current last", async ({ page }) => {

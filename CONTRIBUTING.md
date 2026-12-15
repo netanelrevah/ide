@@ -54,7 +54,8 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
   remembered.ts       useRemembered: a project's state in localStorage, shared by the windows
   shell-icon.tsx      A shell's tab icon (Devicon plain, Simple Icons, drawn cmd, ">_"), a tech's icon
   ipc/                Typed `invoke` wrappers, one file per src-tauri/src/ipc module
-  panel/              Tray panel: Projects (recents, search, open) | Terminals (every IDE shell: Show, Kill; restart, update the core)
+  panel/              Tray panel: Projects (recents, search, open) | Terminals (every IDE shell: Show, Kill; restart, update the core);
+                      settings.tsx: its Settings page (update lane and folder, Claude Code registration)
   window/             Project window: topbar.tsx (project tabs, "+", own buttons, drag strip), project.css (layout, panes)
   context/            Context's utility tabs (context.tsx): git-section.tsx, and section.tsx (the rows it shares with
                       the search tree); watches its project (ipc/watcher.ts); caret-history.tsx (the held-Alt box)
@@ -128,8 +129,8 @@ case to `tests/ui/mock-tauri.ts` when a test needs one. The Rust side (window re
 
 ## Install / update
 
-The installed IDE updates itself from GitHub releases (`src-tauri/src/updater.rs`), in the lane picked in the tray's
-settings. `.github/workflows/release.yml` publishes them:
+The installed IDE updates itself from GitHub releases (`src-tauri/src/updater.rs`), in the lane picked on the tray's
+Settings page. `.github/workflows/release.yml` publishes them:
 
 - **canary**: every master push, `<package.json version>-canary.<unix time>`; only the newest is kept.
 - **beta**: a `v0.2.0-beta.N` tag. **stable**: a `v0.2.0` tag.
