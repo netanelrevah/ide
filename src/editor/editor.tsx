@@ -14,6 +14,7 @@ import {
 import { languages } from "@codemirror/language-data";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import {
+  Annotation,
   Compartment,
   countColumn,
   EditorState,
@@ -128,6 +129,9 @@ const theme = EditorView.theme(
   },
   { dark: true },
 );
+
+/** A change the split's new side made, passed on to the editor under it. */
+const forwarded = Annotation.define<boolean>();
 
 /** The search bar's matches in the open file, as offsets; an empty list clears them. */
 export const setSearchMatches = StateEffect.define<{ from: number; to: number }[]>();
@@ -679,12 +683,14 @@ export function Editor({
     const card = parent.closest<HTMLElement>(".editing");
     const closeSplit = () => {
       if (!split) return false;
-      const { selection } = split.b.state;
+      const { doc, selection } = split.b.state;
       split.destroy();
       split = undefined;
       card!.style.width = "";
       view.dom.style.display = "";
-      view.dispatch({ selection, effects: EditorView.scrollIntoView(selection.main.head, { y: "nearest" }) });
+      // A doc that moved on without the split (a reload from disk) keeps its own caret.
+      if (doc.eq(view.state.doc))
+        view.dispatch({ selection, effects: EditorView.scrollIntoView(selection.main.head, { y: "nearest" }) });
       view.focus();
       return true;
     };
@@ -721,7 +727,7 @@ export function Editor({
               extensions,
               saveKeys,
               EditorView.updateListener.of((update) => {
-                if (update.docChanged) view.dispatch({ changes: update.changes });
+                if (update.docChanged) view.dispatch({ changes: update.changes, annotations: forwarded.of(true) });
               }),
               EditorView.domEventHandlers({
                 blur: () => {
@@ -768,6 +774,9 @@ export function Editor({
         }),
         EditorState.lineSeparator.of(doc.includes("\r\n") ? "\r\n" : "\n"),
         EditorView.updateListener.of((update) => {
+          // The split's new side holds a copy of the doc: a change that didn't come from it closes the split.
+          if (split && update.docChanged && !update.transactions.some((t) => t.annotation(forwarded)))
+            queueMicrotask(closeSplit);
           if (refused && update.docChanged && update.state.doc.eq(saved)) reload();
           if (!update.selectionSet) return;
           rememberPosition();

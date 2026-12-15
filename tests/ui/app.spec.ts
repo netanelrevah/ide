@@ -695,6 +695,22 @@ test("a double click on a local bar opens the file side by side against HEAD, re
   await expect(page.locator(".cm-line").nth(2)).toHaveText("three!?");
 });
 
+test("a change on disk while the split is open closes it: the editor shows the disk's text", async ({ page }) => {
+  await page.setViewportSize({ width: 2100, height: 1080 });
+  await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
+  await expect(page.locator(".cm-mergeView")).toHaveCount(1);
+  await page.evaluate(
+    ([alpha, file]) => {
+      window.scenario.files![file!] = "one\ntwo!\nthree\nfour\n";
+      window.emit("git-changed", alpha);
+    },
+    [alpha, file],
+  );
+  await expect(page.locator(".cm-mergeView")).toHaveCount(0);
+  await expect(page.locator(".cm-line")).toHaveText(["one", "two!", "three", "four", ""]);
+});
+
 test("a narrow window keeps the unified diff on a double click", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
