@@ -3,6 +3,7 @@
 // (payload: the root), `files-changed` (the folders whose entries changed) and `ignore-changed` (the folders whose
 // ignore rules changed). notify drops a buffer overflow silently, so the webview also refreshes on window focus.
 use crate::git_config;
+use crate::search::FileLists;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 use serde::Serialize;
@@ -63,6 +64,7 @@ impl Watchers {
                 return Ok(());
             }
             let root = cwd.clone();
+            let handle = app.clone();
             let mut debouncer = new_debouncer(Duration::from_millis(200), move |batch: DebounceEventResult| {
                 let emit = |event: &str, folders: Option<Vec<String>>| {
                     let _ = app.emit(
@@ -73,7 +75,9 @@ impl Watchers {
                         },
                     );
                 };
+                let files = app.state::<FileLists>(); // forgotten on a change: the next Files search lists them again
                 let Ok(DebouncedEventBatch::Events(events)) = batch else {
+                    files.forget(&root);
                     emit("files-changed", None);
                     emit("ignore-changed", Some(vec!["".into()]));
                     let _ = app.emit("git-changed", &root);
@@ -88,6 +92,9 @@ impl Watchers {
                 if sorted.ignores.contains(&String::new()) {
                     watchers.watch_outside(&root); // a config change may have moved core.excludesFile
                 }
+                if !sorted.folders.is_empty() || !sorted.ignores.is_empty() {
+                    files.forget(&root);
+                }
                 if !sorted.folders.is_empty() {
                     emit("files-changed", Some(sorted.folders));
                 }
@@ -99,6 +106,7 @@ impl Watchers {
                 }
             })?;
             debouncer.watcher().watch(Path::new(&cwd), RecursiveMode::Recursive)?;
+            handle.state::<FileLists>().forget(&cwd); // a list kept while nothing watched may be stale
             let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
             let outside_repository = crate::git::read_output(Path::new(&cwd), &common)
                 .map(|output| PathBuf::from(output.trim_end()))

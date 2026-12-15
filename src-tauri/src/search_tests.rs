@@ -1,6 +1,47 @@
 use super::*;
 
 #[test]
+fn the_file_list_is_made_once_per_folder_until_forgotten() {
+    let lists = FileLists::default();
+    let made = std::cell::Cell::new(0);
+    let list = |files: &'static [u8]| {
+        made.set(made.get() + 1);
+        Ok(files.to_vec())
+    };
+    assert_eq!(*lists.get_or_list("a", None, || list(b"x")).unwrap(), b"x");
+    assert_eq!(*lists.get_or_list("a", None, || list(b"y")).unwrap(), b"x");
+    assert_eq!(*lists.get_or_list("a", Some("src"), || list(b"s")).unwrap(), b"s");
+    assert_eq!(*lists.get_or_list("b", None, || list(b"b")).unwrap(), b"b");
+    assert_eq!(made.get(), 3);
+    lists.forget("a");
+    assert_eq!(*lists.get_or_list("a", None, || list(b"z")).unwrap(), b"z");
+    assert_eq!(*lists.get_or_list("b", None, || list(b"?")).unwrap(), b"b");
+    assert!(
+        lists
+            .get_or_list("c", None, || Err(std::io::Error::other("no fd")))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_change_during_a_walk_keeps_no_list_and_other_folders_walk_meanwhile() {
+    let lists = FileLists::default();
+    let walked = lists
+        .get_or_list("a", None, || {
+            // Another folder's walk and the watcher's change, both while this walk runs.
+            assert_eq!(
+                *lists.get_or_list("a", Some("src"), || Ok(b"s".to_vec())).unwrap(),
+                b"s"
+            );
+            lists.forget("a");
+            Ok(b"old".to_vec())
+        })
+        .unwrap();
+    assert_eq!(*walked, b"old");
+    assert_eq!(*lists.get_or_list("a", None, || Ok(b"new".to_vec())).unwrap(), b"new");
+}
+
+#[test]
 fn the_text_stays_one_option_value_even_as_a_flag() {
     let text = "--pre=calc.exe 'x' | y";
     assert_eq!(

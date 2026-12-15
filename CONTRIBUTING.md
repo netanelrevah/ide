@@ -90,7 +90,8 @@ src-tauri/            Rust shell
                       window and the app; a project's settings per language (off, command, environment,
                       `initializationOptions`) are kept in the app data folder's `language-servers.json`, read at each start
   src/search.rs       The search's pipelines, built here and never from the webview: only these programs and
-                      flags, the user's text always one option's value
+                      flags, the user's text always one option's value; Files runs fd once per project and
+                      folder (`FileLists`, cleared by the watcher, a new watch and a window's focus) and fzf filters that list per keystroke
   src/git.rs          Git's runs, one per operation the IDE uses, built here: paths after `--`, no optional locks
   src/herdr.rs        herdr-core's wire over an `hc connect` child: JSON-RPC calls and framed streams
   src/terminals.rs    The shells in herdr-core, labelled with their project, and which window shows each

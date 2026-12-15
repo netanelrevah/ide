@@ -93,6 +93,43 @@ fn pipes_each_command_into_the_next() {
 }
 
 #[test]
+fn the_input_is_the_first_commands_stdin() {
+    let hash_of = |text: &[u8]| {
+        let (tx, rx) = channel();
+        let hash = command(&["git", "hash-object", "--stdin"]);
+        let input = Some(text.to_vec());
+        start(&Runs::default(), &[hash], ".", HashMap::new(), input, move |batch| {
+            batch.into_iter().for_each(|e| tx.send(e).unwrap())
+        })
+        .unwrap();
+        rx.iter().next()
+    };
+    assert!(matches!(hash_of(b"a\n"), Some(Event::Stdout { .. })));
+    assert_eq!(hash_of(b"a\n"), hash_of(b"a\n"));
+    assert_ne!(hash_of(b"a\n"), hash_of(b"b\n"));
+}
+
+#[test]
+fn read_output_is_stdout_or_the_error() {
+    assert!(
+        read_output(&command(&["rustc", "--version"]), ".")
+            .unwrap()
+            .starts_with(b"rustc ")
+    );
+    assert!(read_output(&command(&["rustc", "--no-such-flag"]), ".").is_err());
+}
+
+#[test]
+fn read_output_keeps_what_a_failing_command_printed() {
+    let printing = if cfg!(windows) {
+        command(&["cmd", "/c", "echo x& exit 1"])
+    } else {
+        command(&["/bin/sh", "-c", "echo x; exit 1"])
+    };
+    assert!(read_output(&printing, ".").unwrap().starts_with(b"x"));
+}
+
+#[test]
 fn on_path_finds_programs_as_command_does() {
     assert!(on_path("rustc"));
     assert!(!on_path("no-such-program-anywhere"));

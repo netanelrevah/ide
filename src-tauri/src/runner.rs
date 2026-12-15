@@ -249,6 +249,19 @@ pub fn parse_environment(output: &[u8]) -> Option<Vec<(String, String)>> {
     Some(entries.filter_map(entry).collect())
 }
 
+/// What `argv` printed to stdout when it ran to the end in `cwd`; fails with what it printed to stderr when it exited
+/// non-zero and printed nothing (fd exits non-zero for a folder it can't read, and lists the rest).
+pub fn read_output(argv: &[String], cwd: &str) -> std::io::Result<Vec<u8>> {
+    let output = spawn(argv, cwd, &fresh_environment(), &HashMap::new(), Stdio::null())?.wait_with_output()?;
+    if output.status.success() || !output.stdout.is_empty() {
+        Ok(output.stdout)
+    } else {
+        Err(std::io::Error::other(
+            String::from_utf8_lossy(&output.stderr).trim_end().to_owned(),
+        ))
+    }
+}
+
 /// Whether `program` is on the fresh PATH as `Command` finds it: `<program>.exe` on Windows (it never tries `PATHEXT`).
 pub fn on_path(program: &str) -> bool {
     let file = if cfg!(windows) {
