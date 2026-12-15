@@ -82,8 +82,9 @@ src-tauri/            Rust shell
   src/tray.rs         Tray icon, panel, project windows (`ide <path>`), recent projects
   src/runner.rs       One-shot runs (git, tasks): pipelines, output lines over pipes; a fresh environment per run
                       (the registry's over the IDE's, as new terminals get), so installs show without a restart
-  src/language_servers.rs  Language servers (ty, rust-analyzer): spawned per checkout and language, Content-Length
-                      frames relayed both ways, the last stderr lines kept; stopped with their tab, window and the app
+  src/language_servers.rs  Language servers (ty, rust-analyzer, gopls): spawned per checkout and language,
+                      Content-Length frames relayed both ways, the last stderr lines kept; stopped with their tab,
+                      window and the app
   src/search.rs       The search's pipelines, built here and never from the webview: only these programs and
                       flags, the user's text always one option's value
   src/git.rs          Git's runs, one per operation the IDE uses, built here: paths after `--`, no optional locks

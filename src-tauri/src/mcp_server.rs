@@ -87,8 +87,8 @@ impl Token {
     }
 }
 
-/// The name Claude Code knows these tools by: `ide` is its own IDE integration's.
-const AGENT_SERVER_NAME: &str = "ide-editor";
+/// The name Claude Code knows these tools by, and the server's own: `ide` and the like are other IDEs' integrations.
+const AGENT_SERVER_NAME: &str = "netanelrevah-ide";
 
 /// `claude mcp add`, user scope, reading a shell's `IDE_MCP_*`; outside the IDE's shells the defaults reach `/mcp`
 /// (no tools), so Claude Code doesn't report the entry invalid there.
@@ -235,7 +235,7 @@ async fn call(relay: &Relay, project: Option<&str>, method: &Value, params: &Val
         (Some("initialize"), _) => Ok(json!({
             "protocolVersion": params["protocolVersion"],
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "ide", "version": env!("CARGO_PKG_VERSION")},
+            "serverInfo": {"name": AGENT_SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
         })),
         (Some("ping"), _) => Ok(json!({})),
         (Some("tools/list"), None) => Ok(json!({"tools": []})),

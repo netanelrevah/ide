@@ -34,6 +34,7 @@ pub fn server_command(language: &str) -> Option<ServerCommand> {
     let (argv, install): (&'static [&'static str], _) = match language {
         "python" => (&["uv", "run", "ty", "server"], "uv add --dev ty"),
         "rust" => (&["rust-analyzer"], "rustup component add rust-analyzer"),
+        "go" => (&["gopls"], "go install golang.org/x/tools/gopls@latest"),
         _ => return None,
     };
     Some(ServerCommand { argv, install })

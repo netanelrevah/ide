@@ -235,8 +235,9 @@ function Project({ cwd, root, current, minimap, configFileRequest, onShowing, pr
   useEffect(() => {
     if (current) onShowing([slashed(file.path), utility.lookOnTop].filter((path) => path !== null));
   }, [current, file.path, utility.lookOnTop]);
-  // Back to the project, the keys go where they typed when it was left: its editor, a shell. Not a button: the
-  // sidebar's project row that switched away is one. Which shell outlives the window, for a restart.
+  // Back to the project by its top bar tab, the keys go where they typed when it was left: its editor, a shell (the
+  // sidebar's rows send them on, spaces.tsx). Not a button: the tab that switched away is one. Which shell outlives the
+  // window, for a restart.
   const focused = useRef<HTMLElement>(null);
   useEffect(() => {
     if (current) focused.current?.focus();

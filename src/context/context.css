@@ -231,6 +231,7 @@
 
   & textarea {
     height: 52px;
+    min-height: calc(1lh + 10px);
     padding: 4px 6px;
     border: 1px solid var(--border-control);
     border-radius: var(--radius-4);

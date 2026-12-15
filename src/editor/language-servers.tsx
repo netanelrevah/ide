@@ -28,7 +28,7 @@ export type ServerState =
 type OnOpen = (path: string, at?: { line: number; column: number }) => void;
 type Location = { uri: string; range: { start: { line: number; character: number } } };
 
-const languageByExtension: Record<string, string> = { py: "python", pyi: "python", rs: "rust" };
+const languageByExtension: Record<string, string> = { py: "python", pyi: "python", rs: "rust", go: "go" };
 const languageOf = (path: string) => languageByExtension[path.split(".").at(-1)!.toLowerCase()];
 const requestTimeout = 10_000;
 

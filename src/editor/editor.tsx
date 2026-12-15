@@ -101,9 +101,11 @@ const theme = EditorView.theme(
       right: 0,
       width: "100%",
       borderRadius: 0,
-      background: "color-mix(in srgb, var(--text) 8%, transparent)",
+      background: "color-mix(in srgb, var(--text) 14%, transparent)",
+      outline: "1px solid var(--border-control)",
+      outlineOffset: "-1px",
     },
-    "&:hover .cm-minimap .cm-scroll-thumb": { background: "color-mix(in srgb, var(--text) 14%, transparent)" },
+    "&:hover .cm-minimap .cm-scroll-thumb": { background: "color-mix(in srgb, var(--text) 20%, transparent)" },
     ".cm-scroll-match": {
       position: "absolute",
       left: 0,
