@@ -11,7 +11,7 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
 
 /** `projects`: this window's tabs; `files`: path → text for read_file, and the folders list_dir sees; `recent`: the "+" list's projects;
     `stdout` / `stderr`: a call's command and values, space-joined ("call_rg needle", "call_git_add src/a.ts") → its
-    output lines (a call not listed prints nothing); a call with
+    output lines (a call not listed prints nothing); `progress`: the same, `\r`-drawn lines sent first; a call with
     stderr exits 128, any other 0; `terminals`: a project → its live shells (project_terminals; an id alone runs in the project's folder), answered after the
     editor's file read when `slowTerminals` (as herdr-core does after a restart); `slowWrites`: write_file checks and
     writes 300 ms after the call, so saves can overlap; `listed`: herdr-core's
@@ -32,6 +32,7 @@ export type Scenario = {
   recent?: string[];
   stdout?: Record<string, string[]>;
   stderr?: Record<string, string[]>;
+  progress?: Record<string, string[]>;
   terminals?: Record<string, (string | ProjectTerminal)[]>;
   slowTerminals?: boolean;
   slowWrites?: boolean;
@@ -57,6 +58,7 @@ const {
   recent = [],
   stdout = {},
   stderr = {},
+  progress = {},
   terminals = {},
   slowTerminals,
   slowWrites,
@@ -77,6 +79,7 @@ function checkProject(root: string) {
 }
 function emitOutput(key: string, payload: unknown) {
   const { events } = payload as { events: Channel<Event> };
+  for (const line of progress[key] ?? []) events.onmessage({ kind: "progress", line });
   for (const line of stdout[key] ?? []) events.onmessage({ kind: "stdout", line });
   for (const line of stderr[key] ?? []) events.onmessage({ kind: "stderr", line });
   events.onmessage({ kind: "exit", code: key in stderr ? 128 : 0 });

@@ -41,6 +41,32 @@ fn streams_output_then_exit() {
 }
 
 #[test]
+fn a_lone_carriage_return_sends_progress_and_a_crlf_is_one_line() {
+    let (tx, rx) = channel();
+    // One read each: "é" is split across the first two, and the last CRLF across the last two.
+    let pipe = std::io::Cursor::new(b"\xc3".to_vec())
+        .chain(std::io::Cursor::new(b"\xa9 1%\r2%\r\nlast\n\nsplit\r".to_vec()))
+        .chain(std::io::Cursor::new(b"\nend".to_vec()));
+    stream(pipe, move |e| tx.send(e).unwrap(), |line| Event::Stdout { line })
+        .join()
+        .unwrap();
+    let progress = |line: &str| Event::Progress { line: line.into() };
+    let stdout = |line: &str| Event::Stdout { line: line.into() };
+    assert_eq!(
+        rx.iter().collect::<Vec<_>>(),
+        [
+            progress("é 1%"),
+            stdout("2%"),
+            stdout("last"),
+            stdout(""),
+            progress("split"),
+            stdout("split"),
+            stdout("end")
+        ]
+    );
+}
+
+#[test]
 fn pipes_each_command_into_the_next() {
     let pipeline = [
         command(&["rustc", "--version"]),

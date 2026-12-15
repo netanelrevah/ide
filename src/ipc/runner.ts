@@ -2,7 +2,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** Mirrors `runner::Event`; `exit` comes last, `code` is null when killed. */
-export type Event = { kind: "stdout" | "stderr"; line: string } | { kind: "exit"; code: number | null };
+export type Event = { kind: "stdout" | "stderr" | "progress"; line: string } | { kind: "exit"; code: number | null };
 
 /** Mirrors `runner::Started`: the run id, for `kill`, and the pipeline Rust built and runs. */
 export type Started = { id: number; pipeline: string[][] };
