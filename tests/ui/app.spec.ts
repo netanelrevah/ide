@@ -240,6 +240,22 @@ test("herdr-core answering after the editor's file arrived: the shell still gets
   await expect(shown.locator(".xterm-helper-textarea")).toBeFocused();
 });
 
+test("herdr-core answering once the user searches: the shell comes back selected, the keys stay in the search", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] }, slowTerminals: true, files: { [file]: "line\n" } },
+    { [`last-file:${alpha}`]: file, [`focused-shell:${alpha}`]: "t8" },
+  );
+  await page.keyboard.press("Control+Shift+KeyF");
+  await page.keyboard.type("on");
+  const shown = page.locator(".panes:not([inert]) .layer:not([hidden])[data-shell]");
+  await expect(shown.locator(".xterm-rows")).toContainText("shell t8");
+  await page.keyboard.type("e");
+  await expect(commandLine(page)).toHaveValue("call_rg one");
+});
+
 test("the tray's Terminals tab lists herdr-core's shells; Kill asks only for a shown one", async ({ page }) => {
   const listed = [
     { id: "t11", cwd: alpha, shell: "pwsh.exe", window: "project-1", started: 0 },
