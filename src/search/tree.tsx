@@ -59,17 +59,15 @@ export type Tree = {
   toggleSearched: (folder: string) => void;
   /** Each changed path's git status letter (git.ts `statusByPath`). */
   statuses: Map<string, string>;
+  /** Each folder holding a change's status letter (git.ts `folderStatuses`). */
+  folderStatuses: Map<string, string>;
   /** The row's menu opens at the pointer's place. */
   openMenu: (row: HTMLElement, x: number, y: number) => void;
 };
 
 /* A file's git status letter; a folder holding changes shows as modified. */
 const statusOf = (tree: Tree, path: string, folder: boolean) =>
-  folder
-    ? [...tree.statuses.keys()].some((changed) => changed.startsWith(`${path}/`))
-      ? "M"
-      : undefined
-    : tree.statuses.get(path);
+  (folder ? tree.folderStatuses : tree.statuses).get(path);
 
 const isSearched = (tree: Tree, path: string) => tree.searched.some((f) => path === f || path.startsWith(`${f}/`));
 
