@@ -443,9 +443,9 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
     }
     setSearching(false);
   };
-  const select = (selection: Selection) => {
+  const select = (selection: Selection, move = true) => {
     setSelected(selection);
-    if (!inFile || !selection.at) return;
+    if (!move || !inFile || !selection.at) return;
     const line = view!.state.doc.line(selection.at.line);
     const from = line.from + selection.at.column - 1;
     view!.dispatch({
@@ -502,15 +502,19 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
   useEffect(() => {
     if (results[0] && !inFile) setSelected(selectionOf(results[0]));
   }, [firstKey]);
-  // Before the paint, so a key right after the query steps from the new first match.
+  // Before the paint, so a key right after the query steps from the new first match. An edit only re-finds the match
+  // at the caret: the caret and the scroll stay.
+  const searchedDoc = useRef(doc);
   useLayoutEffect(() => {
+    const docChanged = searchedDoc.current !== doc;
+    searchedDoc.current = doc;
     if (!inFile) return;
-    const from = before.current?.selection.main.from ?? 0;
+    const from = docChanged ? view!.state.selection.main.from : (before.current?.selection.main.from ?? 0);
     const index = Math.max(
       0,
       found.ranges.findIndex((range) => range.from >= from),
     );
-    if (found.results[index]) select(selectionOf(found.results[index]));
+    if (found.results[index]) select(selectionOf(found.results[index]), !docChanged);
   }, [found]);
   useEffect(() => view?.dispatch({ effects: setSearchMatches.of(found.ranges) }), [view, found]);
 
