@@ -1119,6 +1119,22 @@ test("Ctrl+F searches in the file: its matches listed and highlighted, the first
   await expect(page.locator(".cm-line")).toHaveText(["one twoX", "one", "three X", ""]);
 });
 
+test("In file finds again when the file changes on disk under the bar", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n" } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").press("Control+KeyF");
+  await page.keyboard.type("one");
+  await expect(page.locator(".search-bar .count")).toHaveText("1 / 1");
+  await page.evaluate(
+    ([alpha, file]) => {
+      window.scenario.files![file] = "one\none\none\n";
+      window.emit("git-changed", alpha);
+    },
+    [alpha, file] as const,
+  );
+  await expect(page.locator(".search-bar .count")).toHaveText(/\/ 3$/);
+  await expect(page.locator(".cm-search-match")).toHaveCount(3);
+});
+
 test("a selection fills the query: Ctrl+Shift+F searches it in files, Alt+C turns match case on", async ({ page }) => {
   await launch(page, { projects: [alpha], files: { [file]: "one two\n" } }, { [`last-file:${alpha}`]: file });
   await page.locator(".cm-content").press("Shift+End");
