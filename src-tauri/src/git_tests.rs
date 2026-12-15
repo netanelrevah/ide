@@ -136,6 +136,21 @@ fn a_stash_is_named_by_its_index_and_push_takes_no_message_when_none() {
 }
 
 #[test]
+fn a_switch_never_reads_the_branch_as_an_option_and_a_push_forces_only_with_a_lease() {
+    assert_eq!(
+        arguments(build_switch_pipeline("--detach", false)),
+        ["switch", "--end-of-options", "--detach"]
+    );
+    assert_eq!(
+        arguments(build_switch_pipeline("origin/fix", true)),
+        ["switch", "--track", "--end-of-options", "origin/fix"]
+    );
+    assert_eq!(arguments(build_push_pipeline(false)), ["push"]);
+    assert_eq!(arguments(build_push_pipeline(true)), ["push", "--force-with-lease"]);
+    assert_eq!(arguments(build_branch_list_pipeline())[..2], ["branch", "--all"]);
+}
+
+#[test]
 fn no_path_stages_or_unstages_everything_and_numstat_reads_the_index_when_staged() {
     assert_eq!(arguments(build_add_pipeline(None)), ["add", "--all"]);
     assert_eq!(arguments(build_reset_pipeline(None)), ["reset", "--quiet"]);
