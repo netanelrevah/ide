@@ -1,6 +1,6 @@
 // Files: the editor reads and writes only files inside the project; a path that leads out of it (`..`, a symlink)
 // is refused.
-use std::io::{Error, ErrorKind, Write};
+use std::io::{Error, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -24,15 +24,26 @@ pub fn delete(root: &Path, path: &Path) -> std::io::Result<()> {
 }
 
 /// Overwrites an existing file; `inside` resolves only existing paths, so it never creates one. With `expected`, only
-/// while the file still holds it: a change made on disk since the editor read it is refused, not lost.
+/// while the file still holds it: a change made on disk since the editor read it is refused, not lost. The compare and
+/// the write go through one locked handle, so no other locker slips a change between them (the lock is mandatory on
+/// Windows, advisory on Unix: it stops only other lockers).
 pub fn write(root: &Path, path: &Path, text: &str, expected: Option<&str>) -> std::io::Result<()> {
-    let path = inside(root, path)?;
-    if expected.is_some_and(|expected| std::fs::read_to_string(&path).ok().as_deref() != Some(expected)) {
-        return Err(Error::other(
-            "changed on disk, not saved: Ctrl S saves over it, undoing your edits loads it",
-        ));
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(inside(root, path)?)?;
+    file.lock()?;
+    if let Some(expected) = expected {
+        let mut current = String::new();
+        if file.read_to_string(&mut current).is_err() || current != expected {
+            return Err(Error::other(
+                "changed on disk, not saved: Ctrl S saves over it, undoing your edits loads it",
+            ));
+        }
+        file.rewind()?;
     }
-    std::fs::write(path, text)
+    file.set_len(0)?;
+    file.write_all(text.as_bytes())
 }
 
 pub fn missing(root: &Path, paths: Vec<String>) -> Vec<String> {
