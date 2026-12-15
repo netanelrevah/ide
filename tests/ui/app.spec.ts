@@ -853,7 +853,8 @@ for (const { view, width, storage, terminal } of [
       await page.mouse.move(side.x + 200, side.y + 100);
       await page.mouse.wheel(0, 300);
       await expect.poll(async () => (await box(current)).y).toBeLessThan(start - 100);
-      expect((await box(old)).y).toBeCloseTo((await box(current)).y, 0);
+      // Polled: the scroll is animated, and the two boxes are read one after the other.
+      await expect.poll(async () => (await box(old)).y - (await box(current)).y).toBeCloseTo(0, 0);
     });
 
     test("the close button closes it and gives the card back as it was", async ({ page }) => {
