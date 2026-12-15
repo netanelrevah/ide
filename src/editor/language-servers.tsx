@@ -31,6 +31,7 @@ type Location = { uri: string; range: { start: { line: number; character: number
 const languageByExtension: Record<string, string> = { py: "python", pyi: "python", rs: "rust", go: "go" };
 const languageOf = (path: string) => languageByExtension[path.split(".").at(-1)!.toLowerCase()];
 const requestTimeout = 10_000;
+const initializeTimeout = 120_000;
 
 export class LanguageServer {
   readonly client: LSPClient;
@@ -82,16 +83,19 @@ export class LanguageServer {
     }).then(
       (id) => {
         started = this.id = id;
-        this.client
-          .connect({
-            send: (message) => void write_language_server(id, message).catch(() => undefined),
-            subscribe: (handler) => handlers.add(handler),
-            unsubscribe: (handler) => handlers.delete(handler),
-          })
-          .initializing.then(
-            () => this.id === id && this.state.kind === "starting" && this.show({ kind: "ready" }),
-            (error) => this.id === id && this.show({ kind: "failed", error: String(error?.message ?? error) }),
-          );
+        // The first `uv run` may install the server: initialize waits longer than other requests. LSPClient keeps its
+        // timeout private and reads it when a request is sent, so connect sends initialize under the long one.
+        this.client["timeout"] = initializeTimeout;
+        const { initializing } = this.client.connect({
+          send: (message) => void write_language_server(id, message).catch(() => undefined),
+          subscribe: (handler) => handlers.add(handler),
+          unsubscribe: (handler) => handlers.delete(handler),
+        });
+        this.client["timeout"] = requestTimeout;
+        initializing.then(
+          () => this.id === id && this.state.kind === "starting" && this.show({ kind: "ready" }),
+          (error) => this.id === id && this.show({ kind: "failed", error: String(error?.message ?? error) }),
+        );
       },
       (error) => this.show({ kind: "failed", error: String(error) }),
     );
@@ -214,6 +218,11 @@ export function LanguageServerStatus({ server }: { server: LanguageServer }) {
       <button class={`language-server ${server.state.kind}`} onClick={toggle} title="Language server's output">
         {server.language} server: {describeState(server.state)}
       </button>
+      {(server.state.kind === "failed" || server.state.kind === "exited") && (
+        <button class="language-server-restart" onClick={() => server.restart()}>
+          Restart
+        </button>
+      )}
       <div class="menu language-server-output" popover="auto" ref={popover} role="dialog" aria-label="Language server">
         <pre>{lines.join("\n") || "No output."}</pre>
         <button

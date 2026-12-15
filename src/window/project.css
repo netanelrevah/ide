@@ -721,8 +721,8 @@
   font: 12px / 23px var(--font-sans);
   white-space: nowrap;
   overflow: hidden;
-  .language-server {
-    anchor-name: --language-server;
+  .language-server,
+  .language-server-restart {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -733,8 +733,14 @@
     font: inherit;
     cursor: pointer;
   }
+  .language-server {
+    anchor-name: --language-server;
+  }
   .language-server:is(.exited, .failed) {
     color: var(--problem-text);
+  }
+  .language-server-restart {
+    text-decoration: underline;
   }
 }
 .language-server-output {

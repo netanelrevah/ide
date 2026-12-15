@@ -1418,6 +1418,39 @@ test("a Python file starts its language server: its diagnostic underlined, its s
   await expect(state).toHaveText("python server: ready");
 });
 
+test("an exited language server shows Restart in the status line, and the next file in its language starts it again", async ({
+  page,
+}) => {
+  const other = `${alpha}/src/other.py`;
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [pythonFile]: "main = 1\n", [other]: "other = 2\n" },
+      languageServer: { exitsFirst: true },
+    },
+    { [`last-file:${alpha}`]: pythonFile },
+  );
+  const state = page.locator(".panes:not([inert]) .status-line .language-server");
+  await expect(state).toHaveText("python server: exited 2");
+  const restart = page.locator(".panes:not([inert]) .status-line").getByRole("button", { name: "Restart" });
+  await expect(restart).toBeVisible();
+  await askEditor(page, 1, alpha, "open_file", { path: "src/other.py" });
+  await expect(state).toHaveText("python server: ready");
+  await expect(restart).toBeHidden();
+  expect(await calls(page, "start_language_server")).toHaveLength(2);
+});
+
+test("Restart in the status line starts an exited language server", async ({ page }) => {
+  await launch(
+    page,
+    { projects: [alpha], files: { [pythonFile]: "main = 1\n" }, languageServer: { exitsFirst: true } },
+    { [`last-file:${alpha}`]: pythonFile },
+  );
+  await page.getByRole("button", { name: "Restart" }).click();
+  await expect(page.locator(".panes:not([inert]) .language-server")).toHaveText("python server: ready");
+});
+
 test("F12 goes to the server's definition in another file, caret history taking the jump; F1 lists the server's keys", async ({
   page,
 }) => {
