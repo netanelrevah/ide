@@ -468,10 +468,18 @@
 .sidebar-halves {
   display: none;
 }
+/* Side by side, a tab picks the one Context page under Spaces. */
+.sidebar-pages {
+  flex: none;
+}
+.project:not([data-view="stacked"]) .sidebar-half:not(.spaces, .paged) {
+  display: none;
+}
 [data-view="stacked"] .sidebar {
   .sidebar-halves {
     display: flex;
   }
+  .sidebar-pages,
   .sidebar-split,
   .sidebar-half:not(.shown) {
     display: none;
