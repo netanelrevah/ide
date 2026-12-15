@@ -18,8 +18,8 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     terminals (the `terminals` command), and when set the page is the tray panel (window "main"); `detected`:
     what detect_project finds in every project (none when unset); `notOnPath`: programs programs_on_path leaves out;
     `languageServer`: the mocked server's stderr lines and its definition's place (a file and 0-based line, character);
-    `exitsFirst`: the first server started exits with 2 before it answers; it answers initialize and publishes one error on every opened file's first word; `updateFolder`: config.toml's
-    `[updates] folder` (none when unset). */
+    it answers initialize and publishes one error on every opened file's first word; `exitsFirst`: the first server
+    started exits with 2 before it answers; `updateFolder`: config.toml's `[updates] folder` (none when unset). */
 export type Scenario = {
   languageServer?: {
     stderr?: string[];
