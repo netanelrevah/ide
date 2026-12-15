@@ -547,6 +547,7 @@ fn build_window(app: &AppHandle, path: &str) -> tauri::Result<WebviewWindow> {
         .title(path)
         .inner_size(1200.0, 800.0)
         .visible(false) // shown once placed
+        .accept_first_mouse(true) // macOS: else the click that focuses the window is dropped, not sent to the page
         .focused(false); // WebView2 would take focus on creation, over what the user works in on a session restore
     // The top bar draws the window's buttons; a Mac's traffic lights stay, over it.
     #[cfg(target_os = "macos")]
