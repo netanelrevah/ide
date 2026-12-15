@@ -24,10 +24,11 @@ pub(super) fn start_in_project(
     runs: &Runs,
     cwd: &str,
     pipeline: Vec<Vec<String>>,
+    input: Option<Vec<u8>>,
     events: Channel<Vec<Event>>,
 ) -> Result<Started, String> {
     windows.check_project(window.label(), cwd)?;
-    let id = start(runs, &pipeline, cwd, HashMap::new(), move |e| {
+    let id = start(runs, &pipeline, cwd, HashMap::new(), input, move |e| {
         let _ = events.send(e);
     })
     .map_err(|e| format!("{pipeline:?}: {e}"))?;
@@ -35,12 +36,16 @@ pub(super) fn start_in_project(
 }
 
 /// A command that runs the pipeline its body builds from its arguments, in `cwd`, as `start_in_project`.
-/// `name[cwd](…)` names the project's folder for the body, which runs once it's checked.
+/// `name[cwd](…)` names the project's folder for the body, which runs once it's checked. A second expression, after a
+/// comma, is the first command's input (`Option<Vec<u8>>`).
 macro_rules! call_command {
     ($name:ident($($argument:ident: $type:ty),*) => $pipeline:expr) => {
         super::runner::call_command!($name[cwd]($($argument: $type),*) => $pipeline);
     };
     ($name:ident[$cwd:ident]($($argument:ident: $type:ty),*) => $pipeline:expr) => {
+        super::runner::call_command!($name[$cwd]($($argument: $type),*) => $pipeline, None);
+    };
+    ($name:ident[$cwd:ident]($($argument:ident: $type:ty),*) => $pipeline:expr, $input:expr) => {
         #[tauri::command(async)]
         #[allow(clippy::too_many_arguments)] // window, states, cwd and channel come before the tool's own
         pub fn $name(
@@ -52,7 +57,7 @@ macro_rules! call_command {
             events: tauri::ipc::Channel<Vec<crate::runner::Event>>,
         ) -> Result<super::runner::Started, String> {
             windows.check_project(window.label(), &$cwd)?;
-            super::runner::start_in_project(&window, &windows, &runs, &$cwd, $pipeline, events)
+            super::runner::start_in_project(&window, &windows, &runs, &$cwd, $pipeline, $input, events)
         }
     };
 }

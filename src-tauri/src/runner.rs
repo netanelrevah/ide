@@ -2,7 +2,7 @@
 // Shells live in herdr-core (terminals.rs).
 use portable_pty::CommandBuilder;
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -44,24 +44,35 @@ impl Runs {
     }
 }
 
-/// Spawns `pipeline`, each command's stdout feeding the next one's stdin, and returns its run id. The last command's
-/// output lines and every command's error lines go to `send`, a batch per pipe read (one IPC message, not one per
-/// line: a 40k-line status would flood the webview), then `Exit` with the last command's code.
+/// Spawns `pipeline`, each command's stdout feeding the next one's stdin (the first's is `input`, none by default),
+/// and returns its run id. The last command's output lines and every command's error lines go to `send`, a batch per
+/// pipe read (one IPC message, not one per line: a 40k-line status would flood the webview), then `Exit` with the last
+/// command's code.
 pub fn start(
     runs: &Runs,
     pipeline: &[Vec<String>],
     cwd: &str,
     env: HashMap<String, String>,
+    mut input: Option<Vec<u8>>,
     send: impl Fn(Vec<Event>) + Clone + Send + 'static,
 ) -> std::io::Result<u32> {
     let base = fresh_environment();
     let mut children: Vec<Child> = Vec::new();
     for argv in pipeline {
-        let stdin = children
-            .last_mut()
-            .map_or_else(Stdio::null, |c| c.stdout.take().expect("piped").into());
+        let stdin = children.last_mut().map_or_else(
+            || if input.is_some() { Stdio::piped() } else { Stdio::null() },
+            |c| c.stdout.take().expect("piped").into(),
+        );
         match spawn(argv, cwd, &base, &env, stdin) {
-            Ok(child) => children.push(child),
+            Ok(mut child) => {
+                if let (Some(input), Some(mut pipe)) = (input.take(), child.stdin.take()) {
+                    // Off this thread: a command that fills its output before reading all its input would block it.
+                    std::thread::spawn(move || {
+                        let _ = pipe.write_all(&input);
+                    });
+                }
+                children.push(child);
+            }
             Err(e) => {
                 for mut child in children {
                     let _ = child.kill();
@@ -168,7 +179,6 @@ const ENVIRONMENT_END: &[u8] = b"\0IDE_ENVIRONMENT_END\0";
 /// `key=value` entries, each ending in NUL: a value may hold newlines, and Darwin's `env` has no `-0`.
 #[cfg(target_os = "macos")]
 pub fn dump_environment() {
-    use std::io::Write;
     let mut stdout = std::io::stdout().lock();
     for (key, value) in std::env::vars_os() {
         let _ = stdout.write_all(&[key.as_encoded_bytes(), b"=", value.as_encoded_bytes(), b"\0"].concat());

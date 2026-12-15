@@ -24,6 +24,26 @@ struct Watched {
     outside_repository: Option<PathBuf>,
 }
 
+impl Watched {
+    fn watch_folders_of(&mut self, files: Vec<PathBuf>) {
+        for folder in files
+            .iter()
+            .filter_map(|file| file.parent()?.ancestors().find(|ancestor| ancestor.is_dir()))
+        {
+            if !self.outside_folders.contains(folder)
+                && self
+                    .debouncer
+                    .watcher()
+                    .watch(folder, RecursiveMode::NonRecursive)
+                    .is_ok()
+            {
+                self.outside_folders.insert(folder.to_path_buf());
+            }
+        }
+        self.outside_files = files;
+    }
+}
+
 #[derive(Default)]
 pub struct Watchers(Mutex<HashMap<String, Watched>>);
 
@@ -101,8 +121,8 @@ impl Watchers {
     }
 
     /// Locates git's global files for `root` again and watches the folders of the ones outside it (non-recursive, so
-    /// a home folder costs one folder's events). A folder that doesn't exist yet is tried again on the next config
-    /// change.
+    /// a home folder costs one folder's events). A folder that doesn't exist yet is replaced by its nearest existing
+    /// ancestor: that one's new child, the folder or one above it, is a change, and finds the folder again.
     fn watch_outside(&self, root: &str) {
         let files: Vec<_> = git_config::global_config_files()
             .into_iter()
@@ -110,29 +130,17 @@ impl Watchers {
             .filter(|file| !file.starts_with(root))
             .collect();
         let mut watched = self.0.lock().unwrap();
-        let Some(entry) = watched.get_mut(root) else {
-            return;
-        };
-        for folder in files.iter().filter_map(|file| file.parent()) {
-            if !entry.outside_folders.contains(folder)
-                && entry
-                    .debouncer
-                    .watcher()
-                    .watch(folder, RecursiveMode::NonRecursive)
-                    .is_ok()
-            {
-                entry.outside_folders.insert(folder.to_path_buf());
-            }
+        if let Some(entry) = watched.get_mut(root) {
+            entry.watch_folders_of(files);
         }
-        entry.outside_files = files;
     }
 
     fn changed_outside(&self, root: &str, paths: &[PathBuf]) -> bool {
-        self.0
-            .lock()
-            .unwrap()
-            .get(root)
-            .is_some_and(|entry| paths.iter().any(|path| entry.outside_files.contains(path)))
+        self.0.lock().unwrap().get(root).is_some_and(|entry| {
+            paths
+                .iter()
+                .any(|path| entry.outside_files.iter().any(|file| file.starts_with(path)))
+        })
     }
 
     fn changed_repository_outside(&self, root: &str, paths: &[PathBuf]) -> bool {
