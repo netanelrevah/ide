@@ -130,14 +130,13 @@ pub fn build_stash_pipeline(arguments: &[&str], index: u32) -> Vec<Vec<String>> 
         .chain([stash.as_str()]))
 }
 
-/// A branch per line, local and remote: `*` or a space for the checked-out one, its full ref name and how far it is
-/// ahead of / behind its upstream, tab-separated.
-pub fn build_branch_list_pipeline() -> Vec<Vec<String>> {
-    git([
-        "branch",
-        "--all",
-        "--format=%(HEAD)%09%(refname)%09%(upstream:track,nobracket)",
-    ])
+/// A branch per line, the local or the `remote` ones: `*` or a space for the checked-out one, its full ref name and how
+/// far it is ahead of / behind its upstream, tab-separated.
+pub fn build_branch_list_pipeline(remote: bool) -> Vec<Vec<String>> {
+    git(["branch"]
+        .into_iter()
+        .chain(remote.then_some("--remotes"))
+        .chain(["--format=%(HEAD)%09%(refname)%09%(upstream:track,nobracket)"]))
 }
 
 /// `track`: a remote branch gets a local one that follows it.

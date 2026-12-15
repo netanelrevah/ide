@@ -1008,25 +1008,25 @@ test("stashes under the changes: apply / drop (asked) / a click's diff run on th
   ]);
 });
 
-test("branches: local and remote with ahead / behind; a click switches (a remote one tracked), git's refusal shows; Push, and Force push only when asked", async ({
+test("branches: local with ahead / behind, remote ones listed only once opened; a click switches (a remote one tracked), git's refusal shows; Push, and Force push only when asked", async ({
   page,
 }) => {
   await launch(page, {
     projects: [alpha],
     stdout: {
-      call_git_branch_list: [
-        "*\trefs/heads/main\tahead 1, behind 2",
-        " \trefs/heads/fix\t",
-        " \trefs/remotes/origin/HEAD\t",
-        " \trefs/remotes/origin/main\t",
-      ],
+      call_git_branch_list: ["*\trefs/heads/main\tahead 1, behind 2", " \trefs/heads/fix\t"],
+      "call_git_branch_list remote": [" \trefs/remotes/origin/HEAD\t", " \trefs/remotes/origin/main\t"],
     },
     stderr: { "call_git_switch fix": ["error: Your local changes would be overwritten"] },
   });
   const branchActions = async () => (await gitCalls(page)).filter((c) => /switch|push/.test(c.cmd));
+  const remoteListed = async () =>
+    (await gitCalls(page)).some((c) => c.cmd === "call_git_branch_list" && c.args.remote);
   const question = page.getByRole("dialog");
   const rows = page.locator(".section-row[title]");
-  await expect(rows.getByText("ahead 1, behind 2")).toBeVisible();
+  await expect(rows).toHaveText(["mainahead 1, behind 2", "fix"]);
+  expect(await remoteListed()).toBe(false);
+  await page.getByRole("button", { name: "Remote" }).click();
   await expect(rows).toHaveText(["mainahead 1, behind 2", "fix", "origin/main"]);
   await rows.nth(0).click();
   await rows.nth(1).click();
