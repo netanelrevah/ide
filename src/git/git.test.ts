@@ -5,6 +5,7 @@ import {
   changedLines,
   changeTree,
   coalesce,
+  folderStatuses,
   forgetOldRuns,
   lastCommitReader,
   parseBranches,
@@ -14,6 +15,20 @@ import {
   trimRunOutput,
 } from "./git.ts";
 import type { Event } from "../ipc/runner.ts";
+
+test("a folder is modified when any changed path is under it, whatever the path's own status", () => {
+  const statuses = new Map([
+    ["a/b/c.ts", "A"],
+    ["a/d.ts", "D"],
+    ["e.ts", "U"],
+    ["ab/f.ts", "M"],
+  ]);
+  const paths = ["a", "a/b", "ab", "e.ts", "a/b/c.ts", "x", "a/d.ts/y"];
+  const perRow = (folder: string) => ([...statuses.keys()].some((p) => p.startsWith(`${folder}/`)) ? "M" : undefined);
+  const byFolder = folderStatuses(statuses);
+  for (const path of paths) assert.equal(byFolder.get(path), perRow(path), path);
+  assert.deepEqual([...byFolder.keys()].sort(), ["a", "a/b", "ab"]);
+});
 
 test("an entry's last commit is the first one touching it or what it holds", () => {
   const reader = lastCommitReader(["src", "a.txt"]);

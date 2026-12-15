@@ -89,6 +89,14 @@ export type Status = { branch: string; staged: Change[]; changes: Change[] };
 export const statusByPath = (status: Status) =>
   new Map([...status.changes, ...status.staged].map((c) => [c.path.split(" -> ").at(-1)!, c.status]));
 
+/** Every folder holding a changed path, each shown as modified: built once per `statuses`, not scanned per row. */
+export const folderStatuses = (statuses: Map<string, string>) =>
+  new Map(
+    [...statuses.keys()].flatMap((path) =>
+      [...path.matchAll(/\//g)].map((slash) => [path.slice(0, slash.index), "M"] as const),
+    ),
+  );
+
 export type Commit = { hash: string; author: string; time: number; subject: string };
 /** Reads `git log --format=%H%x00%an%x00%at%x00%s --name-only` lines, newest first: the first commit touching an entry
     (a path, or a folder holding it) is its last. `done` once every entry has one. */

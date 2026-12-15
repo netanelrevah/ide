@@ -9,6 +9,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { ask } from "../ask";
 import { toggled } from "../context/section";
 import { type At, Preview, setSearchMatches } from "../editor/editor";
+import { folderStatuses } from "../git/git";
 import { delete_file, searched_folders, set_searched } from "../ipc/files";
 import { kill, programs_on_path, write_terminal } from "../ipc/runner";
 import { type Options, read_search_command_line, searches } from "../ipc/search";
@@ -608,6 +609,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
     searched,
     toggleSearched,
     statuses,
+    folderStatuses: useMemo(() => folderStatuses(statuses), [statuses]),
     openMenu,
   };
   const index = results.findIndex((result) => selectionOf(result).key === selected?.key);
