@@ -332,6 +332,20 @@
     margin: 6px 10px;
     font-size: 12.5px;
   }
+  select,
+  textarea {
+    width: 100%;
+    font: inherit;
+    font-size: 12px;
+  }
+  .language-server-settings {
+    margin: 8px 0;
+    label {
+      display: block;
+      margin-top: 6px;
+      font-size: 12px;
+    }
+  }
 }
 .row-menu {
   position-anchor: --row;

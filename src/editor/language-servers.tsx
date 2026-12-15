@@ -4,6 +4,7 @@ import {
   formatDocument,
   hoverTooltips,
   LSPClient,
+  type LSPClientConfig,
   LSPPlugin,
   serverCompletion,
   serverDiagnostics,
@@ -12,6 +13,7 @@ import {
 import { type EditorView, keymap } from "@codemirror/view";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
+  language_server_settings,
   language_server_stderr,
   start_language_server,
   stop_language_server,
@@ -21,7 +23,7 @@ import { useBinding } from "../keymap";
 import { pathOf, uriOf } from "./file-uri";
 
 export type ServerState =
-  | { kind: "starting" | "ready" }
+  | { kind: "starting" | "ready" | "off" }
   | { kind: "exited"; code: number | null }
   | { kind: "failed"; error: string };
 
@@ -41,6 +43,8 @@ export class LanguageServer {
   private readonly project: string;
   private readonly checkout: string;
   private readonly onChange: () => void;
+  // The client keeps this object, so each start sets the project's `initializationOptions` on it.
+  private readonly config: LSPClientConfig;
 
   constructor(
     project: string,
@@ -53,7 +57,7 @@ export class LanguageServer {
     this.checkout = checkout;
     this.language = language;
     this.onChange = onChange;
-    this.client = new LSPClient({
+    this.config = {
       rootUri: uriOf(checkout),
       timeout: requestTimeout,
       extensions: [
@@ -63,7 +67,8 @@ export class LanguageServer {
         serverDiagnostics(),
         keymap.of([{ key: "Escape", run: closeReferencePanel }]),
       ],
-    });
+    };
+    this.client = new LSPClient(this.config);
     this.client.workspace.displayFile = displayFile;
     this.start();
   }
@@ -77,28 +82,35 @@ export class LanguageServer {
     this.show({ kind: "starting" });
     const handlers = new Set<(message: string) => void>();
     let started: number | undefined;
-    start_language_server(this.project, this.checkout, this.language, (event) => {
-      if (event.kind === "message") for (const handler of handlers) handler(event.body);
-      else if (this.id === started) this.show({ kind: "exited", code: event.code });
-    }).then(
-      (id) => {
-        started = this.id = id;
-        // The first `uv run` may install the server: initialize waits longer than other requests. LSPClient keeps its
-        // timeout private and reads it when a request is sent, so connect sends initialize under the long one.
-        this.client["timeout"] = initializeTimeout;
-        const { initializing } = this.client.connect({
-          send: (message) => void write_language_server(id, message).catch(() => undefined),
-          subscribe: (handler) => handlers.add(handler),
-          unsubscribe: (handler) => handlers.delete(handler),
+    language_server_settings(this.project, this.language)
+      .then(({ disabled, options }) => {
+        this.config.initializationOptions = options;
+        if (disabled) return undefined;
+        return start_language_server(this.project, this.checkout, this.language, (event) => {
+          if (event.kind === "message") for (const handler of handlers) handler(event.body);
+          else if (this.id === started) this.show({ kind: "exited", code: event.code });
         });
-        this.client["timeout"] = requestTimeout;
-        initializing.then(
-          () => this.id === id && this.state.kind === "starting" && this.show({ kind: "ready" }),
-          (error) => this.id === id && this.show({ kind: "failed", error: String(error?.message ?? error) }),
-        );
-      },
-      (error) => this.show({ kind: "failed", error: String(error) }),
-    );
+      })
+      .then(
+        (id) => {
+          if (id === undefined) return this.show({ kind: "off" });
+          started = this.id = id;
+          // The first `uv run` may install the server: initialize waits longer than other requests. LSPClient keeps its
+          // timeout private and reads it when a request is sent, so connect sends initialize under the long one.
+          this.client["timeout"] = initializeTimeout;
+          const { initializing } = this.client.connect({
+            send: (message) => void write_language_server(id, message).catch(() => undefined),
+            subscribe: (handler) => handlers.add(handler),
+            unsubscribe: (handler) => handlers.delete(handler),
+          });
+          this.client["timeout"] = requestTimeout;
+          initializing.then(
+            () => this.id === id && this.state.kind === "starting" && this.show({ kind: "ready" }),
+            (error) => this.id === id && this.show({ kind: "failed", error: String(error?.message ?? error) }),
+          );
+        },
+        (error) => this.show({ kind: "failed", error: String(error) }),
+      );
   }
 
   stop() {
@@ -218,7 +230,7 @@ export function LanguageServerStatus({ server }: { server: LanguageServer }) {
       <button class={`language-server ${server.state.kind}`} onClick={toggle} title="Language server's output">
         {server.language} server: {describeState(server.state)}
       </button>
-      {(server.state.kind === "failed" || server.state.kind === "exited") && (
+      {(server.state.kind === "failed" || server.state.kind === "exited" || server.state.kind === "off") && (
         <button class="language-server-restart" onClick={() => server.restart()}>
           Restart
         </button>

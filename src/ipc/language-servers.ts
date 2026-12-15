@@ -2,6 +2,18 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 
 export type LanguageServerEvent = { kind: "message"; body: string } | { kind: "exit"; code: number | null };
 
+/** A project's settings for one language's server (Rust fills the defaults in); a change takes effect on its restart.
+    `options` goes to the server as `initializationOptions`, unchanged. */
+export type LanguageServerSettings = {
+  disabled: boolean;
+  command: string[];
+  environment: Record<string, string>;
+  options: unknown;
+};
+export const language_server_settings = (project: string, language: string) =>
+  invoke<LanguageServerSettings>("language_server_settings", { project, language });
+export const set_language_server_settings = (project: string, language: string, settings: LanguageServerSettings) =>
+  invoke<void>("set_language_server_settings", { project, language, settings });
 export const start_language_server = (
   cwd: string,
   checkout: string,
