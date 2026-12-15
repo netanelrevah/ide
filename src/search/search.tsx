@@ -11,7 +11,7 @@ import { type At, Preview, setSearchMatches } from "../editor/editor";
 import { searched_folders, set_searched } from "../ipc/files";
 import { kill, programs_on_path, write_terminal } from "../ipc/runner";
 import { type Options, read_search_command_line, searches } from "../ipc/search";
-import { commandKey, platformKeys, useBinding } from "../keymap";
+import { commandKey, mac, platformKeys, useBinding } from "../keymap";
 import { useRemembered } from "../remembered";
 import { Folder, LineRow, Matches, matchedTree, type Result, rowSelection, type Selection, selectionOf } from "./tree";
 import { TreeMenu } from "./tree-menu";
@@ -66,9 +66,12 @@ function astGrepResult(line: string): Result {
   return { path: file.replaceAll("\\", "/"), line: start.line + 1, column: start.column + 1, text, marks };
 }
 
+/** The platform's install command: winget's package, Homebrew's formula on a Mac. */
+const install = (winget: string, brew: string) => (mac ? `brew install ${brew}` : `winget install ${winget}`);
+
 const filesTool: Tool = {
   command: "call_fd_fzf",
-  install: { fd: "winget install sharkdp.fd", fzf: "winget install junegunn.fzf" },
+  install: { fd: install("sharkdp.fd", "fd"), fzf: install("junegunn.fzf", "fzf") },
   result: (line) => ({ path: line }),
 };
 
@@ -89,7 +92,7 @@ export const modes: Mode[] = [
     keys: "Shift Shift Tab, Ctrl+Shift+F",
     placeholder: "Search the text",
     options: allOptions,
-    tool: { command: "call_rg", install: { rg: "winget install BurntSushi.ripgrep.MSVC" }, result: rgResult },
+    tool: { command: "call_rg", install: { rg: install("BurntSushi.ripgrep.MSVC", "ripgrep") }, result: rgResult },
   },
   {
     name: "Structure",
@@ -98,7 +101,7 @@ export const modes: Mode[] = [
     options: [],
     tool: {
       command: "call_ast_grep",
-      install: { "ast-grep": "winget install ast-grep.ast-grep" },
+      install: { "ast-grep": install("ast-grep.ast-grep", "ast-grep") },
       result: astGrepResult,
     },
   },

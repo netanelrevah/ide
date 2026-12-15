@@ -260,13 +260,19 @@ function UtilityTabs({
   useEffect(() => {
     if (newShell) add(newShell.checkout, newShell.startIn);
   }, [newShell]);
-  // The only place a shell dies: closing its project or window detaches it.
-  const close = (id: number) => {
+  // The only place a shell dies: closing its project or window detaches it. One that exited by itself closes too; the
+  // last one leaves a fresh tab, not started (a new project's). A killed one's exit comes after its tab went.
+  const close = (id: number, exited = false) => {
     const i = shells.indexOf(id);
-    if (ids[id] !== undefined) kill_terminal(ids[id]);
-    setOrder(tabs.filter((t) => t !== id));
-    if (view === id) setView(shells[i - 1] ?? shells[i + 1] ?? 0);
+    if (i < 0) return;
+    if (!exited && ids[id] !== undefined) kill_terminal(ids[id]);
+    const fresh = shells.length > 1 ? [] : [next.current++];
+    setOrder([...tabs.filter((t) => t !== id), ...fresh]);
+    if (view === id) setView(shells[i - 1] ?? shells[i + 1] ?? fresh[0] ?? 0);
   };
+  // The terminal keeps the callbacks it opened with: its exit closes through the latest tabs.
+  const closeExited = useRef(close);
+  closeExited.current = close;
   // A program reporting its status (Claude Code, app "claude-code") gives the tab its icon while it runs, and its
   // title its name (Claude's session name, after the state glyph it leads with); `named`: the sidebar's.
   const shellTitle = (t: number) => {
@@ -373,6 +379,7 @@ function UtilityTabs({
                   onId={(id) => setIds((all) => ({ ...all, [t]: id }))}
                   onStatus={(status) => setStatuses((s) => ({ ...s, [t]: status }))}
                   onTitle={(title) => setTitles((s) => ({ ...s, [t]: title }))}
+                  onExit={() => closeExited.current(t, true)}
                   focusOnOpen={t >= restored.length || t === focused}
                 />
               </div>

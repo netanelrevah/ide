@@ -165,6 +165,16 @@ export function ProjectList({
   const menu = useRef<HTMLDivElement>(null);
   const [menuFor, setMenuFor] = useState("");
   const worktreesOf = (cwd: string) => worktrees.of(cwd, cwd === shells.cwd ? shells.checkouts : []);
+  // A checkout's row gives the keys to its editor (the search bar without a file): after the paint, past app.tsx's
+  // effect putting them back where they were in a project switched to.
+  const pickCheckout = (cwd: string, checkout: string) => {
+    onCheckout(cwd, checkout);
+    requestAnimationFrame(() =>
+      setTimeout(() =>
+        document.querySelector<HTMLElement>(".panes:not([inert]) .editing :is(.cm-content, input)")?.focus(),
+      ),
+    );
+  };
   const newShell = (checkout: string, label: string) => (
     <button
       class="sidebar-add"
@@ -191,7 +201,7 @@ export function ProjectList({
               <button
                 class="sidebar-row sidebar-project"
                 aria-current={marked(t.cwd)}
-                onClick={() => onCheckout(t.cwd, t.cwd)}
+                onClick={() => pickCheckout(t.cwd, t.cwd)}
                 onPointerDown={(e) => dragProject(e, t.cwd, onMove)}
               >
                 <span class="badge">{badge(techOf(t.project))}</span>
@@ -222,7 +232,7 @@ export function ProjectList({
                     title={w.gone ? `${w.path}: git no longer lists it` : w.path}
                     aria-current={marked(w.path)}
                     aria-disabled={w.gone || undefined}
-                    onClick={() => !w.gone && onCheckout(t.cwd, w.path)}
+                    onClick={() => !w.gone && pickCheckout(t.cwd, w.path)}
                   >
                     {w.gone ? (
                       <span role="img" aria-label="Gone">

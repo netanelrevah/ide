@@ -41,6 +41,8 @@ declare global {
     scenario: Scenario;
     calls: Call[];
     emit: typeof emit;
+    /** Shell `id` exits, as herdr-core tells its tab. */
+    exitTerminal: (id: string) => void;
   }
 }
 
@@ -62,6 +64,8 @@ const {
 window.calls = [];
 window.emit = emit;
 let nextTerminal = 1;
+const terminalEvents: Record<string, Channel<unknown>> = {};
+window.exitTerminal = (id) => terminalEvents[id]!.onmessage({ kind: "exit", code: 0 });
 // As Rust: the file commands take only a project open in this window.
 const open = new Set(projects);
 function checkProject(root: string) {
@@ -150,10 +154,17 @@ mockIPC(
         return "pwsh.exe";
       case "programs_on_path":
         return args.names.filter((name: string) => !notOnPath.includes(name));
-      case "open_terminal":
-        return `t${nextTerminal++}`;
+      case "open_terminal": {
+        const id = `t${nextTerminal++}`;
+        terminalEvents[id] = (payload as { events: Channel<unknown> }).events;
+        return id;
+      }
+      // A killed shell's exit comes back as the host's does, after its tab has gone.
+      case "kill_terminal":
+        return void setTimeout(() => terminalEvents[args.id]?.onmessage({ kind: "exit", code: 1 }));
       // Its screen, as the host sends it on attach.
       case "attach_terminal":
+        terminalEvents[args.id] = (payload as { events: Channel<unknown> }).events;
         return (payload as { events: Channel<number[]> }).events.onmessage([
           ...new TextEncoder().encode(`shell ${args.id}`),
         ]);

@@ -120,17 +120,18 @@ test("switching tabs keeps the hidden project mounted: no second shell, none kil
   await expect(page.locator(".xterm")).toHaveCount(1);
 });
 
-test("an opened shell takes the keys; back to a project, its focus comes back", async ({ page }) => {
+test("an opened shell takes the keys; back to a project by its top bar tab, its focus comes back", async ({ page }) => {
   await launch(page, { projects: [alpha, beta] });
   const textarea = page.locator(".panes:not([inert]) .layer:not([hidden]) .xterm-helper-textarea");
+  const topBarTab = (name: string) => page.locator(".topbar .project-tab .name", { hasText: name });
   await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
   await expect(textarea).toBeFocused();
   await page.locator(".panes:not([inert]) .sidebar-project-row", { hasText: "alpha" }).hover();
   await page.locator(".panes:not([inert])").getByRole("button", { name: "New shell" }).click();
   await expect.poll(() => calls(page, "open_terminal")).toHaveLength(2);
   await expect(textarea).toBeFocused();
-  await tab(page, "beta").click();
-  await tab(page, "alpha").click();
+  await topBarTab("beta").click();
+  await topBarTab("alpha").click();
   await expect(textarea).toBeFocused();
 });
 
@@ -143,9 +144,39 @@ test("a shell tab's × kills its shell; closing the project only detaches the re
   await expect.poll(() => calls(page, "open_terminal")).toHaveLength(2);
   await utility.locator(".tab button[aria-label^=Close]").first().click();
   await expect.poll(() => calls(page, "kill_terminal")).toEqual([{ id: "t1" }]);
+  await expect(utility.getByRole("tablist", { name: "Shells of alpha" }).getByRole("tab")).toHaveCount(1);
   await page.getByRole("button", { name: "Close alpha" }).click();
   await expect.poll(() => calls(page, "close_project")).toEqual([{ path: alpha }]);
   expect(await calls(page, "kill_terminal")).toHaveLength(1);
+});
+
+test("a shell that exits closes its tab, nothing killed; the last one leaves a fresh tab", async ({ page }) => {
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] } });
+  const utility = page.locator(".panes:not([inert])");
+  const shellTabs = utility.getByRole("tablist", { name: "Shells" }).getByRole("tab");
+  await expect.poll(() => calls(page, "attach_terminal")).toHaveLength(2);
+  await page.evaluate(() => window.exitTerminal("t7"));
+  await expect(shellTabs).toHaveCount(1);
+  await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
+  await page.evaluate(() => window.exitTerminal("t8"));
+  await expect(utility.getByText("Click to open Terminal")).toBeVisible();
+  expect(await calls(page, "kill_terminal")).toHaveLength(0);
+});
+
+test("the projects list moves the keys: a shell's row to that shell, a project's row to the editor", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] }, files: { [file]: "line\n" } },
+    { [`last-file:${alpha}`]: file },
+  );
+  const utility = page.locator(".panes:not([inert])");
+  await expect(page.locator(".cm-content")).toBeVisible();
+  await utility.getByRole("tablist", { name: "Shells of alpha" }).getByRole("tab").nth(1).click();
+  await expect(utility.locator('[data-shell="t8"] .xterm-helper-textarea')).toBeFocused();
+  await utility.locator(".sidebar-project", { hasText: "alpha" }).click();
+  await expect(page.locator(".cm-content")).toBeFocused();
 });
 
 test("herdr-core's shells come back as tabs, reattached at the view's size: none opens", async ({ page }) => {
@@ -519,6 +550,16 @@ test.describe("a Mac", () => {
     await page.locator(".xterm-helper-textarea").focus();
     await page.keyboard.press("F1");
     await expect(page.getByRole("dialog", { name: "Keys" })).toContainText("Close the project⌘W");
+  });
+  test("a right-click menu opens on the release, which would light-dismiss it on the press", async ({ page }) => {
+    await launch(page, { projects: [alpha] });
+    await page
+      .locator(".topbar .project-tab[aria-current]")
+      .evaluate((tab) => tab.dispatchEvent(new MouseEvent("contextmenu", { buttons: 2, bubbles: true })));
+    const menu = page.getByRole("menu", { name: "alpha actions" });
+    await expect(menu).toBeHidden();
+    await page.evaluate(() => dispatchEvent(new PointerEvent("pointerup")));
+    await expect(menu).toBeVisible();
   });
 });
 
