@@ -1,4 +1,4 @@
-// Runner: the one-shot and long-running runs the IDE spawns itself (git, tasks), their output streamed line by line.
+// Runner: the one-shot and long-running runs the IDE spawns itself (git, tasks), their output streamed in lines.
 // Shells live in herdr-core (terminals.rs).
 use portable_pty::CommandBuilder;
 use std::collections::HashMap;
@@ -45,13 +45,14 @@ impl Runs {
 }
 
 /// Spawns `pipeline`, each command's stdout feeding the next one's stdin, and returns its run id. The last command's
-/// output lines and every command's error lines go to `send`, then `Exit` with the last command's code.
+/// output lines and every command's error lines go to `send`, a batch per pipe read (one IPC message, not one per
+/// line: a 40k-line status would flood the webview), then `Exit` with the last command's code.
 pub fn start(
     runs: &Runs,
     pipeline: &[Vec<String>],
     cwd: &str,
     env: HashMap<String, String>,
-    send: impl Fn(Event) + Clone + Send + 'static,
+    send: impl Fn(Vec<Event>) + Clone + Send + 'static,
 ) -> std::io::Result<u32> {
     let base = fresh_environment();
     let mut children: Vec<Child> = Vec::new();
@@ -92,9 +93,9 @@ pub fn start(
             .into_iter()
             .map(|mut c| c.wait().ok().and_then(|s| s.code()))
             .collect();
-        send(Event::Exit {
+        send(vec![Event::Exit {
             code: codes.last().copied().flatten(),
-        });
+        }]);
     });
     Ok(id)
 }
@@ -279,16 +280,17 @@ pub(crate) fn spawn(
 // across reads) sends that text as the line.
 fn stream(
     mut pipe: impl Read + Send + 'static,
-    send: impl Fn(Event) + Send + 'static,
+    send: impl Fn(Vec<Event>) + Send + 'static,
     wrap: fn(String) -> Event,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let (mut pending, mut drawn, mut carriage, mut chunk) = (Vec::new(), None, false, [0; 8192]);
         while let Ok(read @ 1..) = pipe.read(&mut chunk) {
+            let mut batch = Vec::new();
             for next in chunk[..read].iter().map(|&byte| Some(byte)).chain([None]) {
                 if carriage && next != Some(b'\n') {
                     let text = String::from_utf8_lossy(&std::mem::take(&mut pending)).into_owned();
-                    send(Event::Progress { line: text.clone() });
+                    batch.push(Event::Progress { line: text.clone() });
                     (drawn, carriage) = (Some(text), false);
                 }
                 match next {
@@ -302,7 +304,7 @@ fn stream(
                             .unwrap_or_else(|| String::from_utf8_lossy(&pending).into_owned());
                         pending.clear();
                         carriage = false;
-                        send(wrap(text));
+                        batch.push(wrap(text));
                     }
                     Some(byte) => {
                         pending.push(byte);
@@ -311,9 +313,12 @@ fn stream(
                     None => {}
                 }
             }
+            if !batch.is_empty() {
+                send(batch);
+            }
         }
         if !pending.is_empty() {
-            send(wrap(String::from_utf8_lossy(&pending).into_owned()));
+            send(vec![wrap(String::from_utf8_lossy(&pending).into_owned())]);
         }
     })
 }

@@ -11,7 +11,7 @@ export type Call = (cwd: string, onEvent: (e: Event) => void) => Promise<Started
 export const call =
   (command: string, args: Record<string, unknown> = {}): Call =>
   (cwd, onEvent) =>
-    invoke<Started>(command, { cwd, ...args, events: new Channel<Event>(onEvent) });
+    invoke<Started>(command, { cwd, ...args, events: new Channel<Event[]>((batch) => batch.forEach(onEvent)) });
 /** What a program in the terminal (Claude Code) reports of itself. */
 export type ProgramStatus = {
   state: "idle" | "working" | "blocked" | "done" | "error";
