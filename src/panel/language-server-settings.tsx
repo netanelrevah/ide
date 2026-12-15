@@ -14,16 +14,19 @@ function ServerSettings({ project, language }: { project: string; language: (typ
   const [options, setOptions] = useState("");
   const [answer, setAnswer] = useState("");
   useEffect(() => {
-    language_server_settings(project, language).then((settings) => {
-      setDisabled(settings.disabled);
-      setCommand(settings.command.join("\n"));
-      setEnvironment(
-        Object.entries(settings.environment)
-          .map(([name, value]) => `${name}=${value}`)
-          .join("\n"),
-      );
-      setOptions(settings.options == null ? "" : JSON.stringify(settings.options, null, 2));
-    });
+    language_server_settings(project, language).then(
+      (settings) => {
+        setDisabled(settings.disabled);
+        setCommand(settings.command.join("\n"));
+        setEnvironment(
+          Object.entries(settings.environment)
+            .map(([name, value]) => `${name}=${value}`)
+            .join("\n"),
+        );
+        setOptions(settings.options == null ? "" : JSON.stringify(settings.options, null, 2));
+      },
+      (error) => setAnswer(String(error)),
+    );
   }, [project, language]);
   const save = () => {
     try {
@@ -94,7 +97,10 @@ export function LanguageServerSettings() {
           <option key={path}>{path}</option>
         ))}
       </select>
-      {project && languages.map((language) => <ServerSettings key={language} project={project} language={language} />)}
+      {project &&
+        languages.map((language) => (
+          <ServerSettings key={`${project}:${language}`} project={project} language={language} />
+        ))}
     </>
   );
 }
