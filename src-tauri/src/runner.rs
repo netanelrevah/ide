@@ -274,34 +274,41 @@ pub(crate) fn spawn(
 }
 
 // Lossy, so a non-UTF-8 line (OEM code page tools) can't stop the pipe from draining. Bytes pile up until a `\r` or
-// `\n`, so a chunk boundary never splits a character. A `\r` sends what was drawn so far as `Progress` at once; a `\n`
-// right after it (CRLF) sends that text as the line.
+// `\n`, so a chunk boundary never splits a character. A `\r` not followed by `\n` in the same read sends what was
+// drawn so far as `Progress` (the end of the read is the `None` after the bytes); a `\n` in the next read (CRLF split
+// across reads) sends that text as the line.
 fn stream(
     mut pipe: impl Read + Send + 'static,
     send: impl Fn(Event) + Send + 'static,
     wrap: fn(String) -> Event,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
-        let (mut pending, mut drawn, mut chunk) = (Vec::new(), None, [0; 8192]);
+        let (mut pending, mut drawn, mut carriage, mut chunk) = (Vec::new(), None, false, [0; 8192]);
         while let Ok(read @ 1..) = pipe.read(&mut chunk) {
-            for &byte in &chunk[..read] {
-                match byte {
-                    b'\r' => {
-                        let text = String::from_utf8_lossy(&std::mem::take(&mut pending)).into_owned();
-                        send(Event::Progress { line: text.clone() });
-                        drawn = Some(text);
+            for next in chunk[..read].iter().map(|&byte| Some(byte)).chain([None]) {
+                if carriage && next != Some(b'\n') {
+                    let text = String::from_utf8_lossy(&std::mem::take(&mut pending)).into_owned();
+                    send(Event::Progress { line: text.clone() });
+                    (drawn, carriage) = (Some(text), false);
+                }
+                match next {
+                    Some(b'\r') => {
+                        carriage = true;
+                        drawn = None;
                     }
-                    b'\n' => {
+                    Some(b'\n') => {
                         let text = drawn
                             .take()
                             .unwrap_or_else(|| String::from_utf8_lossy(&pending).into_owned());
                         pending.clear();
+                        carriage = false;
                         send(wrap(text));
                     }
-                    _ => {
+                    Some(byte) => {
                         pending.push(byte);
                         drawn = None;
                     }
+                    None => {}
                 }
             }
         }

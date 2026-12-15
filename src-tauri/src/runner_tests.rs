@@ -41,11 +41,12 @@ fn streams_output_then_exit() {
 }
 
 #[test]
-fn a_carriage_return_sends_progress_at_once_and_a_crlf_is_one_line() {
+fn a_lone_carriage_return_sends_progress_and_a_crlf_is_one_line() {
     let (tx, rx) = channel();
-    // "é" split across two reads.
-    let pipe =
-        std::io::Cursor::new(b"\xc3".to_vec()).chain(std::io::Cursor::new(b"\xa9 1%\r2%\r\nlast\n\ntail".to_vec()));
+    // One read each: "é" is split across the first two, and the last CRLF across the last two.
+    let pipe = std::io::Cursor::new(b"\xc3".to_vec())
+        .chain(std::io::Cursor::new(b"\xa9 1%\r2%\r\nlast\n\nsplit\r".to_vec()))
+        .chain(std::io::Cursor::new(b"\nend".to_vec()));
     stream(pipe, move |e| tx.send(e).unwrap(), |line| Event::Stdout { line })
         .join()
         .unwrap();
@@ -55,11 +56,12 @@ fn a_carriage_return_sends_progress_at_once_and_a_crlf_is_one_line() {
         rx.iter().collect::<Vec<_>>(),
         [
             progress("é 1%"),
-            progress("2%"),
             stdout("2%"),
             stdout("last"),
             stdout(""),
-            stdout("tail")
+            progress("split"),
+            stdout("split"),
+            stdout("end")
         ]
     );
 }
@@ -94,7 +96,7 @@ fn the_callers_env_wins_over_the_fresh_one() {
     let (tx, rx) = channel();
     start(&Runs::default(), &[echo], ".", env, move |e| tx.send(e).unwrap()).unwrap();
     assert_eq!(
-        rx.iter().find(|e| !matches!(e, Event::Progress { .. })).unwrap(), // cmd's CRLF draws it first
+        rx.recv().unwrap(),
         Event::Stdout {
             line: "no-such-folder".into()
         }
