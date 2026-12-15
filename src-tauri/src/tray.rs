@@ -15,15 +15,15 @@ use tauri::{
 const TRAY_ICON: &str = "tray";
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     TrayIconBuilder::with_id(TRAY_ICON)
         .icon(app.default_window_icon().expect("bundle icon").clone())
         .tooltip("IDE")
-        .menu(&Menu::with_items(app, &[&quit])?)
+        .menu(&Menu::with_items(app, &[&quit_item])?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| {
             if e.id().as_ref() == "quit" {
-                app.exit(0)
+                quit(app)
             }
         })
         .on_tray_icon_event(|tray, e| {
@@ -51,6 +51,45 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
+}
+
+pub fn quit(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        close_project_windows(&app).await;
+        app.exit(0)
+    });
+}
+
+/// A page that hangs, or a save that does, holds a quit no longer than this.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Closes the project windows as the user would, so each page saves its editors first, and waits until they're gone.
+/// The saved session still lists them, for an update's relaunch.
+pub async fn close_project_windows(app: &AppHandle) {
+    app.state::<Mutex<Placements>>()
+        .lock()
+        .expect("placements lock")
+        .save_last(app);
+    let open = || app.webview_windows().into_iter().filter(|(label, _)| label != "main");
+    for (label, window) in open() {
+        if let Err(e) = window.close() {
+            eprintln!("close {label}: {e}")
+        }
+    }
+    let started = Instant::now();
+    while open().next().is_some() && started.elapsed() < CLOSE_TIMEOUT {
+        tokio::time::sleep(Duration::from_millis(50)).await
+    }
+}
+
+/// An update that failed to install after `close_project_windows`: the windows come back.
+pub fn reopen_project_windows(app: &AppHandle) -> tauri::Result<()> {
+    app.state::<Mutex<Placements>>()
+        .lock()
+        .expect("placements lock")
+        .saved_last = false;
+    restore_session(app)
 }
 
 /// A downloaded update: a dot on the tray icon and its version in the tooltip; None: the plain icon.
@@ -197,6 +236,9 @@ pub struct Placements {
     /// A project window holds focus (the panel's doesn't count).
     #[serde(skip)]
     project_window_focused: bool,
+    /// The IDE is closing its windows: what was saved before stays.
+    #[serde(skip)]
+    saved_last: bool,
 }
 
 /// The open project windows for `--restore-session`, saved as they change: an installer kills the IDE, no shutdown
@@ -221,7 +263,15 @@ impl Placements {
         Mutex::new(toml::from_str(&text).unwrap_or_default())
     }
 
+    fn save_last(&mut self, app: &AppHandle) {
+        self.save(app);
+        self.saved_last = true;
+    }
+
     fn save(&self, app: &AppHandle) {
+        if self.saved_last {
+            return;
+        }
         let write = |name: &str, text: Result<String, toml::ser::Error>| -> tauri::Result<()> {
             let file = app_data_file(app, name)?;
             std::fs::create_dir_all(file.parent().expect("file in app data dir"))?;

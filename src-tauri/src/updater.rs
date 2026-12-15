@@ -125,7 +125,7 @@ pub fn set_pending(app: &AppHandle, update: Option<(Update, Vec<u8>)>) -> tauri:
 /// Windows: the installer closes the IDE and starts it again with `--restore-session` (`installerArgs`). macOS: the
 /// bundle is swapped in place; a shell waits for this process to exit, since single-instance would hand an earlier
 /// launch to it, then opens the new one.
-pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let Some((update, bytes)) = app
         .state::<PendingUpdate>()
         .0
@@ -135,7 +135,11 @@ pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     else {
         return Ok(());
     };
-    update.install(bytes)?;
+    tray::close_project_windows(app).await;
+    if let Err(e) = update.install(bytes) {
+        tray::reopen_project_windows(app)?;
+        return Err(e.into());
+    }
     #[cfg(target_os = "macos")]
     std::process::Command::new("sh")
         .arg("-c")

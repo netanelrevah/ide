@@ -88,7 +88,7 @@ pub fn project_windows(windows: State<tray::Windows>) -> HashMap<String, Vec<Str
 
 #[tauri::command]
 pub fn quit(app: AppHandle) {
-    app.exit(0)
+    tray::quit(&app)
 }
 
 /// The calling project window's projects, in tab order.
