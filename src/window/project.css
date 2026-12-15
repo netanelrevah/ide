@@ -98,8 +98,17 @@
   }
   .editing {
     grid-area: 2 / 1;
-    width: calc(120ch + 40px);
+    --width: calc(120ch + 40px);
+    width: var(--width);
     background: var(--bg-editor);
+  }
+  /* The editor's split diff (editor.tsx): two 120-column sides. The card grows past the grid's track, which keeps its
+     size, so the terminal doesn't move or resize: the card runs on over the empty window to the right, side by side
+     over the terminal to the left. */
+  .editing:has(.cm-mergeView) {
+    width: calc(240ch + 80px);
+    margin-inline-end: calc(var(--width) - 240ch - 80px);
+    z-index: 1;
   }
   .utility {
     grid-area: 1 / 1;
@@ -123,12 +132,15 @@
   .editing {
     grid-area: 1 / 2;
   }
+  .editing:has(.cm-mergeView) {
+    margin-inline: calc(var(--width) - 240ch - 80px) 0;
+  }
 }
 /* The editor's minimap (editor.tsx, app.tsx's `minimap`) past the guide: the card grows by its 100 px, the terminal
    keeping its 80 columns. */
 @media (min-width: 2004px) {
   .editing {
-    width: calc(120ch + 140px);
+    --width: calc(120ch + 140px);
   }
 }
 /* Tabs: one card at a time, the other kept (a hidden terminal keeps its size); Alt+F12 switches. */
@@ -233,7 +245,7 @@
   font: inherit;
   cursor: pointer;
 }
-.project-tab .close {
+:is(.project-tab, .editing) .close {
   display: grid;
   place-items: center;
   width: 18px;
@@ -247,10 +259,17 @@
   cursor: pointer;
   opacity: 0;
 }
+/* The split diff's close (editor.tsx), in the header's end. */
+.editing .close {
+  position: absolute;
+  inset: 7px 8px auto auto;
+  margin: 0;
+  opacity: 1;
+}
 .project-tab:is(:hover, :focus-within, [aria-current="page"]) .close {
   opacity: 1;
 }
-.project-tab .close:hover {
+:is(.project-tab, .editing) .close:hover {
   background: var(--bg-control-hover);
   color: var(--text-strong);
 }
@@ -691,6 +710,12 @@
   /* editor.tsx's split diff: two editors side by side, the pane's height */
   > .cm-mergeView {
     height: 100%;
+  }
+  /* The editor under it, kept for the edits, saves and caret. Not `display: none`: CodeMirror's `display: flex` is
+     !important. */
+  > .cm-editor:has(~ .cm-mergeView) {
+    height: 0;
+    visibility: hidden;
   }
 }
 .pane-header {

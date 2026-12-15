@@ -55,6 +55,7 @@ import {
 } from "../ipc/git";
 import { read_file, write_file } from "../ipc/files";
 import { onFileChanged, onGitChanged } from "../ipc/watcher";
+import { icon } from "../panel/panel";
 
 /** Where a match is: `line` and `column` from 1, `length` in characters. */
 export type At = { line: number; column: number; length: number };
@@ -531,6 +532,8 @@ export function Editor({
 }: EditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(undefined);
+  // Set while the split diff is open: its close, for the button.
+  const [closer, setCloser] = useState<() => boolean>();
   useEffect(() => {
     const reportCaret = () => {
       const { head } = view.state.selection.main;
@@ -676,8 +679,8 @@ export function Editor({
     const saveKeys = keymap.of([{ key: "Mod-s", run: () => save(view, refused), preventDefault: true }]);
     /* A double click on a changed line's number opens the whole file against its bar's revision (@codemirror/merge's
        side by side view, the old text read-only) in place of the editor, which stays underneath and takes the new
-       side's edits, saves and caret. The card widens to hold two 120-column sides; where the pane's row can't, the
-       press's unified diff stays. Esc, or a double click on a number, closes it. */
+       side's edits, saves and caret. The card widens (project.css) to hold two 120-column sides; where the pane's row
+       can't, the press's unified diff stays. Esc, a double click on a number, or the close button closes it. */
     let split: MergeView | undefined;
     const parent = host.current!;
     const card = parent.closest<HTMLElement>(".editing");
@@ -686,8 +689,7 @@ export function Editor({
       const { doc, selection } = split.b.state;
       split.destroy();
       split = undefined;
-      card!.style.width = "";
-      view.dom.style.display = "";
+      setCloser(undefined);
       // A doc that moved on without the split (a reload from disk) keeps its own caret.
       if (doc.eq(view.state.doc))
         view.dispatch({ selection, effects: EditorView.scrollIntoView(selection.main.head, { y: "nearest" }) });
@@ -700,8 +702,6 @@ export function Editor({
       Promise.all([readOriginal(kind), loadLanguage(path)]).then(([original, support]) => {
         if (destroyed || split) return;
         if (diffShown) hideDiff();
-        card.style.width = `${needed}px`;
-        view.dom.style.display = "none";
         const sides = [
           support ?? [],
           lineNumbers({ domEventHandlers: { dblclick: closeSplit } }),
@@ -737,6 +737,7 @@ export function Editor({
             ],
           },
         });
+        setCloser(() => closeSplit);
         split.b.focus();
       });
     };
@@ -836,7 +837,16 @@ export function Editor({
     view.dispatch({ selection: { anchor: offset }, effects: EditorView.scrollIntoView(offset, { y: "center" }) });
     view.focus();
   }, [goTo]);
-  return <div class="editor" ref={host} />;
+  return (
+    <>
+      <div class="editor" ref={host} />
+      {closer && (
+        <button class="close" aria-label="Close the side by side diff" title="Close (Esc)" onClick={closer}>
+          {icon("M4 4l8 8M12 4l-8 8", 10)}
+        </button>
+      )}
+    </>
+  );
 }
 
 const splitPath = (path: string) => path.split(/[\\/]/).filter(Boolean);

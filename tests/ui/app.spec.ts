@@ -789,6 +789,84 @@ test("a change on disk while the split is open closes it: the editor shows the d
   await expect(page.locator(".cm-line")).toHaveText(["one", "two!", "three", "four", ""]);
 });
 
+// 80 lines with one inserted after the first and the 30th deleted: long enough to scroll, the two sides' lines aligned.
+const [oldLines, newLines] = [Array.from({ length: 80 }, (_, i) => `const l${i + 1} = ${i + 1};`), [] as string[]];
+newLines.push(oldLines[0]!, "const inserted = 0;", ...oldLines.slice(1, 29), ...oldLines.slice(30));
+const longSplitScenario = {
+  projects: [alpha],
+  files: { [file]: `${newLines.join("\n")}\n` },
+  stdout: {
+    [`call_git_diff_head ${file}`]: ["@@ -1,0 +2 @@", "+const inserted = 0;", "@@ -30 +30,0 @@", "-const l30 = 30;"],
+    "call_git_show_head src/main.ts": oldLines,
+  },
+};
+
+// The widths where each view holds the split's two sides: side by side from 1904, stacked just under it.
+for (const { view, width, storage, terminal } of [
+  { view: "side by side", width: 2100, storage: {}, terminal: true },
+  { view: "stacked", width: 1900, storage: {}, terminal: true },
+  { view: "tabs", width: 1900, storage: { "split-view": '"tabs"' }, terminal: false },
+])
+  test.describe(`the split diff, ${view}`, () => {
+    const box = async (locator: Locator) => (await locator.boundingBox())!;
+    const open = async (page: Page) => {
+      await page.setViewportSize({ width, height: 1080 });
+      await launch(page, longSplitScenario, { [`last-file:${alpha}`]: file, ...storage });
+      await expect(page.locator(".cm-lineNumbers .cm-changed-local").first()).toBeVisible();
+      const before = { card: await box(page.locator(".editing")), terminal: await box(page.locator(".views")) };
+      await page.locator(".cm-lineNumbers .cm-changed-local").first().dblclick();
+      await expect(page.locator(".cm-mergeView")).toHaveCount(1);
+      return before;
+    };
+    const line = (page: Page, side: "a" | "b", text: string) =>
+      page.locator(`.cm-merge-${side} .cm-line`, { hasText: text });
+
+    test("the sides are level columns in the card, the old left of the new, over no editor", async ({ page }) => {
+      await open(page);
+      const [old, current, header] = await Promise.all([
+        box(page.locator(".cm-merge-a")),
+        box(page.locator(".cm-merge-b")),
+        box(page.locator(".editing .pane-header")),
+      ]);
+      expect(current.y).toBe(old.y);
+      expect(current.x).toBeGreaterThanOrEqual(old.x + old.width - 0.5);
+      expect(old.y).toBeLessThan(header.y + header.height + 2);
+      await expect(page.locator(".editor > .cm-editor")).toBeHidden();
+    });
+
+    test("the card's widening leaves the terminal's box alone", async ({ page }) => {
+      test.skip(!terminal);
+      const before = await open(page);
+      const [card, shell] = await Promise.all([box(page.locator(".editing")), box(page.locator(".views"))]);
+      for (const key of ["x", "y", "width", "height"] as const) expect(shell[key]).toBeCloseTo(before.terminal[key], 0);
+      // Side by side the card runs over the terminal; stacked it runs on to the right, over nothing.
+      if (view === "side by side") expect(card.x).toBeLessThan(shell.x + shell.width);
+      else expect(card.width).toBeGreaterThan(before.card.width);
+    });
+
+    test("a wheel on the new side scrolls both, the lines of both sides staying aligned", async ({ page }) => {
+      await open(page);
+      const [old, current] = [line(page, "a", "l31 = 31"), line(page, "b", "l31 = 31")];
+      expect((await box(old)).y).toBeCloseTo((await box(current)).y, 0);
+      const start = (await box(current)).y;
+      const side = await box(page.locator(".cm-merge-b"));
+      await page.mouse.move(side.x + 200, side.y + 100);
+      await page.mouse.wheel(0, 300);
+      await expect.poll(async () => (await box(current)).y).toBeLessThan(start - 100);
+      expect((await box(old)).y).toBeCloseTo((await box(current)).y, 0);
+    });
+
+    test("the close button closes it and gives the card back as it was", async ({ page }) => {
+      const before = await open(page);
+      await page.getByRole("button", { name: "Close the side by side diff" }).click();
+      await expect(page.locator(".cm-mergeView")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Close the side by side diff" })).toHaveCount(0);
+      await expect(page.locator(".editor > .cm-editor")).toBeVisible();
+      expect(await box(page.locator(".editing"))).toEqual(before.card);
+      if (terminal) expect(await box(page.locator(".views"))).toEqual(before.terminal);
+    });
+  });
+
 test("a narrow window keeps the unified diff on a double click", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
