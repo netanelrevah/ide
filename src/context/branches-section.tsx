@@ -36,7 +36,9 @@ export function Branches({ branches, onGit }: Props) {
             class="section-row"
             title={name}
             aria-current={current}
-            onClick={() => run(call_git_switch(name, remote))}
+            onClick={() => {
+              if (!current) run(call_git_switch(name, remote));
+            }}
           >
             <span class="stash-message">{name}</span>
             <span class="row-meta">{track}</span>

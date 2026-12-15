@@ -57,8 +57,9 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
   panel/              Tray panel: Projects (recents, search, open) | Terminals (every IDE shell: Show, Kill; restart, update the core);
                       settings.tsx: its Settings page (update lane and folder, Claude Code registration)
   window/             Project window: topbar.tsx (project tabs, "+", own buttons, drag strip), project.css (layout, panes)
-  context/            Context's utility tabs (context.tsx): git-section.tsx, branches-section.tsx (Branches: switch, push), and section.tsx (the rows it shares with
-                      the search tree); watches its project (ipc/watcher.ts); caret-history.tsx (the held-Alt box)
+  context/            Context's utility tabs (context.tsx): git-section.tsx, branches-section.tsx (switch, push), and
+                      section.tsx (the rows it shares with the search tree); watches its project (ipc/watcher.ts);
+                      caret-history.tsx (the held-Alt box)
   editor/             Editing pane (editing-pane.tsx): the editor (editor.tsx: CodeMirror 6, 120 columns, save,
                       highlighting, git change bars and diff against the branch's base, search match marks) and its status line
                       (caret, the file's git state from Context, language, indentation, line ending) over the search bar;

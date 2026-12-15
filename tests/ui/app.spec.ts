@@ -949,12 +949,12 @@ test("branches: local and remote with ahead / behind; a click switches (a remote
     },
     stderr: { "call_git_switch fix": ["error: Your local changes would be overwritten"] },
   });
-  const switchCalls = async () =>
-    (await gitCalls(page)).filter((c) => c.cmd !== "call_git_branch_list" && /switch|push/.test(c.cmd));
+  const branchActions = async () => (await gitCalls(page)).filter((c) => /switch|push/.test(c.cmd));
   const question = page.getByRole("dialog");
   const rows = page.locator(".section-row[title]");
   await expect(rows.getByText("ahead 1, behind 2")).toBeVisible();
   await expect(rows).toHaveText(["mainahead 1, behind 2", "fix", "origin/main"]);
+  await rows.nth(0).click();
   await rows.nth(1).click();
   await expect(page.getByRole("alert")).toHaveText("error: Your local changes would be overwritten");
   await rows.nth(2).click();
@@ -964,14 +964,14 @@ test("branches: local and remote with ahead / behind; a click switches (a remote
   await page.getByRole("button", { name: "Force push" }).click();
   await question.getByRole("button", { name: "Yes" }).click();
   await expect
-    .poll(async () => (await switchCalls()).map(({ cmd, args }) => [cmd, args.branch ?? args.force]))
+    .poll(async () => (await branchActions()).map(({ cmd, args }) => [cmd, args.branch ?? args.force]))
     .toEqual([
       ["call_git_switch", "fix"],
       ["call_git_switch", "origin/main"],
       ["call_git_push", false],
       ["call_git_push", true],
     ]);
-  expect((await switchCalls()).find((c) => c.args.branch === "origin/main")?.args.track).toBe(true);
+  expect((await branchActions()).find((c) => c.args.branch === "origin/main")?.args.track).toBe(true);
 });
 
 test("Commit (and Ctrl+Enter) is off without a message; it commits the message whole; git's error shows over the box, the lists stay, an edit clears it; git outputs' tab marks it", async ({
