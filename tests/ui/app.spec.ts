@@ -1358,6 +1358,29 @@ test("In file finds again when the file changes on disk under the bar", async ({
   await expect(page.locator(".cm-search-match")).toHaveCount(3);
 });
 
+test("In file's matches follow a change under the bar without moving the caret", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\none\n" } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").press("Control+KeyF");
+  await page.keyboard.type("one");
+  await page.keyboard.press("ArrowDown");
+  const count = page.locator(".search-bar .count");
+  await expect(count).toHaveText("2 / 2");
+  await page.evaluate(
+    ([alpha, file]) => {
+      window.scenario.files![file] = "one\none\none\n";
+      window.emit("files-changed", { cwd: alpha, folders: ["src"] });
+    },
+    [alpha, file] as const,
+  );
+  await expect(count).toHaveText("2 / 3");
+  await page.keyboard.press("ArrowDown");
+  await expect(count).toHaveText("3 / 3");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("X");
+  await expect(page.locator(".cm-line")).toHaveText(["one", "X", "one", ""]);
+});
+
 test("a selection fills the query: Ctrl+Shift+F searches it in files, Alt+C turns match case on", async ({ page }) => {
   await launch(page, { projects: [alpha], files: { [file]: "one two\n" } }, { [`last-file:${alpha}`]: file });
   await page.locator(".cm-content").press("Shift+End");
