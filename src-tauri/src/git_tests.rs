@@ -103,10 +103,6 @@ fn a_path_never_reads_as_an_option() {
         ["show", "HEAD:./--output=C:/evil"]
     );
     assert_eq!(arguments(build_last_commits_pipeline(path))[5..], ["--", path]);
-    assert_eq!(
-        arguments(build_check_ignore_pipeline(&[path.into(), "src/".into()])),
-        ["check-ignore", "--", path, "src/"]
-    );
     assert_eq!(arguments(build_add_pipeline(Some(path))), ["add", "--", path]);
     assert_eq!(
         arguments(build_reset_pipeline(Some(path))),
@@ -120,6 +116,45 @@ fn a_path_never_reads_as_an_option() {
         arguments(build_stash_push_pipeline(Some("--all"), true)),
         ["stash", "push", "--include-untracked", "--message", "--all"]
     );
+}
+
+#[test]
+fn check_ignore_takes_paths_past_the_command_line_limit_on_its_input() {
+    let root = create_test_root("ide-git-check-ignore-input");
+    std::fs::create_dir_all(&root).unwrap();
+    assert!(read_output(&root, &["init", "--quiet"]).is_some());
+    std::fs::write(root.join(".gitignore"), "*.log\nbuild*/\n").unwrap();
+    let paths: Vec<String> = (0..5000)
+        .map(|index| match index % 3 {
+            0 => format!("a-long-folder-name/entry-with-a-long-name-{index}.log"),
+            1 => format!("a-long-folder-name/entry-with-a-long-name-{index}.txt"),
+            _ => format!("a-long-folder-name/build{index}/"),
+        })
+        .collect();
+    let input = paths.join("\n").into_bytes();
+    assert!(input.len() > 200_000);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let pipeline = build_check_ignore_pipeline();
+    let send = move |batch| sender.send(batch).unwrap();
+    crate::runner::start(
+        &crate::runner::Runs::default(),
+        &pipeline,
+        root.to_str().unwrap(),
+        Default::default(),
+        Some(input),
+        send,
+    )
+    .unwrap();
+    let ignored: Vec<String> = receiver
+        .iter()
+        .flatten()
+        .filter_map(|event| match event {
+            crate::runner::Event::Stdout { line } => Some(line),
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<&String> = paths.iter().filter(|path| !path.ends_with(".txt")).collect();
+    assert_eq!(ignored.iter().collect::<Vec<_>>(), expected);
 }
 
 #[test]

@@ -78,10 +78,9 @@ pub fn build_last_commits_pipeline(path: &str) -> Vec<Vec<String>> {
     ])
 }
 
-pub fn build_check_ignore_pipeline(paths: &[String]) -> Vec<Vec<String>> {
-    git(["check-ignore", "--"]
-        .into_iter()
-        .chain(paths.iter().map(String::as_str)))
+/// The paths to check go to its input, a line each: arguments would hit Windows' 32k command line.
+pub fn build_check_ignore_pipeline() -> Vec<Vec<String>> {
+    git(["check-ignore", "--stdin"])
 }
 
 pub fn build_init_pipeline() -> Vec<Vec<String>> {

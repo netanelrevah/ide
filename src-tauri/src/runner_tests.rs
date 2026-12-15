@@ -12,7 +12,7 @@ fn run(runs: &Runs, pipeline: &[Vec<String>]) -> (u32, Receiver<Event>) {
 
 fn run_with(runs: &Runs, pipeline: &[Vec<String>], env: HashMap<String, String>) -> (u32, Receiver<Event>) {
     let (tx, rx) = channel();
-    let id = start(runs, pipeline, ".", env, move |batch| {
+    let id = start(runs, pipeline, ".", env, None, move |batch| {
         batch.into_iter().for_each(|e| tx.send(e).unwrap())
     })
     .unwrap();
