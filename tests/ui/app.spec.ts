@@ -385,6 +385,7 @@ test("git outputs open at the last run and stay when focus leaves", async ({ pag
   });
   await page.setViewportSize({ width: 1600, height: 720 });
   const output = page.locator(".output");
+  await expect(page.locator(".project")).toHaveAttribute("data-view", "stacked");
   await showUtilityTab(page, "git");
   await page.getByRole("button", { name: "Git outputs" }).click();
   await expect(output.locator(".run").last()).toBeInViewport();
@@ -396,6 +397,7 @@ test("git outputs open at the last run and stay when focus leaves", async ({ pag
 test("a progress bar in git outputs redraws one line in place", async ({ page }) => {
   await launch(page, { projects: [alpha], progress: { [status]: ["Receiving 1%", "Receiving 50%"] } });
   await page.setViewportSize({ width: 1600, height: 720 });
+  await expect(page.locator(".project")).toHaveAttribute("data-view", "stacked");
   await showUtilityTab(page, "git");
   await page.getByRole("button", { name: "Git outputs" }).click();
   await expect(page.locator(".output pre > span")).toHaveText(["Receiving 50%"]);
@@ -536,6 +538,24 @@ test("with the sidebar Git leaves the strip for its bottom half: under Spaces si
   await page.setViewportSize({ width: 800, height: 900 });
   await expect(sidebar).toHaveCount(0);
   await expect(strip.getByRole("tab", { name: "git" })).toHaveText("git 1");
+});
+
+test("with the sidebar side by side, Git and Branches are tabs under Spaces: one shows at a time, the choice stays", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], stdout: { [status]: ["## main", " M src/main.ts"] } });
+  await page.setViewportSize({ width: 1904, height: 1080 });
+  const sidebar = page.locator(".panes:not([inert]) .sidebar");
+  const [change, branches] = [sidebar.locator(".git-row", { hasText: "main.ts" }), sidebar.getByText("Force push")];
+  await expect(change).toBeVisible();
+  await expect(branches).toBeHidden();
+  await sidebar.getByRole("tab", { name: "branches" }).click();
+  await expect(branches).toBeVisible();
+  await expect(change).toBeHidden();
+  await expect(sidebar.locator(".spaces")).toBeVisible();
+  await page.reload();
+  await expect(branches).toBeVisible();
+  await expect(change).toBeHidden();
 });
 
 test("the tabs view shows one card at a time, Alt+F12 switches; a full screen has side by side only", async ({
@@ -1033,6 +1053,7 @@ test("branches: local with ahead / behind, remote ones listed only once opened; 
     (await gitCalls(page)).some((c) => c.cmd === "call_git_branch_list" && c.args.remote);
   const question = page.getByRole("dialog");
   const rows = page.locator(".section-row[title]");
+  await showUtilityTab(page, "branches");
   await expect(rows).toHaveText(["mainahead 1, behind 2", "fix"]);
   expect(await remoteListed()).toBe(false);
   await page.getByRole("button", { name: "Remote" }).click();

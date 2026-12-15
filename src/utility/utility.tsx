@@ -114,6 +114,7 @@ function Sidebar({ context, children }: { context: Page[]; children: ComponentCh
       line.onpointermove = null;
     };
   };
+  const [page, setPage] = useRemembered<Page["key"]>("sidebar-page", context[0]!.key);
   const halfClass = (key: typeof half) => (half === key ? "sidebar-half shown" : "sidebar-half");
   return (
     <nav class="sidebar" aria-label="Sidebar">
@@ -137,8 +138,20 @@ function Sidebar({ context, children }: { context: Page[]; children: ComponentCh
         {children}
       </div>
       <div class="sidebar-split" onPointerDown={drag} />
+      <div class="tabs sidebar-pages" role="tablist" aria-label="Context pages">
+        {context.map((p) => (
+          <Tab
+            key={p.key}
+            name={p.name}
+            label={p.label}
+            hint={p.hint}
+            selected={page === p.key}
+            onSelect={() => setPage(p.key)}
+          />
+        ))}
+      </div>
       {context.map((p) => (
-        <div key={p.key} class={halfClass(p.key)}>
+        <div key={p.key} class={`${halfClass(p.key)}${page === p.key ? " paged" : ""}`}>
           {p.content}
         </div>
       ))}
