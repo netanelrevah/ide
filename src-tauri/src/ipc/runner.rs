@@ -13,11 +13,11 @@ use tauri::{Manager, State, Window};
 #[derive(serde::Serialize)]
 pub struct Started {
     id: u32,
-    pipeline: Vec<Vec<String>>,
+    pub(super) pipeline: Vec<Vec<String>>,
 }
 
 /// Runs `pipeline` in `cwd`, which must be one of the calling window's projects. Output arrives on `events` in batches,
-/// `Exit` last.
+/// `Exit` last. `input` is the first command's stdin.
 pub(super) fn start_in_project(
     window: &Window,
     windows: &tray::Windows,

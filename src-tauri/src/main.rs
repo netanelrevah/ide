@@ -99,6 +99,7 @@ fn main() {
         })
         .manage(tray::Windows::default())
         .manage(runner::Runs::default())
+        .manage(search::FileLists::default())
         .manage(language_servers::LanguageServers::default())
         .manage(Arc::new(terminals::Terminals::default()))
         .manage(watcher::Watchers::default())

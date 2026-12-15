@@ -3,6 +3,44 @@
 // no shell reads it; the bar's options come as booleans. Dot folders are searched (`.git` isn't); a git-ignored one only
 // once `files::set_searched` lists it.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+/// What `fd` listed, kept per project and searched folder until the watcher reports a change: a keystroke in Files
+/// filters this list (fzf's stdin) instead of walking the tree again.
+#[derive(Default)]
+pub struct FileLists(Mutex<HashMap<ListKey, Slot>>);
+
+type ListKey = (String, Option<String>);
+type Slot = Arc<Mutex<Option<Arc<Vec<u8>>>>>;
+
+impl FileLists {
+    /// The kept list, or what `list` makes of it, kept. Only the walks of the same folder wait for each other (a
+    /// keystroke meanwhile waits for the walk instead of making its own); the map is locked just to find the slot. A
+    /// change reported during a walk takes the slot out of the map, so the walk's list goes to no one after it.
+    pub fn get_or_list(
+        &self,
+        cwd: &str,
+        path: Option<&str>,
+        list: impl FnOnce() -> std::io::Result<Vec<u8>>,
+    ) -> std::io::Result<Arc<Vec<u8>>> {
+        let key: ListKey = (cwd.to_string(), path.map(String::from));
+        let slot = self.0.lock().unwrap().entry(key).or_default().clone();
+        let mut kept = slot.lock().unwrap();
+        if let Some(files) = &*kept {
+            return Ok(files.clone());
+        }
+        let files = Arc::new(list()?);
+        *kept = Some(files.clone());
+        Ok(files)
+    }
+
+    /// Forgets the project's lists: files were added, removed or ignored.
+    pub fn forget(&self, cwd: &str) {
+        self.0.lock().unwrap().retain(|(root, _), _| root != cwd);
+    }
+}
+
 pub fn build_fd_fzf_pipeline(query: &str, match_case: bool, path: Option<&str>) -> Vec<Vec<String>> {
     let case = if match_case {
         "--no-ignore-case"

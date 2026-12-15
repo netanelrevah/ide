@@ -370,6 +370,13 @@ pub fn remember_focus(window: &tauri::Window, focused: bool) {
     let mut placements = placements.lock().expect("placements lock");
     placements.focus_changed(window.label(), focused);
     placements.save(window.app_handle());
+    if focused {
+        // The webview refreshes on focus; a watcher's dropped overflow may have left the Files lists stale.
+        let lists = window.state::<crate::search::FileLists>();
+        let windows = window.state::<Windows>();
+        let windows = windows.0.lock().expect("windows lock");
+        windows.0.get(window.label()).into_iter().flatten().for_each(|project| lists.forget(project));
+    }
 }
 
 impl Placement {
