@@ -54,7 +54,7 @@ import {
   call_git_show_head,
 } from "../ipc/git";
 import { read_file, write_file } from "../ipc/files";
-import { onFilesChanged, onGitChanged } from "../ipc/watcher";
+import { onFileChanged, onGitChanged } from "../ipc/watcher";
 
 /** Where a match is: `line` and `column` from 1, `length` in characters. */
 export type At = { line: number; column: number; length: number };
@@ -805,14 +805,8 @@ export function Editor({
     view.scrollDOM.addEventListener("scrollend", rememberPosition);
     view.contentDOM.addEventListener("blur", () => save(view));
     showChangeBars();
-    // Change bars follow git's view; the text follows the file's own folder.
-    const folder = path
-      .slice(cwd.length + 1)
-      .replaceAll("\\", "/")
-      .split("/")
-      .slice(0, -1)
-      .join("/");
-    const stops = [onGitChanged(cwd, showChangeBars), onFilesChanged(cwd, folder, reload)];
+    const relative = path.slice(cwd.length + 1).replaceAll("\\", "/");
+    const stops = [onGitChanged(cwd, showChangeBars), onFileChanged(cwd, relative, reload)];
     if (live)
       liveEditors.set(path, () => ({
         path,

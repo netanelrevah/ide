@@ -49,10 +49,18 @@ export const onIgnoreChanged = (cwd: string, folder: string, refresh: () => void
   return () => void stopping.then((stop) => stop());
 };
 
-/** `refresh` when `folder`'s entries (project-relative, "/"-separated, "" for the root) may have changed. */
-export const onFilesChanged = (cwd: string, folder: string, refresh: () => void) =>
+const onFoldersChanged = (cwd: string, concerns: (folder: string) => boolean, refresh: () => void) =>
   onChange<{ cwd: string; folders: string[] | null }>(
     "files-changed",
-    (changed) => changed.cwd === cwd && (!changed.folders || changed.folders.includes(folder)),
+    (changed) => changed.cwd === cwd && (!changed.folders || changed.folders.some(concerns)),
     refresh,
   );
+
+/** `refresh` when `folder`'s entries (project-relative, "/"-separated, "" for the root) may have changed. */
+export const onFilesChanged = (cwd: string, folder: string, refresh: () => void) =>
+  onFoldersChanged(cwd, (changed) => changed === folder, refresh);
+
+/** `refresh` when `file` (project-relative, "/"-separated) may have changed: an entry of its folder or of one above it,
+    as renaming a folder reports only the folder. */
+export const onFileChanged = (cwd: string, file: string, refresh: () => void) =>
+  onFoldersChanged(cwd, (changed) => changed === "" || file.startsWith(`${changed}/`), refresh);
