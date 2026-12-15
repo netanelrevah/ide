@@ -781,7 +781,7 @@ test("a change on disk while the split is open closes it: the editor shows the d
   await page.evaluate(
     ([alpha, file]) => {
       window.scenario.files![file!] = "one\ntwo!\nthree\nfour\n";
-      window.emit("git-changed", alpha);
+      window.emit("files-changed", { cwd: alpha, folders: ["src"] });
     },
     [alpha, file],
   );
@@ -1350,7 +1350,7 @@ test("In file finds again when the file changes on disk under the bar", async ({
   await page.evaluate(
     ([alpha, file]) => {
       window.scenario.files![file] = "one\none\none\n";
-      window.emit("git-changed", alpha);
+      window.emit("files-changed", { cwd: alpha, folders: ["src"] });
     },
     [alpha, file] as const,
   );
@@ -1519,23 +1519,36 @@ test("the watcher refreshes the search tree, Git and an unedited editor; a delet
   await expect(rows).toHaveText(["▾src", "main.ts"]);
   expect(await calls(page, "watch")).toEqual([{ cwd: alpha }]);
   await page.evaluate(
-    ([alpha, file, status]) => {
-      window.scenario.files![file] = "zero\none\n";
+    ([alpha, status]) => {
       window.scenario.files![`${alpha}/README.md`] = "";
       window.scenario.stdout![status] = ["## main", "?? README.md"];
     },
-    [alpha, file, status] as const,
+    [alpha, status] as const,
   );
   await page.evaluate((alpha) => window.emit("files-changed", { cwd: alpha, folders: [""] }), alpha);
   await expect(rows).toHaveText(["▾src", "main.ts", "README.md"]);
   await page.keyboard.press("Escape");
   await page.evaluate((alpha) => window.emit("git-changed", alpha), alpha);
-  await expect(page.locator(".cm-line")).toHaveText(["zero", "one", ""]);
   await expect(page.locator(".git-row", { hasText: "README.md" })).toHaveCount(1);
+  // Git's change and another folder's don't re-read the file; its own folder's does.
+  await page.waitForTimeout(1100); // past the refresh gap: what was pending is done
+  await page.evaluate(
+    ([alpha, file]) => {
+      window.scenario.files![file] = "zero\none\n";
+      window.emit("git-changed", alpha);
+      window.emit("files-changed", { cwd: alpha, folders: ["docs"] });
+    },
+    [alpha, file] as const,
+  );
+  await page.waitForTimeout(300);
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await page.evaluate((alpha) => window.emit("files-changed", { cwd: alpha, folders: ["src"] }), alpha);
+  await expect(page.locator(".cm-line")).toHaveText(["zero", "one", ""]);
+  // Its folder renamed: only the folder above reports it.
   await page.evaluate(
     ([alpha, file]) => {
       delete window.scenario.files![file];
-      window.emit("git-changed", alpha);
+      window.emit("files-changed", { cwd: alpha, folders: [""] });
     },
     [alpha, file] as const,
   );

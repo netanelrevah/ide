@@ -54,7 +54,7 @@ import {
   call_git_show_head,
 } from "../ipc/git";
 import { read_file, write_file } from "../ipc/files";
-import { onGitChanged } from "../ipc/watcher";
+import { onFileChanged, onGitChanged } from "../ipc/watcher";
 
 /** Where a match is: `line` and `column` from 1, `length` in characters. */
 export type At = { line: number; column: number; length: number };
@@ -805,10 +805,8 @@ export function Editor({
     view.scrollDOM.addEventListener("scrollend", rememberPosition);
     view.contentDOM.addEventListener("blur", () => save(view));
     showChangeBars();
-    const stopRefreshing = onGitChanged(cwd, () => {
-      showChangeBars();
-      reload();
-    });
+    const relative = path.slice(cwd.length + 1).replaceAll("\\", "/");
+    const stops = [onGitChanged(cwd, showChangeBars), onFileChanged(cwd, relative, reload)];
     if (live)
       liveEditors.set(path, () => ({
         path,
@@ -819,7 +817,7 @@ export function Editor({
     loadLanguage(path)?.then((support) => destroyed || view.dispatch({ effects: language.reconfigure(support) }));
     return () => {
       destroyed = true;
-      stopRefreshing();
+      for (const stop of stops) stop();
       closeSplit();
       save(view);
       if (live) liveEditors.delete(path);
