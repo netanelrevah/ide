@@ -84,6 +84,38 @@ fn a_branch_is_based_where_it_left_main_or_its_gh_merge_base_and_a_detached_head
 }
 
 #[test]
+fn head_is_the_empty_tree_only_in_a_repository_with_no_commit_whatever_its_hash_format() {
+    let root = create_test_root("ide-git-head");
+    std::fs::create_dir_all(&root).unwrap();
+    assert_eq!(read_head(&root), "HEAD");
+    for format in ["sha1", "sha256"] {
+        let project = root.join(format);
+        std::fs::create_dir_all(&project).unwrap();
+        let run = |arguments: &[&str]| read_output(&project, arguments).unwrap();
+        run(&["init", "--quiet", &format!("--object-format={format}")]);
+        let empty_tree = run(&["write-tree"]).trim_end().to_string();
+        assert_eq!(read_head(&project), empty_tree);
+        std::fs::write(project.join("new.txt"), "one\ntwo\n").unwrap();
+        run(&["add", "new.txt"]);
+        let diff = run(&build_diff_pipeline(&[&read_head(&project)], "new.txt")[0][1..]
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>());
+        assert!(diff.contains("@@ -0,0 +1,2 @@"), "{diff}");
+        run(&[
+            "-c",
+            "user.name=ide",
+            "-c",
+            "user.email=ide@localhost",
+            "commit",
+            "--quiet",
+            "--message=first",
+        ]);
+        assert_eq!(read_head(&project), "HEAD");
+    }
+}
+
+#[test]
 fn a_path_never_reads_as_an_option() {
     let path = "--output=C:/evil";
     assert_eq!(
