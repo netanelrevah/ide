@@ -45,7 +45,8 @@
   --computed-light: #8ccaf7;
   --computed-edge: #4aa5f0;
   --passing: #98c379;
-  --change-bar: #109868;
+  --change-bar-local: #109868;
+  --change-bar-branch: #9d7cd8;
   --problem: #e05561;
   --problem-text: #e06c75;
   --review: #c678dd;

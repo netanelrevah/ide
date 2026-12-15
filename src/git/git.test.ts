@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  changeBarLines,
   changedLines,
   changeTree,
   coalesce,
@@ -100,6 +101,15 @@ test("changed lines per hunk: modified, added one, deleted", () => {
     [3, 5],
     [11, 11],
   ]);
+});
+
+test("branch bars move along by the local edits, a line changed in both is local", () => {
+  const { branch, local } = changeBarLines(
+    ["@@ -1 +1 @@", "@@ -5,2 +5,2 @@", "@@ -9 +9 @@"],
+    ["@@ -0,0 +1,2 @@", "@@ -6 +8 @@", "@@ -20,3 +21,0 @@"],
+  );
+  assert.deepEqual(local, [1, 2, 8]);
+  assert.deepEqual(branch, [3, 7, 11]);
 });
 
 test("splits staged and unstaged with their counts", () => {
