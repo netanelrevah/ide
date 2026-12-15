@@ -50,6 +50,28 @@ fn writes_only_over_what_was_read() {
 }
 
 #[test]
+fn write_waits_for_the_lock_then_compares_what_the_holder_left() {
+    let root = std::env::temp_dir().join("ide-files-locked");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("a.txt"), "as read").unwrap();
+    let mut holder = std::fs::OpenOptions::new()
+        .write(true)
+        .open(root.join("a.txt"))
+        .unwrap();
+    holder.lock().unwrap();
+    let waiting = std::thread::spawn({
+        let root = root.clone();
+        move || write(&root, Path::new("a.txt"), "mine", Some("as read"))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(!waiting.is_finished());
+    holder.write_all(b"theirs!!").unwrap();
+    drop(holder);
+    assert!(waiting.join().unwrap().is_err());
+    assert_eq!(read(&root, Path::new("a.txt")).unwrap(), "theirs!!");
+}
+
+#[test]
 fn missing_keeps_only_paths_that_are_not_files_inside() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let paths = ["Cargo.toml", "src", "gone.rs", "../package.json"]
