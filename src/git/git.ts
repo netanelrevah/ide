@@ -41,12 +41,44 @@ export function forgetOldRuns(runs: { events: unknown[] }[]) {
   runs.splice(0, runs.length - kept);
 }
 
+type Hunk = { oldStart: number; oldCount: number; newStart: number; newCount: number };
+const readHunks = (diff: string[]): Hunk[] =>
+  diff.flatMap((line) => {
+    const [, oldStart, oldCount = "1", newStart, newCount = "1"] =
+      /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line) ?? [];
+    return oldStart && newStart
+      ? [
+          {
+            oldStart: Number(oldStart),
+            oldCount: Number(oldCount),
+            newStart: Number(newStart),
+            newCount: Number(newCount),
+          },
+        ]
+      : [];
+  });
+
 /** `git diff --unified=0` lines → the new file's changed lines, 1-based `[first, last]` per hunk. A pure deletion has none. */
 export function changedLines(diff: string[]): [first: number, last: number][] {
-  return diff.flatMap((line) => {
-    const [, start, count = "1"] = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line) ?? [];
-    return start && count !== "0" ? [[Number(start), Number(start) + Number(count) - 1]] : [];
+  return readHunks(diff).flatMap(({ newStart, newCount }) => (newCount ? [[newStart, newStart + newCount - 1]] : []));
+}
+
+/** The change bars' lines in the worktree: `local`, the uncommitted diff's; `branch`, the branch diff's (numbered in
+    HEAD) moved along by the local edits, a line changed in both only in `local`. */
+export function changeBarLines(branchDiff: string[], localDiff: string[]) {
+  const expand = (ranges: [number, number][]) =>
+    ranges.flatMap(([first, last]) => Array.from({ length: last - first + 1 }, (_, i) => first + i));
+  const hunks = readHunks(localDiff);
+  const branch = expand(changedLines(branchDiff)).flatMap((line) => {
+    let shift = 0;
+    for (const { oldStart, oldCount, newCount } of hunks) {
+      const last = oldStart + Math.max(oldCount, 1) - 1;
+      if (oldCount && oldStart <= line && line <= last) return [];
+      if (last < line) shift += newCount - oldCount;
+    }
+    return [line + shift];
   });
+  return { branch, local: expand(changedLines(localDiff)) };
 }
 
 /** One file in Staged or Changes. `status`: git's letter (M, A, D, T), U for untracked; counts absent for binary or untracked. */

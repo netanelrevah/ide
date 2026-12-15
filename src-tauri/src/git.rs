@@ -22,9 +22,13 @@ pub fn build_diff_numstat_pipeline(staged: bool) -> Vec<Vec<String>> {
         .chain(["--numstat", "--no-renames"]))
 }
 
-/// `base`: `read_branch_base`'s.
-pub fn build_diff_base_pipeline(base: &str, path: &str) -> Vec<Vec<String>> {
-    git(["diff", "--no-ext-diff", "--unified=0", base, "--", path])
+/// `revisions`: one (that revision against the worktree) or two (the first against the second), such as
+/// `read_branch_base`'s and "HEAD".
+pub fn build_diff_pipeline(revisions: &[&str], path: &str) -> Vec<Vec<String>> {
+    git(["diff", "--no-ext-diff", "--unified=0"]
+        .into_iter()
+        .chain(revisions.iter().copied())
+        .chain(["--", path]))
 }
 
 /// Where the checked-out branch left its base, as a hash, so a branch's change bars show all its work: the base is

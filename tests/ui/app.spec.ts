@@ -584,8 +584,8 @@ test("change bars: git's changed lines, plus edited ones until git answers again
   await page.keyboard.press("End");
   await page.keyboard.type("!");
   await expect(changed).toHaveText(["2", "3"]);
-  await expect(marks).toHaveCount(1);
-  await expect(marks).toBeVisible();
+  await expect(marks).toHaveClass(["cm-scroll-mark cm-changed-branch", "cm-scroll-mark cm-changed-local"]);
+  await expect(marks.first()).toBeVisible();
   await page.locator(".pane-header").click();
   await expect(changed).toHaveText(["2"]);
 });
@@ -612,6 +612,39 @@ test("pressing a changed line's number toggles the diff against the base: delete
   await expect(deleted).toHaveText("0");
   await changed.click();
   await expect(added).toHaveCount(0);
+  await expect(deleted).toHaveCount(0);
+});
+
+test("local bars (HEAD → worktree) and branch bars (base → HEAD) differ; each one's press shows its own diff", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [file]: "one\ntwo!\nthree\nfour!\n" },
+      stdout: {
+        [`call_git_diff_head ${file}`]: ["@@ -2 +2 @@", "-tw0", "+two!"],
+        [`call_git_diff_base ${file}`]: ["@@ -4 +4 @@", "-four", "+four!", "@@ -2 +2 @@", "-tw0", "+two"],
+        "call_git_show_head src/main.ts": ["one", "tw0", "three", "four!"],
+        "call_git_show_base src/main.ts": ["one", "two", "three", "four"],
+      },
+    },
+    { [`last-file:${alpha}`]: file },
+  );
+  const [local, branch] = [
+    page.locator(".cm-lineNumbers .cm-changed-local"),
+    page.locator(".cm-lineNumbers .cm-changed-branch"),
+  ];
+  const [added, deleted] = [page.locator(".cm-changedText"), page.locator(".cm-deletedText")];
+  await expect(local).toHaveText(["2"]);
+  await expect(branch).toHaveText(["4"]);
+  await local.click();
+  await expect(deleted).toHaveText("0");
+  await local.click();
+  await expect(deleted).toHaveCount(0);
+  await branch.click();
+  await expect(added).toHaveText(["!", "!"]);
   await expect(deleted).toHaveCount(0);
 });
 

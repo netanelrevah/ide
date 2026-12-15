@@ -43,9 +43,15 @@ import {
 import { highlightTree, type Tag, tagHighlighter, tags } from "@lezer/highlight";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { changedLines, coalesce } from "../git/git";
+import { changeBarLines, coalesce } from "../git/git";
 import { git } from "../git/git-output";
-import { call_git_diff_base, call_git_ls_files, call_git_show_base } from "../ipc/git";
+import {
+  call_git_diff_base,
+  call_git_diff_head,
+  call_git_ls_files,
+  call_git_show_base,
+  call_git_show_head,
+} from "../ipc/git";
 import { read_file, write_file } from "../ipc/files";
 import { onGitChanged } from "../ipc/watcher";
 
@@ -92,9 +98,10 @@ const theme = EditorView.theme(
       right: "2px",
       width: "6px",
       minHeight: "2px",
-      background: "var(--change-bar)",
       cursor: "pointer",
     },
+    ".cm-scroll-mark.cm-changed-local": { background: "var(--change-bar-local)" },
+    ".cm-scroll-mark.cm-changed-branch": { background: "var(--change-bar-branch)" },
     ".cm-minimap": { width: `${minimapWidth}px` },
     ".cm-minimap canvas": { position: "absolute", top: 0, left: 0, width: "100%", pointerEvents: "none" },
     ".cm-minimap .cm-scroll-thumb": {
@@ -114,7 +121,9 @@ const theme = EditorView.theme(
       background: "var(--bg-search-match)",
       pointerEvents: "none",
     },
-    ".cm-gutterElement.cm-changed": { boxShadow: "inset -3px 0 var(--change-bar)", cursor: "pointer" },
+    ".cm-gutterElement.cm-changed": { cursor: "pointer" },
+    ".cm-gutterElement.cm-changed-local": { boxShadow: "inset -3px 0 var(--change-bar-local)" },
+    ".cm-gutterElement.cm-changed-branch": { boxShadow: "inset -3px 0 var(--change-bar-branch)" },
     ".cm-search-match": { backgroundColor: "var(--bg-search-match)" },
   },
   { dark: true },
@@ -135,10 +144,17 @@ const searchMatches = StateField.define<DecorationSet>({
 
 /* Git change bars: a class on the line number (a gutter of their own would take columns). Git's lines, moved along
    by edits, plus every line edited since; git's answer after a save replaces them all, so an edit undone loses its
-   bar then. Null for a file git doesn't track (until git says it does): it has no diff, so no bars, edits neither. */
-const changeBar = new (class extends GutterMarker {
-  override elementClass = "cm-changed";
-})();
+   bar then. Null for a file git doesn't track (until git says it does): it has no diff, so no bars, edits neither.
+   Local: uncommitted (worktree against HEAD), edits included; branch: the branch's commits (HEAD against its base). */
+type ChangeKind = "local" | "branch";
+const changeBarMarkers = Object.fromEntries(
+  (["local", "branch"] as const).map((kind) => [
+    kind,
+    new (class extends GutterMarker {
+      override elementClass = `cm-changed cm-changed-${kind}`;
+    })(),
+  ]),
+) as Record<ChangeKind, GutterMarker>;
 const setChangeBars = StateEffect.define<RangeSet<GutterMarker> | null>();
 const changeBars = StateField.define<RangeSet<GutterMarker> | null>({
   create: () => null,
@@ -154,7 +170,7 @@ const changeBars = StateField.define<RangeSet<GutterMarker> | null>({
       }
     });
     return bars.map(transaction.changes).update({
-      add: [...editedLineStarts].sort((a, b) => a - b).map((start) => changeBar.range(start)),
+      add: [...editedLineStarts].sort((a, b) => a - b).map((start) => changeBarMarkers.local.range(start)),
       filter: (start) => !editedLineStarts.has(start),
     });
   },
@@ -211,11 +227,12 @@ const scrollThumb = ViewPlugin.fromClass(
         key: this,
         read: (view) => {
           const minimap = view.state.facet(minimapShown);
-          const changed: [top: number, bottom: number, from: number][] = [];
+          const changed: [top: number, bottom: number, from: number, kind: string][] = [];
           for (const bars = (view.state.field(changeBars) ?? RangeSet.empty).iter(); bars.value; bars.next()) {
             const { top, bottom } = view.lineBlockAt(bars.from);
-            if (changed.at(-1)?.[1] === top) changed.at(-1)![1] = bottom;
-            else changed.push([top, bottom, bars.from]);
+            const kind = bars.value === changeBarMarkers.local ? "local" : "branch";
+            if (changed.at(-1)?.[1] === top && changed.at(-1)![3] === kind) changed.at(-1)![1] = bottom;
+            else changed.push([top, bottom, bars.from, kind]);
           }
           const found: [top: number, bottom: number][] = [];
           for (const matches = view.state.field(searchMatches).iter(); minimap && matches.value; matches.next()) {
@@ -241,9 +258,9 @@ const scrollThumb = ViewPlugin.fromClass(
                 style: `top: ${at(first)}px; height: ${at(last) - at(first)}px`,
               }),
             ),
-            ...changed.map(([first, last, from]) =>
+            ...changed.map(([first, last, from, kind]) =>
               Object.assign(document.createElement("div"), {
-                className: "cm-scroll-mark",
+                className: `cm-scroll-mark cm-changed-${kind}`,
                 style: `top: ${at(first)}px; height: ${at(last) - at(first)}px`,
                 onpointerdown: (e: PointerEvent) => {
                   e.stopPropagation();
@@ -544,37 +561,42 @@ export function Editor({
       const asked = view.state.doc;
       if (asked.eq(saved))
         git(cwd, call_git_ls_files(path))
-          .then(() => git(cwd, call_git_diff_base(path)))
+          .then(async () =>
+            changeBarLines(await git(cwd, call_git_diff_base(path)), await git(cwd, call_git_diff_head(path))),
+          )
           .then(
-            (diff) =>
+            (bars) =>
               destroyed ||
               view.state.doc !== asked ||
               view.dispatch({
                 effects: setChangeBars.of(
                   RangeSet.of(
-                    changedLines(diff).flatMap(([first, last]) =>
-                      Array.from({ length: last - first + 1 }, (_, i) =>
-                        changeBar.range(asked.line(Math.min(first + i, asked.lines)).from),
+                    Object.entries(bars).flatMap(([kind, lines]) =>
+                      lines.map((line) =>
+                        changeBarMarkers[kind as ChangeKind].range(asked.line(Math.min(line, asked.lines)).from),
                       ),
                     ),
+                    true,
                   ),
                 ),
               }),
             () => destroyed || view.dispatch({ effects: setChangeBars.of(null) }),
           );
     };
-    /* Pressing a changed line's number toggles the diff against the branch's base, as the bars (@codemirror/merge's
-       unified view): deleted lines over the new ones, added, deleted and changed characters marked, kept up to date
-       while editing. A file new since the base (only a tracked one has bars) diffs against nothing: all added. */
+    /* Pressing a changed line's number toggles the diff of its bar's kind, against the branch's base for a branch
+       bar, against HEAD for a local one (@codemirror/merge's unified view): deleted lines over the new ones, added,
+       deleted and changed characters marked, kept up to date while editing. A file new since then (only a tracked one
+       has bars) diffs against nothing: all added. */
     const diff = new Compartment();
     let diffShown = false;
-    const toggleDiff = (): void => {
+    const toggleDiff = (kind: ChangeKind): void => {
       if (diffShown) {
         diffShown = false;
         view.dispatch({ effects: diff.reconfigure([]) });
         return;
       }
-      git(cwd, call_git_show_base(path.slice(cwd.length + 1).replaceAll("\\", "/")))
+      const show = kind === "branch" ? call_git_show_base : call_git_show_head;
+      git(cwd, show(path.slice(cwd.length + 1).replaceAll("\\", "/")))
         .catch((): string[] => [])
         .then((lines) => {
           if (destroyed) return;
@@ -659,13 +681,12 @@ export function Editor({
         lineNumbers({
           domEventHandlers: {
             mousedown: (_view, _line, event) => {
-              const onChangeBar =
-                event instanceof MouseEvent &&
-                event.button === 0 &&
-                event.target instanceof Element &&
-                !!event.target.closest(".cm-changed");
-              if (onChangeBar) toggleDiff();
-              return onChangeBar;
+              const bar =
+                event instanceof MouseEvent && event.button === 0 && event.target instanceof Element
+                  ? event.target.closest(".cm-changed")
+                  : null;
+              if (bar) toggleDiff(bar.classList.contains("cm-changed-branch") ? "branch" : "local");
+              return !!bar;
             },
           },
         }),

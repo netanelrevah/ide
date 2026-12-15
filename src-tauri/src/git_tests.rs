@@ -87,8 +87,12 @@ fn a_branch_is_based_where_it_left_main_or_its_gh_merge_base_and_a_detached_head
 fn a_path_never_reads_as_an_option() {
     let path = "--output=C:/evil";
     assert_eq!(
-        arguments(build_diff_base_pipeline("HEAD", path)),
+        arguments(build_diff_pipeline(&["HEAD"], path)),
         ["diff", "--no-ext-diff", "--unified=0", "HEAD", "--", path]
+    );
+    assert_eq!(
+        arguments(build_diff_pipeline(&["abc", "HEAD"], path)),
+        ["diff", "--no-ext-diff", "--unified=0", "abc", "HEAD", "--", path]
     );
     assert_eq!(
         arguments(build_ls_files_pipeline(path)),
