@@ -25,11 +25,14 @@ pub struct Project {
 }
 
 const CARGO: [&str; 2] = ["Cargo.toml", "src-tauri/Cargo.toml"];
-const CONFIGS: [&str; 7] = [
+const CONFIGS: [&str; 10] = [
     "tsconfig.json",
     "biome.json",
+    "biome.jsonc",
     "vite.config.ts",
+    "vite.config.mts",
     "playwright.config.ts",
+    "playwright.config.mts",
     ".pre-commit-config.yaml",
     "Taskfile.yml",
     "Taskfile.yaml",
