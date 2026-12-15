@@ -266,6 +266,9 @@
   margin: 0;
   opacity: 1;
 }
+.editing:has(.cm-mergeView) .pane-header {
+  padding-inline-end: 32px;
+}
 .project-tab:is(:hover, :focus-within, [aria-current="page"]) .close {
   opacity: 1;
 }
