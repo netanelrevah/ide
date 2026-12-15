@@ -70,23 +70,33 @@ impl Settings {
         self
     }
 
-    fn read_all(file: &Path) -> HashMap<String, HashMap<String, Settings>> {
-        std::fs::read_to_string(file)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+    /// Fails on a file it can't read or parse: a save over it would lose every project's settings.
+    fn read_all(file: &Path) -> Result<HashMap<String, HashMap<String, Settings>>, String> {
+        match std::fs::read_to_string(file) {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
+            Err(e) => Err(format!("{}: {e}", file.display())),
+        }
     }
 
-    pub fn load(file: &Path, project: &str, language: &str) -> Settings {
-        Settings::read_all(file)
+    pub fn load(file: &Path, project: &str, language: &str) -> Result<Settings, String> {
+        Ok(Settings::read_all(file)?
             .remove(project)
             .and_then(|mut languages| languages.remove(language))
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
-    pub fn save(self, file: &Path, project: &str, language: &str) -> Result<(), String> {
+    /// What equals the defaults is left out, so the project gets the defaults' later changes.
+    pub fn save(mut self, file: &Path, project: &str, language: &str) -> Result<(), String> {
         server_command(language).ok_or_else(|| format!("no language server for {language}"))?;
-        let mut all = Settings::read_all(file);
+        let defaults = Settings::default().with_defaults(language);
+        if self.command == defaults.command {
+            self.command.clear();
+        }
+        if self.options == defaults.options {
+            self.options = None;
+        }
+        let mut all = Settings::read_all(file)?;
         all.entry(project.into()).or_default().insert(language.into(), self);
         let write = || -> std::io::Result<()> {
             std::fs::create_dir_all(file.parent().expect("file in app data dir"))?;

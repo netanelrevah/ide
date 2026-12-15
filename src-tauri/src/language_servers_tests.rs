@@ -92,10 +92,19 @@ fn settings_are_kept_per_project_and_language() {
         ..Settings::default()
     };
     settings.clone().save(&file, "/work/big", "go").unwrap();
-    assert_eq!(Settings::load(&file, "/work/big", "go"), settings);
-    assert_eq!(Settings::load(&file, "/work/big", "rust"), Settings::default());
-    assert_eq!(Settings::load(&file, "/work/other", "go"), Settings::default());
-    assert!(settings.save(&file, "/work/big", "cobol").is_err());
+    let load = |project, language| Settings::load(&file, project, language).unwrap();
+    assert_eq!(load("/work/big", "go"), settings);
+    assert_eq!(load("/work/big", "rust"), Settings::default());
+    assert_eq!(load("/work/other", "go"), Settings::default());
+    assert!(settings.clone().save(&file, "/work/big", "cobol").is_err());
+
+    let shown = Settings::default().with_defaults("go");
+    shown.save(&file, "/work/other", "go").unwrap();
+    assert_eq!(load("/work/other", "go"), Settings::default());
+
+    std::fs::write(&file, "{ broken").unwrap();
+    assert!(settings.save(&file, "/work/big", "go").is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ broken");
 }
 
 #[test]
