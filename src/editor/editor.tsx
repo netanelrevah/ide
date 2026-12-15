@@ -147,14 +147,11 @@ const searchMatches = StateField.define<DecorationSet>({
    bar then. Null for a file git doesn't track (until git says it does): it has no diff, so no bars, edits neither.
    Local: uncommitted (worktree against HEAD), edits included; branch: the branch's commits (HEAD against its base). */
 type ChangeKind = "local" | "branch";
-const changeBarMarkers = Object.fromEntries(
-  (["local", "branch"] as const).map((kind) => [
-    kind,
-    new (class extends GutterMarker {
-      override elementClass = `cm-changed cm-changed-${kind}`;
-    })(),
-  ]),
-) as Record<ChangeKind, GutterMarker>;
+const changeBarMarker = (kind: ChangeKind) =>
+  new (class extends GutterMarker {
+    override elementClass = `cm-changed cm-changed-${kind}`;
+  })();
+const changeBarMarkers = { local: changeBarMarker("local"), branch: changeBarMarker("branch") };
 const setChangeBars = StateEffect.define<RangeSet<GutterMarker> | null>();
 const changeBars = StateField.define<RangeSet<GutterMarker> | null>({
   create: () => null,
@@ -561,9 +558,8 @@ export function Editor({
       const asked = view.state.doc;
       if (asked.eq(saved))
         git(cwd, call_git_ls_files(path))
-          .then(async () =>
-            changeBarLines(await git(cwd, call_git_diff_base(path)), await git(cwd, call_git_diff_head(path))),
-          )
+          .then(() => Promise.all([git(cwd, call_git_diff_base(path)), git(cwd, call_git_diff_head(path))] as const))
+          .then(([branchDiff, localDiff]) => changeBarLines(branchDiff, localDiff))
           .then(
             (bars) =>
               destroyed ||
