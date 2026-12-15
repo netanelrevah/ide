@@ -33,7 +33,7 @@ fn deletes_files_inside_refuses_outside_and_folders() {
     assert!(!root.join("a.txt").exists());
     assert!(delete(&root, Path::new("folder")).is_err());
     assert_eq!(
-        delete(&root, Path::new("../ide-files-write")).unwrap_err().kind(),
+        delete(&root, Path::new("..")).unwrap_err().kind(),
         ErrorKind::PermissionDenied
     );
 }
