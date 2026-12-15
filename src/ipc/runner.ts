@@ -18,12 +18,14 @@ export type ProgramStatus = {
   kind: "permission" | "question" | "auth" | null;
   app: string | null;
 };
-/** Raw output, the program's status when it changes (null: cleared), or the exit event (last). Output is an
+/** Raw output, the program's status when it changes (null: cleared), `unreachable` once reconnecting gave up, or the
+    exit event (last). Output is an
     ArrayBuffer, or a number array once Tauri fell back from its custom protocol to postMessage for the page. */
 export type TerminalMessage =
   | ArrayBuffer
   | number[]
   | { kind: "status"; status: ProgramStatus | null }
+  | { kind: "unreachable" }
   | Extract<Event, { kind: "exit" }>;
 /** Runs the user's shell in herdr-core, in `checkout`: project `cwd`'s folder or one of its worktrees, starting in
     `startIn` (a folder inside it) when given; resolves to its id (`t7`). */
@@ -38,6 +40,8 @@ export const open_terminal = (
 /** A live terminal's output at this size, from here on: its scrollback first. Rejects once it exited. */
 export const attach_terminal = (id: string, cols: number, rows: number, onMessage: (m: TerminalMessage) => void) =>
   invoke<void>("attach_terminal", { id, cols, rows, events: new Channel(onMessage) });
+/** After an `unreachable` message: tries to reach herdr-core again, the tabs reattach once it does. */
+export const reconnect_terminals = () => invoke<void>("reconnect_terminals");
 /** Mirrors `terminals::ProjectTerminal`: a shell to reattach and the checkout it runs in. */
 export type ProjectTerminal = { id: string; checkout: string };
 /** The project's live shells to reattach, in start order. */

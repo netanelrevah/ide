@@ -106,6 +106,12 @@ pub async fn attach_terminal(
         .map_err(|e| format!("terminal {id}: {e}"))
 }
 
+/// Starts reconnecting to herdr-core again, after the tabs were told it gave up.
+#[tauri::command(async)]
+pub fn reconnect_terminals(terminals: State<'_, Arc<Terminals>>) {
+    terminals.inner().clone().reconnect();
+}
+
 /// The project's live shells to reattach, in start order: those no other window shows.
 #[tauri::command]
 pub async fn project_terminals(

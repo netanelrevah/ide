@@ -167,6 +167,17 @@ test("a shell that exits closes its tab, nothing killed; the last one leaves a f
   expect(await calls(page, "kill_terminal")).toHaveLength(0);
 });
 
+test("a shell whose core stayed unreachable shows Reconnect, which asks Rust to try again", async ({ page }) => {
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  const utility = page.locator(".panes:not([inert])");
+  await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t7");
+  await page.evaluate(() => window.giveUpReconnecting("t7"));
+  await expect(utility.getByText("herdr-core unreachable: stopped trying")).toBeVisible();
+  await utility.getByRole("button", { name: "Reconnect" }).click();
+  await expect.poll(() => calls(page, "reconnect_terminals")).toHaveLength(1);
+  await expect(utility.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
+});
+
 test("the projects list moves the keys: a shell's row to that shell, a project's row to the editor", async ({
   page,
 }) => {

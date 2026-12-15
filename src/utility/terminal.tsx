@@ -2,11 +2,12 @@
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import {
   attach_terminal,
   open_terminal,
   type ProgramStatus,
+  reconnect_terminals,
   resize_terminal,
   type TerminalMessage,
   write_terminal,
@@ -147,12 +148,15 @@ export function Terminal({
   focusOnOpen,
 }: TerminalProps) {
   const host = useRef<HTMLDivElement>(null);
+  const [stopped, setStopped] = useState(false);
   useEffect(() => {
     const { term, fit } = openXterm(host.current!);
     if (focusOnOpen) term.focus();
     if (onTitle) term.onTitleChange(onTitle);
     const print = (m: TerminalMessage) => {
       if (!("kind" in m)) return term.write(new Uint8Array(m));
+      setStopped(m.kind === "unreachable");
+      if (m.kind === "unreachable") return;
       onStatus?.(m.kind === "status" ? m.status : null);
       if (m.kind === "exit") onExit?.();
     };
@@ -176,5 +180,29 @@ export function Terminal({
       term.dispose();
     };
   }, [cwd]);
-  return <div class="terminal" ref={host} />;
+  return (
+    <>
+      <div class="terminal" ref={host} />
+      {stopped && (
+        <ReconnectBar
+          onReconnect={() => {
+            setStopped(false);
+            reconnect_terminals();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/* herdr-core stayed unreachable until reconnecting gave up; Reconnect starts it again. */
+export function ReconnectBar({ onReconnect }: { onReconnect: () => void }) {
+  return (
+    <div class="reconnect">
+      herdr-core unreachable: stopped trying
+      <button class="hint" onClick={onReconnect}>
+        Reconnect
+      </button>
+    </div>
+  );
 }

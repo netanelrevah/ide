@@ -35,6 +35,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         projects::quit,
         runner::open_terminal,
         runner::attach_terminal,
+        runner::reconnect_terminals,
         runner::project_terminals,
         runner::terminals,
         runner::kill_terminal,

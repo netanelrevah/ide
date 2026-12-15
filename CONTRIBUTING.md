@@ -169,7 +169,8 @@ crashing or rebuilding the IDE detaches them; the project reattaches when it ope
 IDE share the user's core and config with the herdr app, but each IDE shell carries the label `ide.cwd=<project>` and
 no `herdr.space`, so the app hides them and the IDE lists only its own; which window shows one is kept in the IDE
 process. A core restart (the tray's Restart core and Update core, `hc update`) keeps the shells running: the connection
-drops, comes back, and every shown tab reattaches. Shells start with `keep: true`, so a shell lost with its holder (or
+drops, comes back, and every shown tab reattaches; after 5 minutes of failed tries Rust gives up, and the tabs offer
+Reconnect (`reconnect_terminals`), which tries for 5 minutes again. Shells start with `keep: true`, so a shell lost with its holder (or
 a machine restart) gets a fresh one in its last folder and the tab reattaches on `restarted`. Only an exit, a shell
 tab's × or the tray's Kill end a tab. Stopping the core is hc's business (`hc server stop`), as it ends the herdr app's
 terminals too. Rust tests run their own core (`HC_SESSION=ide-test-…`), never the user's.

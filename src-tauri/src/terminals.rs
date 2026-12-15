@@ -22,6 +22,22 @@ const RESET: &[u8] = b"\x1bc";
 /// Written to the shown tabs once reconnecting has failed for a few seconds; the reattach's reset clears it.
 const UNREACHABLE: &[u8] = b"\r\n\x1b[31m[herdr-core unreachable: reconnecting]\x1b[0m\r\n";
 
+/// How long reconnecting keeps trying before the tabs get a Reconnect button instead.
+const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
+
+/// The waits between tries, doubling from 250 ms to 30 s, until they add up to `total`.
+fn retry_delays(total: Duration) -> impl Iterator<Item = Duration> {
+    let (mut waited, mut delay) = (Duration::ZERO, Duration::from_millis(250));
+    std::iter::from_fn(move || {
+        (waited < total).then(|| {
+            waited += delay;
+            let tried = delay;
+            delay = (delay * 2).min(Duration::from_secs(30));
+            tried
+        })
+    })
+}
+
 /// A shell's stream to a window, with what it takes to attach it again.
 struct Shown {
     channel: u32,
@@ -142,18 +158,23 @@ impl Terminals {
         }
     }
 
-    /// Until connected again, while a window shows a shell; past a core restart's few seconds, the tabs say so.
-    fn reconnect(self: Arc<Self>) {
+    /// Until connected again, while a window shows a shell; past a core restart's few seconds, the tabs say so, and
+    /// after `GIVE_UP_AFTER` they say it stopped (their Reconnect starts it again).
+    pub fn reconnect(self: Arc<Self>) {
         tokio::spawn(async move {
-            let mut delay = Duration::from_millis(250);
-            while !self.shown.lock().unwrap().is_empty() && self.herdr().await.is_err() {
+            for delay in retry_delays(GIVE_UP_AFTER) {
+                if self.shown.lock().unwrap().is_empty() || self.herdr().await.is_ok() {
+                    return;
+                }
                 if delay == Duration::from_secs(4) {
                     for shown in self.shown.lock().unwrap().values() {
                         let _ = shown.events.send(InvokeResponseBody::Raw(UNREACHABLE.to_vec()));
                     }
                 }
                 tokio::time::sleep(delay).await;
-                delay = (delay * 2).min(Duration::from_secs(30));
+            }
+            for shown in self.shown.lock().unwrap().values() {
+                send(&shown.events, json!({"kind": "unreachable"}));
             }
         });
     }
