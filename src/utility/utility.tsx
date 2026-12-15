@@ -164,21 +164,27 @@ export const focusedShellKey = (cwd: string) => `focused-shell:${cwd}`;
 
 /* The tabs wait for herdr-core's word on the project's shells: after a reload, a move or a restart they come back,
    the one that had the keys selected and taking them again. Which one is read first: the editor arriving meanwhile
-   takes the keys, and that forgets it. */
+   takes the keys, and that forgets it. A key or a press meanwhile leaves the keys where the user put them. */
 export function Utility(props: Props) {
   const [restored, setRestored] = useState<ProjectTerminal[]>();
   const [focused, setFocused] = useState(-1);
   useEffect(() => {
     const hadKeys = localStorage.getItem(focusedShellKey(props.cwd)) ?? "";
-    project_terminals(props.cwd).then(
-      (ids) => {
-        const at = ids.findIndex((t) => t.id === hadKeys);
-        if (at >= 0) props.setView(at);
-        setFocused(at);
-        setRestored(ids);
-      },
-      () => setRestored([]),
-    );
+    const userActed = new AbortController();
+    const onAct = () => userActed.abort();
+    for (const type of ["keydown", "pointerdown"])
+      window.addEventListener(type, onAct, { capture: true, signal: userActed.signal });
+    project_terminals(props.cwd)
+      .then(
+        (ids) => {
+          const at = ids.findIndex((t) => t.id === hadKeys);
+          if (at >= 0) props.setView(at);
+          setFocused(userActed.signal.aborted ? -1 : at);
+          setRestored(ids);
+        },
+        () => setRestored([]),
+      )
+      .finally(onAct);
   }, []);
   return restored ? <UtilityTabs {...props} restored={restored} focused={focused} /> : <div class="tabbed" />;
 }
