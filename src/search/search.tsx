@@ -506,15 +506,15 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
   // at the caret: the caret and the scroll stay.
   const searchedDoc = useRef(doc);
   useLayoutEffect(() => {
-    const edited = searchedDoc.current !== doc;
+    const docChanged = searchedDoc.current !== doc;
     searchedDoc.current = doc;
     if (!inFile) return;
-    const from = edited ? view!.state.selection.main.from : (before.current?.selection.main.from ?? 0);
+    const from = docChanged ? view!.state.selection.main.from : (before.current?.selection.main.from ?? 0);
     const index = Math.max(
       0,
       found.ranges.findIndex((range) => range.from >= from),
     );
-    if (found.results[index]) select(selectionOf(found.results[index]), !edited);
+    if (found.results[index]) select(selectionOf(found.results[index]), !docChanged);
   }, [found]);
   useEffect(() => view?.dispatch({ effects: setSearchMatches.of(found.ranges) }), [view, found]);
 
