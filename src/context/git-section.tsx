@@ -21,7 +21,7 @@ import type { Call } from "../ipc/runner";
 import { commandKey } from "../keymap";
 import { indent, toggled } from "./section";
 
-const ROWS_SHOWN = 500; // per list: a lost .gitignore lists tens of thousands, too many rows to render
+const ROWS_SHOWN = 500; // per list: a lost .gitignore lists tens of thousands, too many rows to render; Rust sends no more (git.rs `STATUS_ROWS_KEPT`)
 
 const gitIcon = (
   <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -163,7 +163,7 @@ export function Git({
     });
   const run = (start: Call) => report(onGit(start));
   const anyChange = typeof status === "object" && status.staged.length + status.changes.length > 0;
-  const list = (label: keyof typeof staging, changes: Change[]) => {
+  const list = (label: keyof typeof staging, changes: Change[], total: number) => {
     const { label: move, sign, call } = staging[label];
     const shown = changes.slice(0, ROWS_SHOWN);
     const stage = (path: string, name: string) => (
@@ -212,7 +212,7 @@ export function Git({
     return (
       <>
         <div class="git-list-header">
-          {label} · {changes.length}
+          {label} · {total}
           {label === "Changes" && anyChange && (
             <button
               class="stage stash"
@@ -222,14 +222,14 @@ export function Git({
               Stash
             </button>
           )}
-          {changes.length > 0 && (
+          {total > 0 && (
             <button class="stage" title={`${move} all`} aria-label={`${move} all`} onClick={() => run(call(null))}>
               {sign}
             </button>
           )}
         </div>
         {byDirectory ? contents(changeTree(shown), 0) : shown.map((c) => row(c))}
-        {changes.length > shown.length && <p class="section-note">… {changes.length - shown.length} more</p>}
+        {total > shown.length && <p class="section-note">… {total - shown.length} more</p>}
       </>
     );
   };
@@ -286,8 +286,8 @@ export function Git({
         ) : (
           status && (
             <>
-              {list("Staged", status.staged)}
-              {list("Changes", status.changes)}
+              {list("Staged", status.staged, status.total.staged)}
+              {list("Changes", status.changes, status.total.changes)}
               {stashes.length > 0 && <div class="git-list-header">Stashes · {stashes.length}</div>}
               {stashes.map(({ hash, age, message }) => (
                 <div key={hash} class="git-row">

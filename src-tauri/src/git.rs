@@ -1,9 +1,41 @@
 // Git's runs, each built here and never from the webview: only the operations the IDE uses, with these flags. A path
 // comes after `--` (or inside `HEAD:./…`), so none reads as an option. `--no-optional-locks`: a status's index.lock
 // would wake the watcher, which runs the status again.
+use crate::runner::Event;
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+/// Rows the Git page shows per list (src/context/git-section.tsx); the rest only need counting.
+const STATUS_ROWS_KEPT: usize = 500;
+
+/// `send`, but a status's entries stop at `STATUS_ROWS_KEPT` per list (a lost .gitignore lists tens of thousands).
+/// What was seen follows, before `Exit`, as `## 3 staged, 40000 changes, 40003 files`.
+pub fn cap_status(send: impl Fn(Event) + Clone + Send + 'static) -> impl Fn(Event) + Clone + Send + 'static {
+    let seen = Arc::new(Mutex::new([0; 3]));
+    move |event| match event {
+        Event::Stdout { line } if !line.starts_with("## ") => {
+            let [staged, changes, files] = &mut *seen.lock().unwrap();
+            let is_staged = !matches!(line.as_bytes().first(), Some(b' ' | b'?'));
+            let is_change = line.as_bytes().get(1) != Some(&b' ');
+            *staged += usize::from(is_staged);
+            *changes += usize::from(is_change);
+            *files += 1;
+            if (is_staged && *staged <= STATUS_ROWS_KEPT) || (is_change && *changes <= STATUS_ROWS_KEPT) {
+                send(Event::Stdout { line });
+            }
+        }
+        Event::Exit { .. } => {
+            let [staged, changes, files] = *seen.lock().unwrap();
+            send(Event::Stdout {
+                line: format!("## {staged} staged, {changes} changes, {files} files"),
+            });
+            send(event);
+        }
+        _ => send(event),
+    }
+}
 
 pub fn build_status_pipeline() -> Vec<Vec<String>> {
     git([

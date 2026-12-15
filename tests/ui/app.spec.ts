@@ -424,7 +424,7 @@ test("with the sidebar the shown shell's header leads the utility pane's row; th
 test("Context's tabs come first in the utility pane, without ×; git's label counts the changed files", async ({
   page,
 }) => {
-  await launch(page, { projects: [alpha], stdout: { [status]: ["## main", "M  src/main.ts", " M src/main.ts"] } });
+  await launch(page, { projects: [alpha], stdout: { [status]: ["## main", "MM src/main.ts"] } });
   await page.setViewportSize({ width: 800, height: 900 }); // no sidebar to hold them
   const tabs = page.locator(".panes:not([inert]) .utility .views .tab");
   await expect(tabs.first()).toHaveText("git 1");
@@ -1100,6 +1100,19 @@ test("Git's ⋮ shows a folder tree, folders first; a folder stages whole; view 
   await expect(rows).toHaveCount(4);
   await toggle();
   await expect(folders).toHaveCount(0);
+});
+
+test("a status Rust cut off lists the rows it sent and counts the rest from its totals", async ({ page }) => {
+  const untracked = Array.from({ length: 500 }, (_, i) => `?? new/${i}.txt`);
+  await launch(page, {
+    projects: [alpha],
+    stdout: { [status]: ["## main", ...untracked, "## 0 staged, 40000 changes, 40000 files"] },
+  });
+  await expect(page.locator(".git-list-header", { hasText: "Changes" })).toContainText("Changes · 40000");
+  await expect(page.locator(".git-row > .section-row")).toHaveCount(500);
+  await expect(page.locator(".section-note")).toHaveText("… 39500 more");
+  await page.setViewportSize({ width: 800, height: 900 }); // no sidebar to hold the tabs
+  await expect(page.locator(".panes:not([inert]) .utility .views .tab").first()).toHaveText("git 40000");
 });
 
 test("a file opens at the caret and scroll it was left at; scrolling keeps the new place", async ({ page }) => {

@@ -1,18 +1,37 @@
 // Git commands, one per operation the IDE uses: the webview sends the paths, Rust builds and runs git (git.rs).
-use super::runner::call_command;
+use super::runner::{Started, call_command, start_in_project};
 use crate::git::{
     build_add_pipeline, build_branch_list_pipeline, build_check_ignore_pipeline, build_commit_pipeline,
     build_diff_numstat_pipeline, build_diff_pipeline, build_init_pipeline, build_last_commits_pipeline,
     build_ls_files_pipeline, build_push_pipeline, build_reset_pipeline, build_show_base_pipeline,
     build_stash_list_pipeline, build_stash_pipeline, build_stash_push_pipeline, build_status_pipeline,
     build_switch_pipeline, build_worktree_add_pipeline, build_worktree_list_pipeline, build_worktree_remove_pipeline,
-    read_branch_base, read_worktree_paths,
+    cap_status, read_branch_base, read_worktree_paths,
 };
 use crate::tray;
 use std::path::Path;
 use tauri::{State, WebviewWindow};
 
-call_command!(call_git_status() => build_status_pipeline());
+/// `call_command!`'s shape, with the entries capped before they cross IPC (git.rs `cap_status`).
+#[tauri::command(async)]
+pub fn call_git_status(
+    window: tauri::Window,
+    windows: State<tray::Windows>,
+    runs: State<crate::runner::Runs>,
+    cwd: String,
+    events: tauri::ipc::Channel<crate::runner::Event>,
+) -> Result<Started, String> {
+    start_in_project(
+        &window,
+        &windows,
+        &runs,
+        &cwd,
+        build_status_pipeline(),
+        cap_status(move |e| {
+            let _ = events.send(e);
+        }),
+    )
+}
 call_command!(call_git_diff_numstat(staged: bool) => build_diff_numstat_pipeline(staged));
 call_command!(call_git_diff_base[cwd](path: String) => build_diff_pipeline(&[&read_branch_base(Path::new(&cwd)), "HEAD"], &path));
 call_command!(call_git_diff_head(path: String) => build_diff_pipeline(&["HEAD"], &path));

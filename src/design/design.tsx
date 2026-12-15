@@ -158,6 +158,7 @@ const sampleStatus: Status = {
     { status: "D", path: "src/old_spans.rs", added: 0, deleted: 57 },
     { status: "U", path: "src/error.rs" },
   ],
+  total: { staged: 1, changes: 3, files: 4 },
 };
 const gitCallbacks = { onOpen: noop, onInit: noop, onGit: succeed, onStash: succeed, onShowOutputs: noop };
 

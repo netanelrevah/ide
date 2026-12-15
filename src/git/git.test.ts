@@ -134,7 +134,18 @@ test("splits staged and unstaged with their counts", () => {
       { status: "D", path: "old.txt", added: 0, deleted: 9 },
       { status: "U", path: "notes/new.md" },
     ],
+    total: { staged: 2, changes: 3, files: 4 },
   });
+});
+
+test("a status Rust cut off reports what it saw: the totals count the rows left out", () => {
+  const { staged, changes, total } = parseStatus(
+    ["## main", "A  a.ts", "?? b.ts", "## 600 staged, 40000 changes, 40500 files"],
+    [],
+    [],
+  );
+  assert.deepEqual([staged.length, changes.length], [1, 1]);
+  assert.deepEqual(total, { staged: 600, changes: 40000, files: 40500 });
 });
 
 test("change tree: folders by name, a folder holding only one folder merged into it", () => {

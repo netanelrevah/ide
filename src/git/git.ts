@@ -83,7 +83,13 @@ export function changeBarLines(branchDiff: string[], localDiff: string[]) {
 
 /** One file in Staged or Changes. `status`: git's letter (M, A, D, T), U for untracked; counts absent for binary or untracked. */
 export type Change = { status: string; path: string; added?: number; deleted?: number };
-export type Status = { branch: string; staged: Change[]; changes: Change[] };
+/** The lists hold at most what Rust sent; `total` counts every entry: in each list, and the files in either. */
+export type Status = {
+  branch: string;
+  staged: Change[];
+  changes: Change[];
+  total: { staged: number; changes: number; files: number };
+};
 
 /** Each changed path's letter, its staged one over its unstaged one ("AM" is A); a rename under its new path. */
 export const statusByPath = (status: Status) =>
@@ -219,15 +225,18 @@ function countsByPath(numstat: string[]) {
   );
 }
 
-/** `status`: `git status --porcelain=v1 --branch --no-renames` lines; `staged` / `unstaged`: `git diff [--cached] --numstat`. */
+/** `status`: `git status --porcelain=v1 --branch --no-renames` lines, the entries cut off at a limit by Rust (git.rs
+    `cap_status`) with a last line of what it saw; `staged` / `unstaged`: `git diff [--cached] --numstat`. */
 export function parseStatus(status: string[], staged: string[], unstaged: string[]): Status {
-  const [head = "", ...entries] = status;
+  const [head = "", ...lines] = status;
+  const seen = /^## (\d+) staged, (\d+) changes, (\d+) files$/.exec(lines.at(-1) ?? "");
+  const entries = seen ? lines.slice(0, -1) : lines;
   const [stagedCounts, unstagedCounts] = [countsByPath(staged), countsByPath(unstaged)];
   const change = (status: string, entry: string, counts: Map<string, object>) => {
     const path = unquotePath(entry.slice(3));
     return { status, path, ...counts.get(path) };
   };
-  return {
+  const result = {
     branch: head
       .slice(3)
       .replace(/^No commits yet on /, "")
@@ -235,4 +244,8 @@ export function parseStatus(status: string[], staged: string[], unstaged: string
     staged: entries.filter((e) => !" ?".includes(e[0]!)).map((e) => change(e[0]!, e, stagedCounts)),
     changes: entries.filter((e) => e[1] !== " ").map((e) => change(e[0] === "?" ? "U" : e[1]!, e, unstagedCounts)),
   };
+  const total = seen
+    ? { staged: Number(seen[1]), changes: Number(seen[2]), files: Number(seen[3]) }
+    : { staged: result.staged.length, changes: result.changes.length, files: entries.length };
+  return { ...result, total };
 }

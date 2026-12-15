@@ -15,6 +15,33 @@ fn create_test_root(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn a_status_sends_the_rows_the_page_shows_then_what_it_counted() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let send = cap_status(move |event| sender.send(event).unwrap());
+    let stdout = |line: String| Event::Stdout { line };
+    send(stdout("## main".into()));
+    send(stdout("M  staged.rs".into()));
+    for number in 0..STATUS_ROWS_KEPT + 20 {
+        send(stdout(format!("?? new/{number}.txt")));
+    }
+    send(Event::Exit { code: Some(0) });
+    drop(send);
+    let events: Vec<Event> = receiver.iter().collect();
+    assert_eq!(events.len(), 1 + 1 + STATUS_ROWS_KEPT + 2);
+    assert_eq!(events[0], stdout("## main".into()));
+    assert_eq!(events[1], stdout("M  staged.rs".into()));
+    assert_eq!(
+        events[STATUS_ROWS_KEPT + 1],
+        stdout(format!("?? new/{}.txt", STATUS_ROWS_KEPT - 1))
+    );
+    assert_eq!(
+        events[STATUS_ROWS_KEPT + 2],
+        stdout("## 1 staged, 520 changes, 521 files".into())
+    );
+    assert_eq!(events[STATUS_ROWS_KEPT + 3], Event::Exit { code: Some(0) });
+}
+
+#[test]
 fn worktree_paths_as_git_writes_them_none_outside_a_repository() {
     let root = create_test_root("ide-git-worktree-paths");
     std::fs::create_dir_all(&root).unwrap();

@@ -105,10 +105,7 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
       unwatch(cwd);
     };
   }, [cwd]);
-  // A file both staged and changed counts once.
-  const staged = new Set(typeof status === "object" ? status.staged.map((c) => c.path) : []);
-  const changed =
-    typeof status === "object" ? status.staged.length + status.changes.filter((c) => !staged.has(c.path)).length : 0;
+  const changed = typeof status === "object" ? status.total.files : 0; // a file both staged and changed counts once
   const open = path.slice(cwd.length + 1).replaceAll("\\", "/");
   const openRelative = (p: string) => onOpen(`${cwd}/${p}`);
   const statuses = useMemo(() => (typeof status === "object" ? statusByPath(status) : new Map()), [status]);
