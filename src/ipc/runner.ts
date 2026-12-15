@@ -19,8 +19,8 @@ export type ProgramStatus = {
   app: string | null;
 };
 /** Raw output, the program's status when it changes (null: cleared), `unreachable` once reconnecting gave up, or the
-    exit event (last). Output is an
-    ArrayBuffer, or a number array once Tauri fell back from its custom protocol to postMessage for the page. */
+    exit event (last). Output is an ArrayBuffer, or a number array once Tauri fell back from its custom protocol to
+    postMessage for the page. */
 export type TerminalMessage =
   | ArrayBuffer
   | number[]
