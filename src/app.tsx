@@ -319,12 +319,10 @@ function useProjectTabs() {
       () => localStorage.removeItem(handoffKey(cwd)),
     );
   };
-  // Alt+F4 and the window's close button: the editor's blur may not come before the webview goes.
+  // Alt+F4 and the window's close button: the editor's blur may not come before the webview goes. Tauri destroys the
+  // window once this is done.
   useEffect(() => {
-    const unlisten = getCurrentWindow().onCloseRequested((event) => {
-      event.preventDefault();
-      saveAllEditors().then(() => getCurrentWindow().destroy());
-    });
+    const unlisten = getCurrentWindow().onCloseRequested(async () => void (await saveAllEditors()));
     return () => void unlisten.then((stopListening) => stopListening());
   }, []);
   useEffect(() => {
