@@ -4,16 +4,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { ask } from "../ask";
-import {
-  type Branch,
-  coalesce,
-  parseBranches,
-  parseStashes,
-  parseStatus,
-  type Stash,
-  type Status,
-  statusByPath,
-} from "../git/git";
+import { coalesce, parseBranches, parseStashes, parseStatus, type Stash, type Status, statusByPath } from "../git/git";
 import { git } from "../git/git-output";
 import {
   call_git_branch_list,
@@ -46,7 +37,7 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
 } {
   const [status, setStatus] = useState<Status | string>();
   const [stashes, setStashes] = useState<Stash[]>([]);
-  const [branches, setBranches] = useState<Branch[]>([]);
+  const [refreshed, setRefreshed] = useState(0);
   const [byDirectory, setByDirectory] = useRemembered("git-by-directory", false); // a view choice, the same in every project
   const [collapsed, setCollapsed] = useRemembered<string[]>(`git-collapsed:${cwd}`, []);
   // Status first: outside a repository `git diff` falls back to --no-index and fails with its usage, which could win the race.
@@ -59,14 +50,13 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
               git(cwd, call_git_diff_numstat(true)),
               git(cwd, call_git_diff_numstat(false)),
               git(cwd, call_git_stash_list),
-              git(cwd, call_git_branch_list),
-            ]).then(([staged, unstaged, stashes, branches]) => {
+            ]).then(([staged, unstaged, stashes]) => {
               setStatus(parseStatus(status, staged, unstaged));
               setStashes(parseStashes(stashes));
-              setBranches(parseBranches(branches));
             }),
           )
-          .catch((e: Error) => setStatus(e.message)),
+          .catch((e: Error) => setStatus(e.message))
+          .finally(() => setRefreshed((n) => n + 1)),
       ),
     [cwd],
   );
@@ -145,7 +135,18 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
         />
       ),
     },
-    { key: "branches", name: "branches", label: "branches", content: <Branches branches={branches} onGit={runGit} /> },
+    {
+      key: "branches",
+      name: "branches",
+      label: "branches",
+      content: (
+        <Branches
+          list={(remote) => git(cwd, call_git_branch_list(remote)).then(parseBranches)}
+          refreshed={refreshed}
+          onGit={runGit}
+        />
+      ),
+    },
   ];
   return { pages, statuses, fileGitState };
 }

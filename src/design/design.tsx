@@ -440,18 +440,23 @@ function Design() {
 
       <h3>Context: Branches</h3>
       <p>
-        Local and remote branches, each with how far it is ahead of / behind its upstream. A click runs{" "}
-        <code>git switch</code> (a remote branch gets a local one that follows it; the checked-out one does nothing);
-        git's refusal, with changes in the way, shows as it is. Push runs <code>git push</code>; Force push asks first,
-        then runs <code>git push --force-with-lease</code>.
+        Local and remote branches (the remote ones listed once opened), each with how far it is ahead of / behind its
+        upstream. A click runs <code>git switch</code> (a remote branch gets a local one that follows it; the
+        checked-out one does nothing); git's refusal, with changes in the way, shows as it is. Push runs{" "}
+        <code>git push</code>; Force push asks first, then runs <code>git push --force-with-lease</code>.
       </p>
       <div class="layer" style={{ width: "456px", height: "240px", background: "var(--bg-panel)" }}>
         <Branches
-          branches={[
-            { name: "main", current: true, remote: false, track: "ahead 1, behind 2" },
-            { name: "feat/FER-142-spans", current: false, remote: false, track: "" },
-            { name: "origin/main", current: false, remote: true, track: "" },
-          ]}
+          list={(remote) =>
+            Promise.resolve(
+              [
+                { name: "main", current: true, remote: false, track: "ahead 1, behind 2" },
+                { name: "feat/FER-142-spans", current: false, remote: false, track: "" },
+                { name: "origin/main", current: false, remote: true, track: "" },
+              ].filter((branch) => branch.remote === remote),
+            )
+          }
+          refreshed={0}
           onGit={succeed}
         />
       </div>
