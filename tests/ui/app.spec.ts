@@ -684,6 +684,25 @@ test("change bars: git's changed lines, plus edited ones until git answers again
   await expect(changed).toHaveText(["2"]);
 });
 
+test("lines edited before git's first answer get their bars, and git's own moved along, when it arrives", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [file]: "one\ntwo\nthree\n" },
+      stdout: { [`call_git_diff_head ${file}`]: ["@@ -2 +2 @@", "-2", "+two"] },
+      slowGit: true,
+    },
+    { [`last-file:${alpha}`]: file },
+  );
+  await page.locator(".cm-line").first().click();
+  await page.keyboard.type("!");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cm-lineNumbers .cm-changed")).toHaveText(["1", "2", "3"]);
+});
+
 test("pressing a changed line's number toggles the diff against the base: deleted and added characters marked in the line", async ({
   page,
 }) => {

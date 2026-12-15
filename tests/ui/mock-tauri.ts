@@ -14,7 +14,7 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     output lines (a call not listed prints nothing); `progress`: the same, `\r`-drawn lines sent first; a call with
     stderr exits 128, any other 0; `terminals`: a project → its live shells (project_terminals; an id alone runs in the project's folder), answered after the
     editor's file read when `slowTerminals` (as herdr-core does after a restart); `slowWrites`: write_file checks and
-    writes 300 ms after the call, so saves can overlap; `listed`: herdr-core's
+    writes 300 ms after the call, so saves can overlap; `slowGit`: git calls answer 300 ms after the call; `listed`: herdr-core's
     terminals (the `terminals` command), and when set the page is the tray panel (window "main"); `detected`:
     what detect_project finds in every project (none when unset); `notOnPath`: programs programs_on_path leaves out;
     `languageServer`: the mocked server's stderr lines and its definition's place (a file and 0-based line, character);
@@ -38,6 +38,7 @@ export type Scenario = {
   terminals?: Record<string, (string | ProjectTerminal)[]>;
   slowTerminals?: boolean;
   slowWrites?: boolean;
+  slowGit?: boolean;
   listed?: Terminal[];
   notOnPath?: string[];
   updateFolder?: string;
@@ -66,6 +67,7 @@ const {
   terminals = {},
   slowTerminals,
   slowWrites,
+  slowGit,
   listed,
   notOnPath = [],
   languageServer = {},
@@ -141,7 +143,8 @@ mockIPC(
         ([name, value]) => !["cwd", "events"].includes(name) && value !== null && value !== false,
       );
       const argv = [cmd, ...values.flatMap(([name, value]) => (value === true ? name : value)).map(String)];
-      emitOutput(argv.join(" "), payload);
+      if (slowGit) setTimeout(() => emitOutput(argv.join(" "), payload), 300);
+      else emitOutput(argv.join(" "), payload);
       return { id: 1, pipeline: [argv] };
     }
     switch (cmd) {
