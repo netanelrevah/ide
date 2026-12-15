@@ -4,6 +4,7 @@ import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import tokensCss from "../tokens.css?raw";
 import { Question } from "../ask";
+import { Branches } from "../context/branches-section";
 import { Git, outputIcon } from "../context/git-section";
 import { Editor, Header } from "../editor/editor";
 import type { Status } from "../git/git";
@@ -429,6 +430,24 @@ function Design() {
             {...gitCallbacks}
           />
         </div>
+      </div>
+
+      <h3>Context: Branches</h3>
+      <p>
+        Local and remote branches, each with how far it is ahead of / behind its upstream. A click runs{" "}
+        <code>git switch</code> (a remote branch gets a local one that follows it; the checked-out one does nothing);
+        git's refusal, with changes in the way, shows as it is. Push runs <code>git push</code>; Force push asks first,
+        then runs <code>git push --force-with-lease</code>.
+      </p>
+      <div class="layer" style={{ width: "456px", height: "240px", background: "var(--bg-panel)" }}>
+        <Branches
+          branches={[
+            { name: "main", current: true, remote: false, track: "ahead 1, behind 2" },
+            { name: "feat/FER-142-spans", current: false, remote: false, track: "" },
+            { name: "origin/main", current: false, remote: true, track: "" },
+          ]}
+          onGit={succeed}
+        />
       </div>
 
       <h3>Tray: Terminals</h3>

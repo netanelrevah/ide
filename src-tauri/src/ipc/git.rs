@@ -1,11 +1,12 @@
 // Git commands, one per operation the IDE uses: the webview sends the paths, Rust builds and runs git (git.rs).
 use super::runner::call_command;
 use crate::git::{
-    build_add_pipeline, build_check_ignore_pipeline, build_commit_pipeline, build_diff_numstat_pipeline,
-    build_diff_pipeline, build_init_pipeline, build_last_commits_pipeline, build_ls_files_pipeline,
-    build_reset_pipeline, build_show_base_pipeline, build_stash_list_pipeline, build_stash_pipeline,
-    build_stash_push_pipeline, build_status_pipeline, build_worktree_add_pipeline, build_worktree_list_pipeline,
-    build_worktree_remove_pipeline, read_branch_base, read_worktree_paths,
+    build_add_pipeline, build_branch_list_pipeline, build_check_ignore_pipeline, build_commit_pipeline,
+    build_diff_numstat_pipeline, build_diff_pipeline, build_init_pipeline, build_last_commits_pipeline,
+    build_ls_files_pipeline, build_push_pipeline, build_reset_pipeline, build_show_base_pipeline,
+    build_stash_list_pipeline, build_stash_pipeline, build_stash_push_pipeline, build_status_pipeline,
+    build_switch_pipeline, build_worktree_add_pipeline, build_worktree_list_pipeline, build_worktree_remove_pipeline,
+    read_branch_base, read_worktree_paths,
 };
 use crate::tray;
 use std::path::Path;
@@ -30,6 +31,9 @@ call_command!(call_git_stash_show(index: u32) => build_stash_pipeline(&["show", 
 call_command!(call_git_stash_apply(index: u32) => build_stash_pipeline(&["apply"], index));
 call_command!(call_git_stash_pop(index: u32) => build_stash_pipeline(&["pop"], index));
 call_command!(call_git_stash_drop(index: u32) => build_stash_pipeline(&["drop"], index));
+call_command!(call_git_branch_list() => build_branch_list_pipeline());
+call_command!(call_git_switch(branch: String, track: bool) => build_switch_pipeline(&branch, track));
+call_command!(call_git_push(force: bool) => build_push_pipeline(force));
 call_command!(call_git_worktree_list() => build_worktree_list_pipeline());
 call_command!(call_git_worktree_add(path: String, branch: String) => build_worktree_add_pipeline(&path, &branch));
 call_command!(call_git_worktree_remove(path: String, force: bool) => build_worktree_remove_pipeline(&path, force));

@@ -130,6 +130,29 @@ pub fn build_stash_pipeline(arguments: &[&str], index: u32) -> Vec<Vec<String>> 
         .chain([stash.as_str()]))
 }
 
+/// A branch per line, local and remote: `*` or a space for the checked-out one, its full ref name and how far it is
+/// ahead of / behind its upstream, tab-separated.
+pub fn build_branch_list_pipeline() -> Vec<Vec<String>> {
+    git([
+        "branch",
+        "--all",
+        "--format=%(HEAD)%09%(refname)%09%(upstream:track,nobracket)",
+    ])
+}
+
+/// `track`: a remote branch gets a local one that follows it.
+pub fn build_switch_pipeline(branch: &str, track: bool) -> Vec<Vec<String>> {
+    git(["switch"]
+        .into_iter()
+        .chain(track.then_some("--track"))
+        .chain(["--end-of-options", branch]))
+}
+
+/// Pushes the checked-out branch to its upstream; `force` only where the remote still holds what was last fetched.
+pub fn build_push_pipeline(force: bool) -> Vec<Vec<String>> {
+    git(["push"].into_iter().chain(force.then_some("--force-with-lease")))
+}
+
 /// The repository's checkouts, the main one first: a `worktree <path>` line opens each, then `HEAD <hash>` and
 /// `branch refs/heads/<name>` or `detached`.
 pub fn build_worktree_list_pipeline() -> Vec<Vec<String>> {

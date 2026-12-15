@@ -7,6 +7,7 @@ import {
   coalesce,
   forgetOldRuns,
   lastCommitReader,
+  parseBranches,
   parseStatus,
   parseWorktrees,
   relativeTime,
@@ -154,6 +155,23 @@ test("a new repository and binary files", () => {
   const { branch, staged } = parseStatus(["## No commits yet on main", "A  icon.png"], ["-\t-\ticon.png"], []);
   assert.equal(branch, "main");
   assert.deepEqual(staged, [{ status: "A", path: "icon.png" }]);
+});
+
+test("branches: local and remote with how far they are from their upstream; a remote's HEAD and a detached HEAD left out", () => {
+  assert.deepEqual(
+    parseBranches([
+      "*\trefs/heads/main\tahead 1, behind 2",
+      " \trefs/heads/fix/login\t",
+      " \trefs/remotes/origin/HEAD\t",
+      " \trefs/remotes/origin/main\t",
+      "*\t(HEAD detached at 1a2b3c4)\t",
+    ]),
+    [
+      { name: "main", current: true, remote: false, track: "ahead 1, behind 2" },
+      { name: "fix/login", current: false, remote: false, track: "" },
+      { name: "origin/main", current: false, remote: true, track: "" },
+    ],
+  );
 });
 
 test("worktrees: the main one, a detached one, a path with a space; bare and prunable ones left out", () => {
