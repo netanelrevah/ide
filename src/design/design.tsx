@@ -344,7 +344,9 @@ function Design() {
       <p>
         CodeMirror at 13px in a pane of <code>120ch + 40px</code>: the guide sits after column 120, longer lines wrap
         there. The header is a breadcrumb. Edits save when the editor loses focus, like IntelliJ; a failed save says
-        why.
+        why. Pressing a change bar's line number shows its diff in the text; a double click opens the file side by side
+        (the revision read-only on the left) in a card widened to <code>240ch + 80px</code>, where the row has room; Esc
+        closes it.
       </p>
       <div class="editing" style={{ height: "auto", border: "1px solid var(--border-pane)", borderBottom: 0 }}>
         <Header
