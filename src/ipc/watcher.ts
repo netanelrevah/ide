@@ -6,15 +6,31 @@ import { listen } from "@tauri-apps/api/event";
 export const watch = (cwd: string) => invoke<void>("watch", { cwd });
 export const unwatch = (cwd: string) => invoke<void>("unwatch", { cwd });
 
+const REFRESH_GAP_MS = 1000;
+
 /* `refresh` on `event` when it `concerns` us, and on window focus: notify drops a buffer overflow silently, so focus
-   is the backstop. Gives the function that stops both. */
+   is the backstop. At most one a second, the last call kept: a build or an agent writing all the time would run git
+   back to back. Gives the function that stops both. */
 const onChange = <Payload>(event: string, concerns: (payload: Payload) => boolean, refresh: () => void) => {
+  let last = 0;
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const later = () => {
+    pending ??= setTimeout(
+      () => {
+        pending = undefined;
+        last = Date.now();
+        refresh();
+      },
+      Math.max(0, last + REFRESH_GAP_MS - Date.now()),
+    );
+  };
   const stopping = listen<Payload>(event, ({ payload }) => {
-    if (concerns(payload)) refresh();
+    if (concerns(payload)) later();
   });
-  addEventListener("focus", refresh);
+  addEventListener("focus", later);
   return () => {
-    removeEventListener("focus", refresh);
+    clearTimeout(pending);
+    removeEventListener("focus", later);
     void stopping.then((stop) => stop());
   };
 };

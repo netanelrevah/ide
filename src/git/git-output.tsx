@@ -1,5 +1,6 @@
 /* Git outputs: a project's git runs, each its command line and live output, shown as a utility pane tab. git() runs
    and logs one. */
+import { Component } from "preact";
 import { useEffect, useLayoutEffect, useReducer, useRef } from "preact/hooks";
 import { forgetOldRuns, RUN_LINES_KEPT, trimRunOutput } from "./git";
 import type { Call, Event } from "../ipc/runner";
@@ -89,27 +90,38 @@ export function GitOutput({ cwd, shown }: { cwd: string; shown: boolean }) {
     >
       {runs
         .filter((r) => shown && r.cwd === cwd)
-        .map((r) => {
-          const exit = exitOf(r);
-          const lines = r.events.filter((e) => "line" in e).slice(-RUN_LINES_KEPT); // a running one isn't trimmed yet
-          return (
-            <section class="run">
-              <header title={r.argv.join(" ")}>
-                <b>{r.argv.join(" ")}</b>
-                <i class={exit && exit.code !== 0 ? "fail" : ""}>
-                  {exit ? `exit ${exit.code ?? "killed"}` : "running"}
-                </i>
-              </header>
-              {lines.length > 0 && (
-                <pre>
-                  {lines.map((e) => (
-                    <span class={e.kind}>{e.line}</span>
-                  ))}
-                </pre>
-              )}
-            </section>
-          );
-        })}
+        .map((r) => (
+          <RunBlock key={r} run={r} argv={r.argv} events={r.events.length} last={r.events.at(-1)} />
+        ))}
     </div>
   );
+}
+
+type RunBlockProps = { run: Run; argv: string[]; events: number; last?: Event };
+
+/* Drawn again only when its run changed (`argv`, `events`, `last`: a progress line replaces the one before): the
+   finished ones, up to a thousand, stay as they are while a new one prints. */
+class RunBlock extends Component<RunBlockProps> {
+  shouldComponentUpdate({ argv, events, last }: RunBlockProps) {
+    return argv !== this.props.argv || events !== this.props.events || last !== this.props.last;
+  }
+  render({ run }: RunBlockProps) {
+    const exit = exitOf(run);
+    const lines = run.events.filter((e) => "line" in e).slice(-RUN_LINES_KEPT); // a running one isn't trimmed yet
+    return (
+      <section class="run">
+        <header title={run.argv.join(" ")}>
+          <b>{run.argv.join(" ")}</b>
+          <i class={exit && exit.code !== 0 ? "fail" : ""}>{exit ? `exit ${exit.code ?? "killed"}` : "running"}</i>
+        </header>
+        {lines.length > 0 && (
+          <pre>
+            {lines.map((e) => (
+              <span class={e.kind}>{e.line}</span>
+            ))}
+          </pre>
+        )}
+      </section>
+    );
+  }
 }

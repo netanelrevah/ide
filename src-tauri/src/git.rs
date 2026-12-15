@@ -65,13 +65,14 @@ pub fn build_show_base_pipeline(base: &str, path: &str) -> Vec<Vec<String>> {
     git(["show", &format!("{base}:./{path}")])
 }
 
+/// 200 commits at most: an entry untouched in them makes git read them all, each listing its files.
 pub fn build_last_commits_pipeline(path: &str) -> Vec<Vec<String>> {
     git([
         "log",
         "--format=%H%x00%an%x00%at%x00%s",
         "--name-only",
         "--relative",
-        "--max-count=1000",
+        "--max-count=200",
         "--",
         path,
     ])
