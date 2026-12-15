@@ -93,6 +93,10 @@ export function EditingPane({
   const languageServers = useLanguageServers(project, cwd, onOpen);
   useLanguageServerKeys(active, latest);
   const server = file && languageServers.serverFor(file.path);
+  // A failed or exited server gets another try when the next file opens: its environment may have been fixed.
+  useEffect(() => {
+    if (server?.state.kind === "failed" || server?.state.kind === "exited") server.restart();
+  }, [file?.path]);
   // Used once: the first editor on its file takes it (children's effects run first), later ones read the file.
   const restoring = useRef(restore);
   useEffect(() => {
