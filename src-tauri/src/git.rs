@@ -31,9 +31,27 @@ pub fn build_diff_pipeline(revisions: &[&str], path: &str) -> Vec<Vec<String>> {
         .chain(["--", path]))
 }
 
+/// "HEAD", or in a repository with no commit yet (a branch HEAD names, which holds nothing) the empty tree, so a diff
+/// against it reads each staged file as new. Any other failure stays "HEAD": git's own error. The empty tree's hash
+/// follows the repository's object format; a git too old to name it is SHA-1.
+pub fn read_head(cwd: &Path) -> String {
+    let succeeds = |arguments: &[&str]| read_output(cwd, arguments).is_some();
+    if succeeds(&["rev-parse", "--verify", "--quiet", "HEAD"]) || !succeeds(&["symbolic-ref", "--quiet", "HEAD"]) {
+        return "HEAD".into();
+    }
+    match read_output(cwd, &["rev-parse", "--show-object-format"])
+        .as_deref()
+        .map(str::trim)
+    {
+        Some("sha256") => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+        _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+    }
+    .into()
+}
+
 /// Where the checked-out branch left its base, as a hash, so a branch's change bars show all its work: the base is
 /// `branch.<name>.gh-merge-base` (gh's pull request target) when set, else the remote's default branch, else main or
-/// master. HEAD on a detached HEAD or with no base.
+/// master. `read_head`'s on a detached HEAD or with no base.
 pub fn read_branch_base(cwd: &Path) -> String {
     let read = |arguments: &[&str]| {
         read_output(cwd, arguments)
@@ -52,7 +70,7 @@ pub fn read_branch_base(cwd: &Path) -> String {
                 })
         })
         .and_then(|base| read(&["merge-base", "--end-of-options", "HEAD", &base]))
-        .unwrap_or_else(|| "HEAD".into())
+        .unwrap_or_else(|| read_head(cwd))
 }
 
 /// Fails for a file not in the index (untracked, ignored, outside a repository).

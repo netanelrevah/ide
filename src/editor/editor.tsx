@@ -15,6 +15,7 @@ import { languages } from "@codemirror/language-data";
 import { MergeView, unifiedMergeView } from "@codemirror/merge";
 import {
   Annotation,
+  ChangeSet,
   Compartment,
   countColumn,
   EditorState,
@@ -158,19 +159,24 @@ const changeBarMarker = (kind: ChangeKind) =>
   })();
 const changeBarMarkers = { local: changeBarMarker("local"), branch: changeBarMarker("branch") };
 const setChangeBars = StateEffect.define<RangeSet<GutterMarker> | null>();
+/** The starts of the lines that `changes`, which made `doc`, touched. */
+const editedLineStartsOf = (changes: ChangeSet, doc: Text) => {
+  const starts = new Set<number>();
+  changes.iterChangedRanges((_fromA, _toA, from, to) => {
+    for (let line = doc.lineAt(from); ; line = doc.line(line.number + 1)) {
+      starts.add(line.from);
+      if (line.to >= to || line.number === doc.lines) break;
+    }
+  });
+  return starts;
+};
 const changeBars = StateField.define<RangeSet<GutterMarker> | null>({
   create: () => null,
   update(bars, transaction) {
     const fromGit = transaction.effects.find((e) => e.is(setChangeBars));
     if (fromGit) return fromGit.value;
     if (!bars) return null;
-    const editedLineStarts = new Set<number>();
-    transaction.changes.iterChangedRanges((_fromA, _toA, from, to) => {
-      for (let line = transaction.state.doc.lineAt(from); ; line = transaction.state.doc.line(line.number + 1)) {
-        editedLineStarts.add(line.from);
-        if (line.to >= to || line.number === transaction.state.doc.lines) break;
-      }
-    });
+    const editedLineStarts = editedLineStartsOf(transaction.changes, transaction.state.doc);
     return bars.map(transaction.changes).update({
       add: [...editedLineStarts].sort((a, b) => a - b).map((start) => changeBarMarkers.local.range(start)),
       filter: (start) => !editedLineStarts.has(start),
@@ -567,30 +573,43 @@ export function Editor({
     let saved: Text;
     let destroyed = false;
     const language = new Compartment();
+    // The edits made since git was last asked for the change bars: its answer is about the doc it was asked for. An
+    // answer to an earlier question is dropped.
+    let sinceAsked: { changes: ChangeSet } | undefined;
     const showChangeBars = () => {
       const asked = view.state.doc;
-      if (asked.eq(saved))
+      if (asked.eq(saved)) {
+        const since = { changes: ChangeSet.empty(asked.length) };
+        sinceAsked = since;
         git(cwd, call_git_ls_files(path))
           .then(() => Promise.all([git(cwd, call_git_diff_base(path)), git(cwd, call_git_diff_head(path))] as const))
           .then(([branchDiff, localDiff]) => changeBarLines(branchDiff, localDiff))
           .then(
-            (bars) =>
-              destroyed ||
-              view.state.doc !== asked ||
+            (bars) => {
+              if (destroyed || sinceAsked !== since) return;
+              const { doc } = view.state;
+              const edited = editedLineStartsOf(since.changes, doc);
+              const gitRanges = Object.entries(bars).flatMap(([kind, lines]) =>
+                lines.map((line) => ({
+                  kind: kind as ChangeKind,
+                  start: doc.lineAt(since.changes.mapPos(asked.line(Math.min(line, asked.lines)).from)).from,
+                })),
+              );
               view.dispatch({
                 effects: setChangeBars.of(
                   RangeSet.of(
-                    Object.entries(bars).flatMap(([kind, lines]) =>
-                      lines.map((line) =>
-                        changeBarMarkers[kind as ChangeKind].range(asked.line(Math.min(line, asked.lines)).from),
-                      ),
-                    ),
+                    [
+                      ...gitRanges.filter(({ start }) => !edited.has(start)),
+                      ...[...edited].map((start) => ({ kind: "local" as const, start })),
+                    ].map(({ kind, start }) => changeBarMarkers[kind].range(start)),
                     true,
                   ),
                 ),
-              }),
-            () => destroyed || view.dispatch({ effects: setChangeBars.of(null) }),
+              });
+            },
+            () => destroyed || sinceAsked !== since || view.dispatch({ effects: setChangeBars.of(null) }),
           );
+      }
     };
     /* Pressing a changed line's number toggles the diff of its bar's kind, against the branch's base for a branch
        bar, against HEAD for a local one (@codemirror/merge's unified view): deleted lines over the new ones, added,
@@ -784,6 +803,7 @@ export function Editor({
           // The split's new side holds a copy of the doc: a change that didn't come from it closes the split.
           if (split && update.docChanged && !update.transactions.some((t) => t.annotation(forwarded)))
             queueMicrotask(closeSplit);
+          if (sinceAsked && update.docChanged) sinceAsked.changes = sinceAsked.changes.compose(update.changes);
           if (refused && update.docChanged && update.state.doc.eq(saved)) reload();
           if (!update.selectionSet) return;
           rememberPosition();
