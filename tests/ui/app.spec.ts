@@ -1458,6 +1458,31 @@ for (const [view, width, over] of [
   });
 }
 
+test("stacked: search uncovers the terminal while it has the keys (Ctrl+Enter), covering it again from the bar", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n" } },
+    { [`last-file:${alpha}`]: file, [`focused-shell:${alpha}`]: "t7" },
+  );
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const searchCovers = () =>
+    page.evaluate(() => {
+      const { x, y, width, height } = document.querySelector(".panes:not([inert]) .views")!.getBoundingClientRect();
+      return !!document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".search-results");
+    });
+  await page.keyboard.press("Control+Shift+KeyF");
+  await page.keyboard.type("one");
+  await expect(commandLine(page)).toHaveValue("call_rg one");
+  await expect.poll(searchCovers).toBe(true);
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await expect.poll(searchCovers).toBe(false);
+  await searchBar(page).click();
+  await expect.poll(searchCovers).toBe(true);
+});
+
 test("the tabs view keeps search over the editor: the terminal's card isn't shown", async ({ page }) => {
   await launch(
     page,
