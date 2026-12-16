@@ -2066,6 +2066,74 @@ test("a refused save's edits undone load what's on disk and clear the problem", 
   await expect(page.locator(".pane-header .problem")).toHaveCount(0);
 });
 
+// main.ts and README.md, each found by its own Files query; `openFile` types it and opens the file row (the one with a dot).
+const twoFiles = (page: Page) => ({
+  launchTwoFiles: () =>
+    launch(
+      page,
+      {
+        projects: [alpha],
+        files: { [file]: "one\n", [`${alpha}/README.md`]: "# alpha\n" },
+        stdout: { "call_fd_fzf README": ["README.md"], "call_fd_fzf main": ["src/main.ts"] },
+      },
+      { [`last-file:${alpha}`]: file },
+    ),
+  openFile: async (query: string) => {
+    await page.keyboard.press("Control+Alt+KeyF");
+    await searchBar(page).fill(query);
+    await searchRows(page).filter({ hasText: /\./ }).click();
+    await page.keyboard.press("Enter");
+  },
+});
+
+test("a refused save's edits survive opening another file: back, still refused; Ctrl+S writes them, undo loads the disk's", async ({
+  page,
+}) => {
+  const { launchTwoFiles, openFile } = twoFiles(page);
+  await launchTwoFiles();
+  const problem = page.locator(".pane-header .problem");
+  const onDisk = () => page.evaluate((file) => window.scenario.files![file], file);
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("two");
+  // The disk's line ending changes too: the kept text still splits by its own.
+  await page.evaluate((file) => (window.scenario.files![file] = "other\r\n"), file);
+  await page.locator(".pane-header").click();
+  await expect(problem).toContainText("changed on disk");
+  await openFile("README");
+  await expect(page.locator(".cm-content")).toHaveText("# alpha");
+  await openFile("main");
+  await expect(page.locator(".cm-line")).toHaveText(["one", "two"]);
+  await expect(problem).toContainText("changed on disk");
+  expect(await onDisk()).toBe("other\r\n");
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+s");
+  await expect.poll(onDisk).toBe("one\ntwo");
+  await expect(problem).toHaveCount(0);
+  await openFile("README");
+  await openFile("main");
+  await expect(page.locator(".cm-line")).toHaveText(["one", "two"]);
+  await expect(problem).toHaveCount(0);
+});
+
+test("a refused save's edits kept after opening another file, undone, load what's on disk", async ({ page }) => {
+  const { launchTwoFiles, openFile } = twoFiles(page);
+  await launchTwoFiles();
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("two");
+  await page.evaluate((file) => (window.scenario.files![file] = "other\n"), file);
+  await openFile("README");
+  await expect(page.locator(".cm-content")).toHaveText("# alpha");
+  await openFile("main");
+  await expect(page.locator(".cm-line")).toHaveText(["one", "two"]);
+  await expect(page.locator(".pane-header .problem")).toContainText("changed on disk");
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+z");
+  await expect(page.locator(".cm-line")).toHaveText(["other", ""]);
+  await expect(page.locator(".pane-header .problem")).toHaveCount(0);
+});
+
 test("a save while the last one is on its way isn't refused", async ({ page }) => {
   await launch(
     page,
