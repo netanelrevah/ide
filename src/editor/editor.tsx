@@ -509,6 +509,8 @@ type EditorProps = {
   onSave?: (text: string, expected: string | null) => Promise<void>;
   goTo?: { line: number; column: number };
   onCaret?: (caret: Caret) => void;
+  /** The doc changed (an edit, a reload from disk): for what remembers offsets in it. */
+  onEdit?: (path: string, update: ViewUpdate) => void;
   onGone?: () => void;
   /** The editor holds what's on disk again, so a refused save's problem is gone. */
   onDiskTextLoaded?: () => void;
@@ -537,6 +539,7 @@ export function Editor({
   onSave,
   goTo,
   onCaret,
+  onEdit,
   onGone,
   onDiskTextLoaded,
   onView,
@@ -805,6 +808,7 @@ export function Editor({
             queueMicrotask(closeSplit);
           if (sinceAsked && update.docChanged) sinceAsked.changes = sinceAsked.changes.compose(update.changes);
           if (refused && update.docChanged && update.state.doc.eq(saved)) reload();
+          if (update.docChanged) onEdit?.(path, update);
           if (!update.selectionSet) return;
           rememberPosition();
           reportCaret();

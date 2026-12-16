@@ -1729,6 +1729,24 @@ test("caret history: a jump away is an entry, Alt+← returns to it and Alt+→ 
   await expect(page.getByRole("region", { name: "Caret history" })).toBeHidden();
 });
 
+test("caret history follows edits: lines added above a remembered place move it, and Alt+← lands on it", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(1000) } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("Control+Home");
+  for (let n = 0; n < 4; n++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Control+Home");
+  await expect.poll(() => caretEntries(page)).toHaveLength(3);
+  for (let n = 0; n < 3; n++) await page.keyboard.press("Enter");
+  await expect.poll(async () => (await caretEntries(page)).map((c) => c.line)).toEqual([8, 1004, 4]);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(page.locator(".cm-activeLine")).toHaveText("line");
+  await expect.poll(async () => (await caretEntries(page))[0]).toMatchObject({ line: 8, column: 1 });
+});
+
 const askEditor = (page: Page, id: number, project: string, tool: string, args: Record<string, unknown> = {}) =>
   page.evaluate((request) => window.emit("mcp-request", request), { id, project, tool, arguments: args });
 
