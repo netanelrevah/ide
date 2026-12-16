@@ -13,7 +13,7 @@ pub fn pending_update(pending: State<PendingUpdate>) -> Option<String> {
 /// Installs the downloaded update and starts the IDE again with the same windows.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
-    updater::install(&app).map_err(|e| e.to_string())
+    updater::install(&app).await.map_err(|e| e.to_string())
 }
 
 /// Checks now, as the 6-hourly check does: the downloaded update's version, None when up to date. A dev build isn't

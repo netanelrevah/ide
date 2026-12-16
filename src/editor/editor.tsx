@@ -475,6 +475,12 @@ const snapshotFields = { history: historyField };
 export const liveEditors = new Map<string, () => EditorSnapshot>();
 /** Saves on their way to disk: a closing tab waits for them, since Rust takes no file of a closed project. */
 export const savesInFlight = new Set<Promise<void>>();
+const editorSavers = new Set<() => void>();
+/** Saves every open editor's unsaved edits; settles once all saves did, refused ones included. */
+export const saveAllEditors = () => {
+  for (const saveEditor of editorSavers) saveEditor();
+  return Promise.allSettled(savesInFlight);
+};
 
 /** Where the caret is: `line` and `column` from 1, `text` its line trimmed, `time` when it got there. */
 export type Caret = { path: string; offset: number; line: number; column: number; text: string; time: number };
@@ -805,6 +811,8 @@ export function Editor({
     if (restore) view.scrollDOM.scrollTop = restore.scrollTop;
     view.scrollDOM.addEventListener("scrollend", rememberPosition);
     view.contentDOM.addEventListener("blur", () => save(view));
+    const saveEditor = () => void save(view);
+    editorSavers.add(saveEditor);
     showChangeBars();
     const relative = path.slice(cwd.length + 1).replaceAll("\\", "/");
     const stops = [onGitChanged(cwd, showChangeBars), onFileChanged(cwd, relative, reload)];
@@ -821,6 +829,7 @@ export function Editor({
       for (const stop of stops) stop();
       closeSplit();
       save(view);
+      editorSavers.delete(saveEditor);
       if (live) liveEditors.delete(path);
       onView?.();
       view.destroy();

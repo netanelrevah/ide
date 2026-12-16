@@ -1968,6 +1968,18 @@ test("the editor losing focus saves its edits", async ({ page }) => {
     .toEqual([{ root: alpha, path: file, text: "one\ntwo", expected: "one\n" }]);
 });
 
+test("closing the window from the editor (Alt+F4) saves its edits before the window goes", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n" } }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("two");
+  await page.evaluate(() => window.emit("tauri://close-requested"));
+  await expect.poll(() => calls(page, "plugin:window|destroy")).toHaveLength(1);
+  const commands = (await page.evaluate(() => window.calls)).map((call) => call.cmd);
+  expect(commands.indexOf("write_file")).toBeLessThan(commands.indexOf("plugin:window|destroy"));
+  expect(await page.evaluate(() => window.scenario.files)).toEqual({ [file]: "one\ntwo" });
+});
+
 test("closing a project saves its editor before Rust stops taking the project's files", async ({ page }) => {
   await launch(page, { projects: [alpha, beta], files: { [file]: "one\n" } }, { [`last-file:${alpha}`]: file });
   await page.locator(".cm-content").click();

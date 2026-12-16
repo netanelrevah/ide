@@ -7,7 +7,7 @@ import { CaretHistoryBox, reachableCaret, recordCaret, type CaretHistory } from 
 import { useContextPages } from "./context/context";
 import { outputIcon } from "./context/git-section";
 import { EditingPane } from "./editor/editing-pane";
-import { liveEditors, savesInFlight, type Caret, type EditorSnapshot } from "./editor/editor";
+import { liveEditors, saveAllEditors, type Caret, type EditorSnapshot } from "./editor/editor";
 import { missing_files } from "./ipc/files";
 import { open_checkout } from "./ipc/git";
 import { onGitChanged } from "./ipc/watcher";
@@ -319,6 +319,12 @@ function useProjectTabs() {
       () => localStorage.removeItem(handoffKey(cwd)),
     );
   };
+  // Alt+F4 and the window's close button: the editor's blur may not come before the webview goes. Tauri destroys the
+  // window once this is done.
+  useEffect(() => {
+    const unlisten = getCurrentWindow().onCloseRequested(async () => void (await saveAllEditors()));
+    return () => void unlisten.then((stopListening) => stopListening());
+  }, []);
   useEffect(() => {
     const unlisten = getCurrentWindow().listen<string>("show-project", ({ payload: cwd }) => {
       setCwds((all) => (all.includes(cwd) ? all : [...all, cwd]));
@@ -343,7 +349,7 @@ function useProjectTabs() {
     const closed = closing.current.splice(0);
     const last = closedLast.current;
     if (!closed.length && !last) return;
-    Promise.allSettled(savesInFlight).then(() => {
+    saveAllEditors().then(() => {
       for (const cwd of closed) close_project(cwd);
       if (last) getCurrentWindow().close();
     });
