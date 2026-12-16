@@ -1747,6 +1747,29 @@ test("caret history follows edits: lines added above a remembered place move it,
   await expect.poll(async () => (await caretEntries(page))[0]).toMatchObject({ line: 8, column: 1 });
 });
 
+test("caret history: an entry past the end of a file that got shorter moves to its end on an edit", async ({
+  page,
+}) => {
+  const past = { path: file, offset: 5000, line: 900, column: 1, text: "", time: 1 };
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "line\nline" } },
+    {
+      [`last-file:${alpha}`]: file,
+      [`caret-history:${alpha}`]: JSON.stringify({ entries: [past], index: 0 }),
+    },
+  );
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(async () => (await caretEntries(page)).map((c) => [c.line, c.column]))
+    .toEqual([
+      [3, 5],
+      [2, 1],
+    ]);
+});
+
 const askEditor = (page: Page, id: number, project: string, tool: string, args: Record<string, unknown> = {}) =>
   page.evaluate((request) => window.emit("mcp-request", request), { id, project, tool, arguments: args });
 

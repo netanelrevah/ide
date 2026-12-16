@@ -25,7 +25,7 @@ export function mapCarets(history: CaretHistory, path: string, { state, changes 
   if (!history.entries.some((caret) => caret.path === path)) return history;
   const entries = history.entries.map((caret) => {
     if (caret.path !== path) return caret;
-    const offset = changes.mapPos(caret.offset);
+    const offset = changes.mapPos(Math.min(caret.offset, changes.length)); // the file may be shorter since the visit
     return { ...caret, offset, ...positionOf(state, offset), text: state.doc.lineAt(offset).text.trim() };
   });
   return { ...history, entries };
