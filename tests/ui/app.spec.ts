@@ -204,6 +204,37 @@ test("herdr-core's shells come back as tabs, reattached at the view's size: none
   expect(await calls(page, "open_terminal")).toHaveLength(0);
 });
 
+test("a window resize mid-drag doesn't reach the shell: its size goes once, 200 ms after the last tick", async ({
+  page,
+}) => {
+  // The clock runs with the machine's until it's paused: then the debounce runs on the test's time only.
+  await page.clock.install();
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  const terminal = page.locator(".panes:not([inert]) .layer:not([hidden]) .terminal:not(.xterm)");
+  await expect(terminal.locator(".xterm-rows")).toContainText("shell t7");
+  await page.clock.pauseAt(Date.now() + 60_000);
+  // A tick is over once the terminal's box has its height: the observer has seen it by the next frame.
+  const tick = async (height: number) => {
+    const before = (await terminal.boundingBox())!.height;
+    await page.setViewportSize({ width: 1600, height });
+    await expect.poll(async () => (await terminal.boundingBox())!.height).not.toBe(before);
+  };
+  await tick(900);
+  await page.clock.runFor(200);
+  const first = await calls(page, "resize_terminal");
+  const settled = first.length;
+  for (const height of [880, 860, 840, 820]) {
+    await tick(height);
+    await page.clock.runFor(100);
+  }
+  expect(await calls(page, "resize_terminal")).toHaveLength(settled);
+  await page.clock.runFor(100);
+  await expect.poll(() => calls(page, "resize_terminal")).toHaveLength(settled + 1);
+  const [last, before] = [(await calls(page, "resize_terminal")).at(-1)!, first.at(-1)!];
+  expect(last).toMatchObject({ id: "t7" });
+  expect(last.rows as number).toBeLessThan(before.rows as number);
+});
+
 test("a shell opened behind another draws its letters a cell apart once shown", async ({ page }) => {
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] } });
   const utility = page.locator(".panes:not([inert])");
