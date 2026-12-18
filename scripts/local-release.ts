@@ -1,7 +1,7 @@
 /* npm run local-release: builds this checkout, signed with the key in TAURI_SIGNING_PRIVATE_KEY, into the user config's
    `[updates] folder`, which the installed IDE reads next to its lane, the later build winning. */
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,7 +17,7 @@ if (!folder) throw new Error(`${userConfig} has no [updates] folder = '<path>'`)
 const version = `${JSON.parse(readFileSync("package.json", "utf8")).version}-canary.${Math.floor(Date.now() / 1000)}.local`;
 const buildConfig = join(tmpdir(), "ide-local-release.json");
 writeFileSync(buildConfig, JSON.stringify({ version }));
-execFileSync("npm", ["run", "release", "--", "--config", buildConfig], { stdio: "inherit", shell: windows });
+execSync(`npm run release -- --config "${buildConfig}"`, { stdio: "inherit" });
 
 const [platform, bundle, name] = windows
   ? ["windows-x86_64", `nsis/ide_${version}_x64-setup.exe`, "ide-setup.exe"]

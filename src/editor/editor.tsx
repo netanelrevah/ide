@@ -1,7 +1,7 @@
 /* The editor: a header (breadcrumb) over CodeMirror 6 on one file of the project. Text starts 37px
    in (34px gutter + 3px inset), so 120 columns of the pane's code font fill the pane's 120ch + 40px with the
-   column-120 guide 3px before its edge; longer lines wrap there, indented. A wider pane holds the minimap past the
-   guide, the text still wrapping at it. Colours from tokens.css. */
+   column-120 guide 3px before its edge; longer lines wrap there, indented. A wider window shows the minimap in a card
+   beside it. Colours from tokens.css. */
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
 import {
   getIndentUnit,
@@ -12,9 +12,8 @@ import {
   syntaxTree,
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { MergeView, unifiedMergeView } from "@codemirror/merge";
+import { Chunk, unifiedMergeView } from "@codemirror/merge";
 import {
-  Annotation,
   ChangeSet,
   Compartment,
   countColumn,
@@ -44,7 +43,7 @@ import {
 } from "@codemirror/view";
 import { highlightTree, type Tag, tagHighlighter, tags } from "@lezer/highlight";
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { changeBarLines, coalesce } from "../git/git";
 import { git } from "../git/git-output";
 import {
@@ -56,7 +55,6 @@ import {
 } from "../ipc/git";
 import { read_file, write_file } from "../ipc/files";
 import { onFileChanged, onGitChanged } from "../ipc/watcher";
-import { icon } from "../panel/panel";
 
 /** Where a match is: `line` and `column` from 1, `length` in characters. */
 export type At = { line: number; column: number; length: number };
@@ -87,53 +85,16 @@ const theme = EditorView.theme(
     ".cm-activeLineGutter": { color: "var(--text-strong)" },
     ".cm-cursor": { borderLeft: "2px solid var(--set-state)" },
     ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "var(--bg-selection)" },
-    ".cm-scroll-track": { position: "absolute", top: 0, bottom: 0, right: 0, width: "8px", zIndex: 1 },
-    ".cm-scroll-thumb": {
-      position: "absolute",
-      right: "2px",
-      width: "6px",
-      borderRadius: "var(--radius-3)",
-      background: "var(--border-control)",
-    },
-    "&:hover .cm-scroll-thumb": { background: "var(--neutral-marker)" },
-    ".cm-scroll-mark": {
-      position: "absolute",
-      right: "2px",
-      width: "6px",
-      minHeight: "2px",
-      cursor: "pointer",
-    },
-    ".cm-scroll-mark.cm-changed-local": { background: "var(--change-bar-local)" },
-    ".cm-scroll-mark.cm-changed-branch": { background: "var(--change-bar-branch)" },
-    ".cm-minimap": { width: `${minimapWidth}px` },
-    ".cm-minimap canvas": { position: "absolute", top: 0, left: 0, width: "100%", pointerEvents: "none" },
-    ".cm-minimap .cm-scroll-thumb": {
-      right: 0,
-      width: "100%",
-      borderRadius: 0,
-      background: "color-mix(in srgb, var(--text) 14%, transparent)",
-      outline: "1px solid var(--border-control)",
-      outlineOffset: "-1px",
-    },
-    "&:hover .cm-minimap .cm-scroll-thumb": { background: "color-mix(in srgb, var(--text) 20%, transparent)" },
-    ".cm-scroll-match": {
-      position: "absolute",
-      left: 0,
-      right: 0,
-      minHeight: "2px",
-      background: "var(--bg-search-match)",
-      pointerEvents: "none",
-    },
     ".cm-gutterElement.cm-changed": { cursor: "pointer" },
     ".cm-gutterElement.cm-changed-local": { boxShadow: "inset -3px 0 var(--change-bar-local)" },
     ".cm-gutterElement.cm-changed-branch": { boxShadow: "inset -3px 0 var(--change-bar-branch)" },
     ".cm-search-match": { backgroundColor: "var(--bg-search-match)" },
+    ".cm-removed-line": { backgroundColor: "color-mix(in srgb, var(--problem-text) 14%, transparent)" },
+    ".cm-added-local": { backgroundColor: "color-mix(in srgb, var(--change-bar-local) 14%, transparent)" },
+    ".cm-added-branch": { backgroundColor: "color-mix(in srgb, var(--change-bar-branch) 14%, transparent)" },
   },
   { dark: true },
 );
-
-/** A change the split's new side made, passed on to the editor under it. */
-const forwarded = Annotation.define<boolean>();
 
 /** The search bar's matches in the open file, as offsets; an empty list clears them. */
 export const setSearchMatches = StateEffect.define<{ from: number; to: number }[]>();
@@ -185,6 +146,63 @@ const changeBars = StateField.define<RangeSet<GutterMarker> | null>({
   provide: (field) => gutterLineClass.from(field, (bars) => bars ?? RangeSet.empty),
 });
 
+/* The editor against the original card's text (the split diff): the diff's chunks, kept up to date while editing, and
+   the editor's added lines marked. */
+type Comparison = { original: Text; kind: ChangeKind; chunks: readonly Chunk[]; added: DecorationSet };
+const compareWith = StateEffect.define<{ original: Text; kind: ChangeKind } | null>();
+const removedLine = Decoration.line({ class: "cm-removed-line" });
+const addedLines = {
+  local: Decoration.line({ class: "cm-added-line cm-added-local" }),
+  branch: Decoration.line({ class: "cm-added-line cm-added-branch" }),
+};
+const comparison = StateField.define<Comparison | null>({
+  create: () => null,
+  update(compared, transaction) {
+    const asked = transaction.effects.find((effect) => effect.is(compareWith));
+    const doc = transaction.newDoc;
+    if (asked) return asked.value && buildComparison(asked.value, Chunk.build(asked.value.original, doc), doc);
+    if (!compared || !transaction.docChanged) return compared;
+    return buildComparison(compared, Chunk.updateB(compared.chunks, compared.original, doc, transaction.changes), doc);
+  },
+  provide: (field) => EditorView.decorations.from(field, (compared) => compared?.added ?? Decoration.none),
+});
+
+function buildComparison(
+  { original, kind }: { original: Text; kind: ChangeKind },
+  chunks: readonly Chunk[],
+  doc: Text,
+): Comparison {
+  return { original, kind, chunks, added: markChunkLines(chunks, doc, "b", addedLines[kind]) };
+}
+
+/** `mark` on each line of the chunks' side `a` (the original) or `b` (the editor) in `doc`. */
+function markChunkLines(chunks: readonly Chunk[], doc: Text, side: "a" | "b", mark: Decoration) {
+  const builder = new RangeSetBuilder<Decoration>();
+  for (const chunk of chunks) {
+    const [from, to] = side === "a" ? [chunk.fromA, chunk.toA] : [chunk.fromB, chunk.toB];
+    for (let position = from; position < to && position <= doc.length; ) {
+      const line = doc.lineAt(position);
+      builder.add(line.from, line.from, mark);
+      position = line.to + 1;
+    }
+  }
+  return builder.finish();
+}
+
+/** `position` of the editor's doc (`fromEditor`) or the original's, on the other side: as far past the last chunk
+    before it, or a changed chunk's start. */
+function positionAcrossChunks(chunks: readonly Chunk[], position: number, fromEditor: boolean) {
+  let across = position;
+  for (const chunk of chunks) {
+    const [from, to, otherFrom, otherTo] = fromEditor
+      ? [chunk.fromB, chunk.toB, chunk.fromA, chunk.toA]
+      : [chunk.fromA, chunk.toA, chunk.fromB, chunk.toB];
+    if (position < from) break;
+    across = position < to ? otherFrom : position - to + otherTo;
+  }
+  return across;
+}
+
 /* Syntax tags → tokens.css colours, for the text and the minimap. Sub-tags (controlKeyword, docString, …) fall back to
    their parent's. */
 const syntaxColours: { tag: Tag | Tag[]; colour: string; fontWeight?: string }[] = [
@@ -216,10 +234,12 @@ const minimapMode = new Compartment();
 /* A scroll thumb over the right edge: a native scrollbar would take its width from the 120 columns.
    Drag the thumb, or press on the track to jump there and drag on. The change bars show on the track too, a run of
    changed lines as one mark, drawn over the thumb; pressing a mark centres its first line.
-   With `minimapShown` the track is the minimap: the text drawn on a canvas, each row 2 px high (squeezed to fit the
-   editor's height), 120 columns in its 100 px, in its syntax colours; the thumb a box over the rows in view; the search
-   matches marked too. It's drawn again when the doc, the viewport, the geometry or the syntax tree changes, once a
-   frame (requestMeasure's key). CodeMirror parses lazily: a big file's unparsed part draws in the text colour. */
+   With `minimapShown` the track is the minimap, in its own card beside the editor's (app.tsx's `.minimap`): the text
+   drawn on a canvas, each row 2 px high (squeezed to fit the editor's height), 120 columns in its 100 px, in its syntax
+   colours; the thumb a box over the rows in view; the search matches marked too. Its styles are project.css's: the
+   editor's theme reaches only into the editor. It's drawn again when the doc, the viewport, the geometry or the syntax
+   tree changes, once a frame (requestMeasure's key). CodeMirror parses lazily: a big file's unparsed part draws in the
+   text colour. */
 const scrollThumb = ViewPlugin.fromClass(
   class {
     view: EditorView;
@@ -254,11 +274,15 @@ const scrollThumb = ViewPlugin.fromClass(
         write: ({ minimap, top, height, visible, extent, changed, found }) => {
           const size = minimap ? (visible / height) * extent : Math.max(24, (visible * visible) / height);
           const at = (y: number) => (y / height) * extent;
+          const card = this.minimapCard();
+          if (card) card.hidden = !minimap;
+          const home = minimap && card ? card : this.view.dom;
+          if (this.track.parentElement !== home) home.append(this.track);
           this.extent = extent;
-          this.track.hidden = height <= visible;
+          this.track.hidden = !minimap && height <= visible;
           this.track.classList.toggle("cm-minimap", minimap);
           this.canvas.hidden = !minimap;
-          this.thumb.style.cssText = `top: ${(top / (height - visible)) * (extent - size)}px; height: ${size}px`;
+          this.thumb.style.cssText = `top: ${(top / (height - visible || 1)) * (extent - size)}px; height: ${size}px`;
           this.marks.replaceChildren(
             ...found.map(([first, last]) =>
               Object.assign(document.createElement("div"), {
@@ -332,7 +356,6 @@ const scrollThumb = ViewPlugin.fromClass(
       this.track.className = "cm-scroll-track";
       this.thumb.className = "cm-scroll-thumb";
       this.track.addEventListener("pointerdown", this.drag);
-      view.dom.append(this.track);
       view.scrollDOM.addEventListener("scroll", this.place);
       this.place();
     }
@@ -346,8 +369,13 @@ const scrollThumb = ViewPlugin.fromClass(
         state.facet(minimapShown) !== startState.facet(minimapShown);
       this.place();
     }
+    minimapCard() {
+      return this.view.dom.closest(".editing")?.parentElement?.querySelector<HTMLElement>(".minimap");
+    }
     destroy() {
       this.view.scrollDOM.removeEventListener("scroll", this.place);
+      const card = this.minimapCard();
+      if (card && this.track.parentElement === card) card.hidden = true;
       this.track.remove();
     }
   },
@@ -406,23 +434,25 @@ const extensions = [
   searchMatches,
 ];
 
-/* The language from the file name (@codemirror/language-data), loaded lazily. */
-const loadLanguage = (path: string) =>
-  LanguageDescription.matchFilename(languages, path.split(/[\\/]/).at(-1)!)?.load();
+/* The language from the file name (@codemirror/language-data), loaded lazily; `loadedLanguage` is it once loaded, so a
+   view opened after `loadLanguage` resolved starts coloured. */
+const describeLanguage = (path: string) => LanguageDescription.matchFilename(languages, path.split(/[\\/]/).at(-1)!);
+export const loadLanguage = (path: string) => describeLanguage(path)?.load();
+const loadedLanguage = (path: string) => describeLanguage(path)?.support ?? [];
 
 /* A read-only look at project `cwd`'s file `path` (absolute); with `at`, its match selected and centred. A click on it
-   is `onOpen`'s. */
+   is `onOpen`'s. One view for all the files it shows: each swaps in whole, text, language and header together, so
+   moving between results doesn't blink. */
 export function Preview({ cwd, path, at, onOpen }: { cwd: string; path: string; at?: At; onOpen: () => void }) {
   const host = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState("");
+  const view = useRef<EditorView>(undefined);
+  const [shown, setShown] = useState({ path, error: "" });
+  useEffect(() => () => view.current?.destroy(), []);
   useEffect(() => {
-    let view: EditorView | undefined;
-    let destroyed = false;
-    setError("");
-    read_file(cwd, path).then(
-      (text) => {
-        if (destroyed) return;
-        const language = new Compartment();
+    let stale = false;
+    Promise.all([read_file(cwd, path), loadLanguage(path)]).then(
+      ([text, support]) => {
+        if (stale) return;
         const state = EditorState.create({
           doc: text,
           extensions: [
@@ -432,32 +462,30 @@ export function Preview({ cwd, path, at, onOpen }: { cwd: string; path: string; 
             EditorView.lineWrapping,
             theme,
             syntaxHighlighting(highlightStyle),
-            language.of([]),
+            support ?? [],
           ],
         });
         const line = at && state.doc.line(Math.min(at.line, state.doc.lines));
         const from = line ? line.from + Math.min(at.column - 1, line.length) : 0;
-        view = new EditorView({
-          parent: host.current!,
-          state: at
-            ? state.update({ selection: { anchor: from, head: Math.min(from + at.length, line!.to) } }).state
-            : state,
-          scrollTo: at && EditorView.scrollIntoView(from, { y: "center" }),
-        });
-        loadLanguage(path)?.then((support) => destroyed || view!.dispatch({ effects: language.reconfigure(support) }));
+        const selected = at
+          ? state.update({ selection: { anchor: from, head: Math.min(from + at.length, line!.to) } }).state
+          : state;
+        view.current ??= new EditorView({ parent: host.current! });
+        view.current.setState(selected);
+        view.current.dispatch({ effects: EditorView.scrollIntoView(from, { y: at ? "center" : "start" }) });
+        setShown({ path, error: "" });
       },
-      (e) => destroyed || setError(String(e)),
+      (e) => stale || setShown({ path, error: String(e) }),
     );
     return () => {
-      destroyed = true;
-      view?.destroy();
+      stale = true;
     };
   }, [cwd, path, at]);
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Enter in the search bar opens it
     <section class="preview" aria-label="Preview" onClick={onOpen}>
-      <Header cwd={cwd} path={path} />
-      {error && <p class="section-note">{error}</p>}
+      <Header cwd={cwd} path={shown.path} />
+      {shown.error && <p class="section-note">{shown.error}</p>}
       <div class="editor" ref={host} />
     </section>
   );
@@ -497,6 +525,12 @@ export type Caret = { path: string; offset: number; line: number; column: number
 export const positionOf = ({ doc }: EditorState, offset: number) => {
   const line = doc.lineAt(offset);
   return { line: line.number, column: offset - line.from + 1 };
+};
+
+/** The offset of `line` and `column` (from 1) in `doc`, kept inside it. */
+const offsetOf = (doc: Text, { line, column }: { line: number; column: number }) => {
+  const found = doc.line(Math.min(line, doc.lines));
+  return found.from + Math.min(column - 1, found.length);
 };
 
 type EditorProps = {
@@ -546,9 +580,11 @@ export function Editor({
 }: EditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(undefined);
-  // Set while the split diff is open: its close, for the button.
-  const [closer, setCloser] = useState<() => boolean>();
-  useEffect(() => {
+  // The `goTo` the editor opened at, which the `goTo` effect needn't move to again.
+  const openedAt = useRef(goTo);
+  // Before paint, so a new file shows in place of the old one with no empty frame between.
+  useLayoutEffect(() => {
+    openedAt.current = goTo;
     const reportCaret = () => {
       const { head } = view.state.selection.main;
       onCaret?.({
@@ -637,12 +673,12 @@ export function Editor({
         hideDiff();
         return;
       }
-      readOriginal(kind).then((original) => {
-        if (destroyed || split) return;
+      readOriginal(kind).then((text) => {
+        if (destroyed || original) return;
         diffShown = true;
         view.dispatch({
           effects: diff.reconfigure(
-            unifiedMergeView({ original, gutter: false, mergeControls: false, allowInlineDiffs: true }),
+            unifiedMergeView({ original: text, gutter: false, mergeControls: false, allowInlineDiffs: true }),
           ),
         });
       });
@@ -712,68 +748,86 @@ export function Editor({
       );
     });
     const saveKeys = keymap.of([{ key: "Mod-s", run: () => save(view, refused), preventDefault: true }]);
-    /* A double click on a changed line's number opens the whole file against its bar's revision (@codemirror/merge's
-       side by side view, the old text read-only) in place of the editor, which stays underneath and takes the new
-       side's edits, saves and caret. The card widens (project.css) to hold two 120-column sides; where the pane's row
-       can't, the press's unified diff stays. Esc, a double click on a number, or the close button closes it. */
-    let split: MergeView | undefined;
-    const parent = host.current!;
-    const card = parent.closest<HTMLElement>(".editing");
-    const closeSplit = () => {
-      if (!split) return false;
-      const { doc, selection } = split.b.state;
-      split.destroy();
-      split = undefined;
-      setCloser(undefined);
-      // A doc that moved on without the split (a reload from disk) keeps its own caret.
-      if (doc.eq(view.state.doc))
-        view.dispatch({ selection, effects: EditorView.scrollIntoView(selection.main.head, { y: "nearest" }) });
-      view.focus();
+    /* A double click on a changed line's number opens the file at its bar's revision in the original card (app.tsx),
+       read-only, left of the editor over the terminal's card. The editor stays the new side. The two scroll together,
+       the line at the top matched through the diff's chunks, and their removed and added lines are marked. Only while
+       the card's 120 columns fit left of the editor: elsewhere, and once a resize takes the room, the unified diff.
+       Esc, its ×, or a double click on a number closes it. */
+    let original: { view: EditorView; marks: Compartment } | undefined;
+    const card = host.current!.closest<HTMLElement>(".editing");
+    const originalCard = card?.parentElement?.querySelector<HTMLElement>(".original");
+    const originalHasRoom = () => {
+      const panes = getComputedStyle(card!.parentElement!);
+      const room = card!.offsetLeft - Number.parseFloat(panes.paddingLeft) - Number.parseFloat(panes.columnGap);
+      return room >= 120 * view.defaultCharacterWidth + 40;
+    };
+    // A scroll the other side caused, not to be followed back.
+    let echo: { view: EditorView; top: number } | undefined;
+    const follow = (leader: EditorView, follower: EditorView) => {
+      if (echo?.view === leader && Math.abs(leader.scrollDOM.scrollTop - echo.top) < 1) {
+        echo = undefined;
+        return;
+      }
+      const chunks = view.state.field(comparison)?.chunks ?? [];
+      const top = leader.scrollDOM.scrollTop - leader.documentPadding.top;
+      const block = leader.lineBlockAtHeight(top);
+      const across = Math.min(positionAcrossChunks(chunks, block.from, leader === view), follower.state.doc.length);
+      follower.scrollDOM.scrollTop =
+        follower.lineBlockAt(across).top + (top - block.top) + follower.documentPadding.top;
+      echo = { view: follower, top: follower.scrollDOM.scrollTop };
+    };
+    const followEditor = () => original && follow(view, original.view);
+    const followOriginal = () => original && follow(original.view, view);
+    const keepRoom = () => {
+      const kind = view.state.field(comparison)?.kind;
+      if (!kind || originalHasRoom()) return;
+      closeOriginal();
+      toggleDiff(kind);
+    };
+    const closeOriginal = () => {
+      if (!original) return false;
+      original.view.destroy();
+      original = undefined;
+      originalCard!.hidden = true;
+      view.scrollDOM.removeEventListener("scroll", followEditor);
+      removeEventListener("resize", keepRoom);
+      view.dispatch({ effects: compareWith.of(null) });
       return true;
     };
-    const openSplit = (kind: ChangeKind) => {
-      const needed = 2 * (120 * view.defaultCharacterWidth + 40);
-      if (split || !card || card.parentElement!.clientWidth < needed + 40) return;
-      Promise.all([readOriginal(kind), loadLanguage(path)]).then(([original, support]) => {
-        if (destroyed || split) return;
+    const openOriginal = (kind: ChangeKind) => {
+      if (original || !originalCard || !originalHasRoom()) return;
+      Promise.all([readOriginal(kind), loadLanguage(path)]).then(([text, support]) => {
+        if (destroyed || original || !originalHasRoom()) return;
         if (diffShown) hideDiff();
-        const sides = [
-          support ?? [],
-          lineNumbers({ domEventHandlers: { dblclick: closeSplit } }),
-          keymap.of([{ key: "Escape", run: closeSplit }]),
-        ];
-        split = new MergeView({
-          parent,
-          a: {
-            doc: original,
-            extensions: [
-              EditorState.readOnly.of(true),
-              theme,
-              syntaxHighlighting(highlightStyle),
-              EditorView.lineWrapping,
-              sides,
-            ],
-          },
-          b: {
-            doc: view.state.doc,
-            selection: view.state.selection,
-            extensions: [
-              sides,
-              extensions,
-              saveKeys,
-              EditorView.updateListener.of((update) => {
-                if (update.docChanged) view.dispatch({ changes: update.changes, annotations: forwarded.of(true) });
-              }),
-              EditorView.domEventHandlers({
-                blur: () => {
-                  save(view);
-                },
-              }),
-            ],
-          },
-        });
-        setCloser(() => closeSplit);
-        split.b.focus();
+        const marks = new Compartment();
+        original = {
+          marks,
+          view: new EditorView({
+            parent: originalCard.querySelector<HTMLElement>(".editor")!,
+            state: EditorState.create({
+              doc: text,
+              extensions: [
+                EditorState.readOnly.of(true),
+                EditorView.lineWrapping,
+                wrapIndent,
+                theme,
+                syntaxHighlighting(highlightStyle),
+                support ?? [],
+                lineNumbers({ domEventHandlers: { dblclick: closeOriginal } }),
+                keymap.of([{ key: "Escape", run: closeOriginal }]),
+                marks.of([]),
+              ],
+            }),
+          }),
+        };
+        originalCard.querySelector(".original-revision")!.textContent = kind === "branch" ? "base" : "HEAD";
+        originalCard.querySelector("button")!.onclick = closeOriginal;
+        originalCard.hidden = false;
+        view.dispatch({ effects: compareWith.of({ original: text, kind }) });
+        view.scrollDOM.addEventListener("scroll", followEditor);
+        original.view.scrollDOM.addEventListener("scroll", followOriginal);
+        addEventListener("resize", keepRoom);
+        requestAnimationFrame(followEditor);
       });
     };
     let pressedBar: ChangeKind | undefined;
@@ -792,17 +846,20 @@ export function Editor({
         extensions,
         ownExtensions,
         minimapMode.of(minimapShown.of(minimap)),
-        language.of([]),
+        language.of(loadedLanguage(path)),
         diff.of([]),
+        comparison,
         saveKeys,
+        keymap.of([{ key: "Escape", run: closeOriginal }]),
         lineNumbers({
           domEventHandlers: {
-            // The second press opens the split: the first press's unified diff moves the lines under the pointer, so
-            // the gutter gets no dblclick and the second press lands on another line.
+            // The second press opens the original: the first press's unified diff moves the lines under the pointer,
+            // so the gutter gets no dblclick and the second press lands on another line.
             mousedown: (_view, _line, event) => {
               const presses = event instanceof MouseEvent ? event.detail : 1;
+              if (presses === 2 && original) return closeOriginal();
               if (presses === 2 && pressedBar) {
-                openSplit(pressedBar);
+                openOriginal(pressedBar);
                 return true;
               }
               pressedBar = barKind(event);
@@ -813,10 +870,12 @@ export function Editor({
         }),
         EditorState.lineSeparator.of((restored?.saved ?? doc).includes("\r\n") ? "\r\n" : "\n"),
         EditorView.updateListener.of((update) => {
-          // The split's new side holds a copy of the doc: a change that didn't come from it closes the split.
-          if (split && update.docChanged && !update.transactions.some((t) => t.annotation(forwarded)))
-            queueMicrotask(closeSplit);
           if (sinceAsked && update.docChanged) sinceAsked.changes = sinceAsked.changes.compose(update.changes);
+          const compared = update.state.field(comparison);
+          if (original && compared && compared !== update.startState.field(comparison)) {
+            const removed = markChunkLines(compared.chunks, original.view.state.doc, "a", removedLine);
+            original.view.dispatch({ effects: original.marks.reconfigure(EditorView.decorations.of(removed)) });
+          }
           if (refused && update.docChanged && update.state.doc.eq(saved)) reload();
           if (!update.selectionSet) return;
           rememberPosition();
@@ -829,17 +888,26 @@ export function Editor({
       : EditorState.create({ doc, ...config });
     // The file may have shrunk since.
     const at = (offset: number) => Math.min(offset, created.doc.length);
+    const goToOffset = goTo && offsetOf(created.doc, goTo);
     const view = new EditorView({
       parent: host.current!,
-      state: position
-        ? created.update({ selection: { anchor: at(position.anchor), head: at(position.head) } }).state
-        : created,
-      scrollTo: position ? EditorView.scrollIntoView(at(position.top), { y: "start" }) : undefined,
+      state:
+        goToOffset !== undefined
+          ? created.update({ selection: { anchor: goToOffset } }).state
+          : position
+            ? created.update({ selection: { anchor: at(position.anchor), head: at(position.head) } }).state
+            : created,
+      scrollTo:
+        goToOffset !== undefined
+          ? EditorView.scrollIntoView(goToOffset, { y: "center" })
+          : position
+            ? EditorView.scrollIntoView(at(position.top), { y: "start" })
+            : undefined,
     });
     editor.current = view;
     onView?.(view);
-    // A `goTo` reports from its own move (the effect below), so the history doesn't get where the file was left first.
-    if (!goTo) reportCaret();
+    reportCaret();
+    if (goTo) view.focus();
     saved = restored ? view.state.toText(restored.saved) : view.state.doc;
     if (restore) view.scrollDOM.scrollTop = restore.scrollTop;
     if (kept) save(view);
@@ -857,11 +925,12 @@ export function Editor({
         saved: savedText(),
         scrollTop: view.scrollDOM.scrollTop,
       }));
-    loadLanguage(path)?.then((support) => destroyed || view.dispatch({ effects: language.reconfigure(support) }));
+    if (!describeLanguage(path)?.support)
+      loadLanguage(path)?.then((support) => destroyed || view.dispatch({ effects: language.reconfigure(support) }));
     return () => {
       destroyed = true;
       for (const stop of stops) stop();
-      closeSplit();
+      closeOriginal();
       save(view);
       editorSavers.delete(saveEditor);
       if (live) liveEditors.delete(path);
@@ -874,28 +943,28 @@ export function Editor({
   }, [minimap]);
   useEffect(() => {
     const view = editor.current;
-    if (!goTo || !view) return;
-    const line = view.state.doc.line(Math.min(goTo.line, view.state.doc.lines));
-    const offset = line.from + Math.min(goTo.column - 1, line.length);
+    if (!goTo || !view || goTo === openedAt.current) return;
+    const offset = offsetOf(view.state.doc, goTo);
     view.dispatch({ selection: { anchor: offset }, effects: EditorView.scrollIntoView(offset, { y: "center" }) });
     view.focus();
   }, [goTo]);
-  return (
-    <>
-      <div class="editor" ref={host} />
-      {closer && (
-        <button class="close" aria-label="Close the side by side diff" title="Close (Esc)" onClick={closer}>
-          {icon("M4 4l8 8M12 4l-8 8", 10)}
-        </button>
-      )}
-    </>
-  );
+  return <div class="editor" ref={host} />;
 }
 
 const splitPath = (path: string) => path.split(/[\\/]/).filter(Boolean);
 
 /* The pane header of project `cwd`'s file `path` (absolute): project › folders › file, then a failed save's error. */
-export function Header({ cwd, path, error }: { cwd: string; path: string; error?: string }) {
+export function Header({
+  cwd,
+  path,
+  error,
+  children,
+}: {
+  cwd: string;
+  path: string;
+  error?: string;
+  children?: ComponentChildren;
+}) {
   return (
     <header class="pane-header">
       <nav class="crumbs" aria-label="Breadcrumb">
@@ -904,6 +973,7 @@ export function Header({ cwd, path, error }: { cwd: string; path: string; error?
         ))}
       </nav>
       {error && <span class="problem">{error}</span>}
+      {children}
     </header>
   );
 }
