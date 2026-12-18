@@ -509,6 +509,8 @@ const snapshotFields = { history: historyField };
 export const liveEditors = new Map<string, () => EditorSnapshot>();
 /** Saves on their way to disk: a closing tab waits for them, since Rust takes no file of a closed project. */
 export const savesInFlight = new Set<Promise<void>>();
+/** Edits whose save was refused when their editor went, by path, in memory: the next editor on the file takes them. */
+const keptEdits = new Map<string, EditorSnapshot>();
 const editorSavers = new Set<() => void>();
 /** Saves every open editor's unsaved edits; settles once all saves did, refused ones included. */
 export const saveAllEditors = () => {
@@ -731,10 +733,18 @@ export function Editor({
                 () => {
                   saved = state.doc;
                   refused = false;
+                  if (destroyed) keptEdits.delete(path);
                   showChangeBars();
                 },
                 () => {
                   refused = true;
+                  if (destroyed)
+                    keptEdits.set(path, {
+                      path,
+                      state: state.toJSON(snapshotFields),
+                      saved: savedText(),
+                      scrollTop: 0,
+                    });
                 },
               ),
         )
@@ -858,6 +868,9 @@ export function Editor({
           : null;
       return bar?.classList.contains("cm-changed-branch") ? "branch" : bar ? "local" : undefined;
     };
+    const kept = restore ? undefined : keptEdits.get(path);
+    keptEdits.delete(path);
+    const restored = restore ?? kept;
     const config = {
       extensions: [
         extensions,
@@ -885,7 +898,7 @@ export function Editor({
             },
           },
         }),
-        EditorState.lineSeparator.of(doc.includes("\r\n") ? "\r\n" : "\n"),
+        EditorState.lineSeparator.of((restored?.saved ?? doc).includes("\r\n") ? "\r\n" : "\n"),
         EditorView.updateListener.of((update) => {
           if (sinceAsked && update.docChanged) sinceAsked.changes = sinceAsked.changes.compose(update.changes);
           const compared = update.state.field(comparison);
@@ -900,8 +913,8 @@ export function Editor({
         }),
       ],
     };
-    const created = restore
-      ? EditorState.fromJSON(restore.state, config, snapshotFields)
+    const created = restored
+      ? EditorState.fromJSON(restored.state, config, snapshotFields)
       : EditorState.create({ doc, ...config });
     // The file may have shrunk since.
     const at = (offset: number) => Math.min(offset, created.doc.length);
@@ -925,8 +938,9 @@ export function Editor({
     onView?.(view);
     reportCaret();
     if (goTo) view.focus();
-    saved = restore ? view.state.toText(restore.saved) : view.state.doc;
+    saved = restored ? view.state.toText(restored.saved) : view.state.doc;
     if (restore) view.scrollDOM.scrollTop = restore.scrollTop;
+    if (kept) save(view);
     view.scrollDOM.addEventListener("scrollend", rememberPosition);
     view.contentDOM.addEventListener("blur", () => save(view));
     const saveEditor = () => void save(view);
