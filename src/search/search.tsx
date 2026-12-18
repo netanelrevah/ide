@@ -622,79 +622,90 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
       <div class="layer" hidden={shown && !inFile} onFocusIn={() => setSearching(false)}>
         {children}
       </div>
+      {/* Keyed: unkeyed, Preact misplaces the results' wrapper when the Preview gives way to the div. */}
       {shown &&
         !inFile &&
         (selected && !selected.folder ? (
-          <Preview cwd={cwd} path={`${cwd}/${selected.path}`} at={selected.at} onOpen={() => openRow(selected)} />
+          <Preview
+            key="file"
+            cwd={cwd}
+            path={`${cwd}/${selected.path}`}
+            at={selected.at}
+            onOpen={() => openRow(selected)}
+          />
         ) : (
-          <div class="preview" />
+          <div key="folder" class="preview" />
         ))}
-      {shown && error && <p class="section-note problem">{error}</p>}
-      {shown && (
-        <section class="search-tree" ref={rows} aria-label="Results">
-          {mode.tool && missing.length > 0 ? (
-            <Install tool={mode.tool} missing={missing} />
-          ) : inFile ? (
-            results.map((result) => (
-              <LineRow key={`${result.line}:${result.column}`} result={result} depth={0} tree={tree} />
-            ))
-          ) : !query ? (
-            <Folder path="" depth={0} tree={tree} ignored={false} />
-          ) : (
-            <Matches folder={matchedTree(results)} path="" depth={0} tree={tree} />
-          )}
-          {query && results.length === RESULTS_KEPT && (
-            <p class="section-note">The first {RESULTS_KEPT} only: narrow the search for the rest.</p>
-          )}
-          {run.errors.length > 0 && <pre class="errors">{run.errors.join("\n")}</pre>}
-        </section>
-      )}
-      <TreeMenu
-        popover={menu}
-        cwd={cwd}
-        row={menuRow}
-        onSearchFolder={searchFolder}
-        onHistory={(historyPath) => writeToShell(`git log --follow -- ${quoted(historyPath)}`)}
-        onDelete={(deleted) =>
-          ask(
-            "Delete the file",
-            <>
-              Delete <code>{deleted}</code>?{" "}
-              {statuses.get(deleted) === "U" ? "It's untracked: nothing can bring it back." : "git can bring it back."}
-            </>,
-          ).then((yes) => (yes ? delete_file(cwd, deleted) : undefined))
-        }
-        onTerminal={onNewShell}
-      />
-      <Bar
-        mode={mode}
-        hasFile={!!view}
-        onPath={onPath}
-        query={query}
-        options={options}
-        folder={folder}
-        count={
-          inFile && query
-            ? results.length
-              ? `${index + 1} / ${results.length}${results.length === RESULTS_KEPT ? "+" : ""}`
-              : "No results"
-            : undefined
-        }
-        open={focused && shown}
-        command={command}
-        unsupported={!!edited?.unsupported}
-        input={input}
-        onQuery={editQuery}
-        onCommand={editCommand}
-        onKeyDown={onKeyDown}
-        onFocus={() => {
-          setFocused(true);
-          start();
-        }}
-        onBlur={() => setFocused(false)}
-        onMode={setModeIndex}
-        onOption={toggleOption}
-      />
+      <div class={searching && path ? "search-results over-utility" : "search-results"}>
+        {shown && error && <p class="section-note problem">{error}</p>}
+        {shown && (
+          <section class="search-tree" ref={rows} aria-label="Results">
+            {mode.tool && missing.length > 0 ? (
+              <Install tool={mode.tool} missing={missing} />
+            ) : inFile ? (
+              results.map((result) => (
+                <LineRow key={`${result.line}:${result.column}`} result={result} depth={0} tree={tree} />
+              ))
+            ) : !query ? (
+              <Folder path="" depth={0} tree={tree} ignored={false} />
+            ) : (
+              <Matches folder={matchedTree(results)} path="" depth={0} tree={tree} />
+            )}
+            {query && results.length === RESULTS_KEPT && (
+              <p class="section-note">The first {RESULTS_KEPT} only: narrow the search for the rest.</p>
+            )}
+            {run.errors.length > 0 && <pre class="errors">{run.errors.join("\n")}</pre>}
+          </section>
+        )}
+        <TreeMenu
+          popover={menu}
+          cwd={cwd}
+          row={menuRow}
+          onSearchFolder={searchFolder}
+          onHistory={(historyPath) => writeToShell(`git log --follow -- ${quoted(historyPath)}`)}
+          onDelete={(deleted) =>
+            ask(
+              "Delete the file",
+              <>
+                Delete <code>{deleted}</code>?{" "}
+                {statuses.get(deleted) === "U"
+                  ? "It's untracked: nothing can bring it back."
+                  : "git can bring it back."}
+              </>,
+            ).then((yes) => (yes ? delete_file(cwd, deleted) : undefined))
+          }
+          onTerminal={onNewShell}
+        />
+        <Bar
+          mode={mode}
+          hasFile={!!view}
+          onPath={onPath}
+          query={query}
+          options={options}
+          folder={folder}
+          count={
+            inFile && query
+              ? results.length
+                ? `${index + 1} / ${results.length}${results.length === RESULTS_KEPT ? "+" : ""}`
+                : "No results"
+              : undefined
+          }
+          open={focused && shown}
+          command={command}
+          unsupported={!!edited?.unsupported}
+          input={input}
+          onQuery={editQuery}
+          onCommand={editCommand}
+          onKeyDown={onKeyDown}
+          onFocus={() => {
+            setFocused(true);
+            start();
+          }}
+          onBlur={() => setFocused(false)}
+          onMode={setModeIndex}
+          onOption={toggleOption}
+        />
+      </div>
     </div>
   );
 }
