@@ -1,17 +1,17 @@
 /* The search pane (src/search/search.tsx): the preview, the results' tree (two thirds of the pane; a third under In
    file's whole editor), the command line, the bar. */
 .search-pane {
-  &.in-file > .search-tree {
+  &.in-file .search-tree {
     flex-basis: 33%;
   }
-  > .search-tree {
+  .search-tree {
     flex: 0 0 67%;
     font: 13px / 20px var(--font-sans);
     overflow-y: auto;
     border-top: 1px solid var(--border-pane);
     user-select: none;
   }
-  > .problem {
+  .search-results > .problem {
     flex: none;
     color: var(--problem-text);
   }
@@ -201,6 +201,30 @@
     align-items: center;
   }
 }
-.search-pane > :is(.command-line, .search-bar) {
+.search-pane :is(.command-line, .search-bar) {
   flex: none;
+}
+/* The results and the bar, in the pane's flow (the editor's card, which they share). */
+.search-results {
+  display: contents;
+}
+/* Stacked (project.css), over a file: they cover the terminal's card, which keeps its place and size, and the editor
+   stays the preview. The terminal's `.views` is the anchor (project.css names it). Back in the editor's card while the
+   terminal has the keys. */
+@media (min-width: 990px), (max-device-width: 1920px) and (min-width: 918px) {
+  [data-view="stacked"] .panes:has(.views):not(:has(.views:focus-within)) .over-utility {
+    position: fixed;
+    position-anchor: --views;
+    inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-8);
+    background: var(--bg-utility);
+    overflow: hidden;
+    .search-tree {
+      flex: 1;
+    }
+  }
 }

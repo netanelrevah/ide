@@ -240,8 +240,8 @@ test.describe("on Windows", () => {
     await page.evaluate(() =>
       window.printTerminal("t7", Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\r\n")),
     );
+    await expect(page.locator(".panes:not([inert]) .xterm-rows")).toContainText("line 99");
     const top = page.locator(".panes:not([inert]) .xterm-rows > div").first();
-    await expect(top).not.toHaveText(/^\s*$/);
     const before = await top.textContent();
     const rows = await page.locator(".panes:not([inert]) .xterm-rows > div").count();
     await page.setViewportSize({ width: 1600, height: 1100 });
@@ -277,6 +277,44 @@ test("herdr-core's shells come back as tabs, reattached at the view's size: none
   await utility.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
   await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
   expect(await calls(page, "open_terminal")).toHaveLength(0);
+});
+
+test("a window resize mid-drag doesn't reach the shell: its size goes once, 200 ms after the last tick", async ({
+  page,
+}) => {
+  // The clock runs with the machine's until it's paused: then the debounce runs on the test's time only.
+  await page.clock.install();
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  const terminal = page.locator(".panes:not([inert]) .layer:not([hidden]) .terminal:not(.xterm)");
+  await expect(terminal.locator(".xterm-rows")).toContainText("shell t7");
+  await page.clock.pauseAt(Date.now() + 60_000);
+  /* A tick is over once a ResizeObserver of the test's own has seen it: the terminal's is called in the same step. Its
+     box alone isn't enough, reading it lays the page out before the observers are called. */
+  const seen = () => terminal.evaluate((host) => Number(host.dataset.resizesSeen));
+  await terminal.evaluate((host) => {
+    host.dataset.resizesSeen = "-1";
+    new ResizeObserver(() => (host.dataset.resizesSeen = String(Number(host.dataset.resizesSeen) + 1))).observe(host);
+  });
+  await expect.poll(seen).toBe(0);
+  const tick = async (height: number) => {
+    const before = await seen();
+    await page.setViewportSize({ width: 1600, height });
+    await expect.poll(seen).toBeGreaterThan(before);
+  };
+  await tick(900);
+  await page.clock.runFor(200);
+  const first = await calls(page, "resize_terminal");
+  const settled = first.length;
+  for (const height of [880, 860, 840, 820]) {
+    await tick(height);
+    await page.clock.runFor(100);
+  }
+  expect(await calls(page, "resize_terminal")).toHaveLength(settled);
+  await page.clock.runFor(100);
+  await expect.poll(() => calls(page, "resize_terminal")).toHaveLength(settled + 1);
+  const [last, before] = [(await calls(page, "resize_terminal")).at(-1)!, first.at(-1)!];
+  expect(last).toMatchObject({ id: "t7" });
+  expect(last.rows as number).toBeLessThan(before.rows as number);
 });
 
 test("a shell opened behind another draws its letters a cell apart once shown", async ({ page }) => {
@@ -897,6 +935,52 @@ test("a double click on a local bar opens HEAD's file read-only in its own card 
   await expect(editor.nth(2)).toHaveText("three!?");
 });
 
+const commit = (page: Page) =>
+  page.evaluate(
+    ([alpha]) => {
+      window.scenario.stdout!["call_git_show_head src/main.ts"] = ["one", "two!", "three"];
+      window.emit("git-changed", alpha);
+    },
+    [alpha],
+  );
+
+test("a commit while the unified diff is open updates its old side, no toggle needed", async ({ page }) => {
+  await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
+  const [changed, deleted] = [page.locator(".cm-lineNumbers .cm-changed-local"), page.locator(".cm-deletedText")];
+  await changed.click();
+  await expect(deleted).toHaveText("0");
+  await commit(page);
+  await expect(deleted).toHaveCount(0);
+  await expect(page.locator(".cm-deletedLine")).toHaveCount(0);
+});
+
+test("a commit while the original card is open updates it and its marks, no toggle needed", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
+  const old = page.locator(".original .cm-line");
+  await expect(old).toHaveText(["one", "tw0", "three", ""]);
+  await commit(page);
+  await expect(old).toHaveText(["one", "two!", "three", ""]);
+  await expect(page.locator(".original .cm-removed-line")).toHaveCount(0);
+  await expect(page.locator(".editing .cm-added-line")).toHaveCount(0);
+});
+
+test("git failing while a diff is open leaves its old side as it was", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, { ...splitScenario, stderr: {} }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
+  const old = page.locator(".original .cm-line");
+  await expect(old).toHaveText(["one", "tw0", "three", ""]);
+  const asked = (await calls(page, "call_git_show_head")).length;
+  await page.evaluate(
+    () => (window.scenario.stderr!["call_git_show_head src/main.ts"] = ["fatal: unable to read tree"]),
+  );
+  await commit(page);
+  await expect.poll(() => calls(page, "call_git_show_head")).toHaveLength(asked + 1);
+  await expect(old).toHaveText(["one", "tw0", "three", ""]);
+});
+
 test("the original card's × closes it", async ({ page }) => {
   await page.setViewportSize({ width: 2400, height: 1080 });
   await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
@@ -1454,6 +1538,91 @@ test("the search pane's keys: ↓ / ↑ select and preview, → / ← open and c
   await expect(searchTree(page)).toBeHidden();
   await expect(page.locator(".cm-content")).toHaveText("one");
   await expect(page.locator(".cm-content")).toBeFocused();
+});
+
+for (const [view, width, over] of [
+  ["stacked", 1600, ".views"],
+  ["side by side", 1904, ".editing"],
+] as const) {
+  test(`${view}: search's results and bar cover the ${over} card, the other card and the terminal keep their place`, async ({
+    page,
+  }) => {
+    await launch(
+      page,
+      { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n", [`${alpha}/b.ts`]: "two\n" } },
+      { [`last-file:${alpha}`]: file },
+    );
+    await page.setViewportSize({ width, height: 1000 });
+    const box = async (selector: string) => (await page.locator(`.panes:not([inert]) ${selector}`).boundingBox())!;
+    const [views, editing] = [await box(".views"), await box(".editing")];
+    const resizes = () => calls(page, "resize_terminal");
+    await expect.poll(async () => (await resizes()).length).toBeGreaterThan(0);
+    const resized = await resizes();
+    await page.keyboard.press("Control+Alt+KeyF");
+    await expect(searchTree(page)).toBeVisible();
+    const [tree, bar] = [await box(".search-tree"), await box(".search-bar")];
+    const card = over === ".views" ? views : editing;
+    for (const inside of [tree, bar]) {
+      expect(inside.x).toBeGreaterThanOrEqual(card.x);
+      expect(inside.y).toBeGreaterThanOrEqual(card.y);
+      expect(inside.x + inside.width).toBeLessThanOrEqual(card.x + card.width);
+      expect(inside.y + inside.height).toBeLessThanOrEqual(card.y + card.height);
+    }
+    expect(await box(".views")).toEqual(views);
+    expect(await box(".editing")).toEqual(editing);
+    expect(await resizes()).toEqual(resized);
+    if (over === ".views") {
+      await searchRows(page).nth(2).click();
+      await expect(page.locator(".panes:not([inert]) .editing").getByRole("region", { name: "Preview" })).toContainText(
+        "two",
+      );
+    }
+    await page.keyboard.press("Escape");
+    await expect(searchTree(page)).toBeHidden();
+    await expect(page.locator(".cm-content")).toHaveText("one");
+    await expect(page.locator(".cm-content")).toBeFocused();
+  });
+}
+
+test("stacked: search uncovers the terminal while it has the keys (Ctrl+Enter), covering it again from the bar", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n" } },
+    { [`last-file:${alpha}`]: file, [`focused-shell:${alpha}`]: "t7" },
+  );
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const searchCovers = () =>
+    page.evaluate(() => {
+      const { x, y, width, height } = document.querySelector(".panes:not([inert]) .views")!.getBoundingClientRect();
+      return !!document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".search-results");
+    });
+  await page.keyboard.press("Control+Shift+KeyF");
+  await page.keyboard.type("one");
+  await expect(commandLine(page)).toHaveValue("call_rg one");
+  await expect.poll(searchCovers).toBe(true);
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await expect.poll(searchCovers).toBe(false);
+  await searchBar(page).click();
+  await expect.poll(searchCovers).toBe(true);
+});
+
+test("the tabs view keeps search over the editor: the terminal's card isn't shown", async ({ page }) => {
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "one\n" } },
+    { [`last-file:${alpha}`]: file, "split-view": '"tabs"' },
+  );
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.keyboard.press("Control+Alt+KeyF");
+  const [tree, editing] = await Promise.all([
+    searchTree(page).boundingBox(),
+    page.locator(".panes:not([inert]) .editing").boundingBox(),
+  ]);
+  expect(tree!.x).toBeGreaterThanOrEqual(editing!.x);
+  expect(tree!.x + tree!.width).toBeLessThanOrEqual(editing!.x + editing!.width);
 });
 
 test("Ctrl+F searches in the file: its matches listed and highlighted, the first after the caret selected; ↓ / ↑ step, Esc puts the caret back, Enter stays at the match", async ({
@@ -2121,6 +2290,16 @@ test("a change on disk loads into an unedited editor, and is never saved over un
   await page.keyboard.press("Control+s");
   await expect.poll(() => onDisk()).toBe("zero\none\ntwo");
   await expect(page.locator(".editing .pane-header .problem")).toHaveCount(0);
+});
+
+test("a change on disk that drops one of two blank lines at the end loads", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n\n" } }, { [`last-file:${alpha}`]: file });
+  await expect(page.locator(".cm-line")).toHaveText(["one", "", ""]);
+  await page.evaluate((file) => {
+    window.scenario.files![file] = "one\n";
+    dispatchEvent(new Event("focus"));
+  }, file);
+  await expect(page.locator(".cm-line")).toHaveText(["one", ""]);
 });
 
 test("a change on disk while an earlier one loads is loaded too", async ({ page }) => {

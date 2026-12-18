@@ -522,7 +522,11 @@
   display: flex;
   min-height: 0;
 }
+.panes {
+  anchor-scope: --views;
+}
 .views {
+  anchor-name: --views;
   flex: 1;
   display: grid;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);

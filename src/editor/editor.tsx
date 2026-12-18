@@ -12,7 +12,7 @@ import {
   syntaxTree,
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { Chunk, unifiedMergeView } from "@codemirror/merge";
+import { Chunk, getOriginalDoc, unifiedMergeView, updateOriginalDoc } from "@codemirror/merge";
 import {
   ChangeSet,
   Compartment,
@@ -553,6 +553,16 @@ type EditorProps = {
   extensions?: Extension;
 };
 
+// The one span of `now` to replace to get `next`, so a caret and scroll outside it stay.
+const changedSpan = (now: Text, next: Text) => {
+  const [before, after] = [now.toString(), next.toString()];
+  let start = 0;
+  while (start < before.length && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < Math.min(before.length, after.length) - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  return { from: start, to: before.length - end, insert: next.slice(start, next.length - end) };
+};
+
 /* CodeMirror on `doc` (project `cwd`'s file `path`), or on `restore` when given; a new doc is a new editor. Change
    bars come from git when the file opens, after each save and when git's view changes (`onGitChanged`, the file's
    own changes among them); only while the editor holds what's on disk, as git's line numbers are the file's. Quick look's isn't `live`: a moving
@@ -656,33 +666,57 @@ export function Editor({
        has bars) diffs against nothing: all added. */
     const diff = new Compartment();
     let diffShown = false;
+    // Counts the diff's openings and closings and git's questions about it: an answer to an earlier one is dropped.
+    let originalAsked = 0;
+    let shownKind: ChangeKind = "local";
     const hideDiff = () => {
       diffShown = false;
+      originalAsked++;
       view.dispatch({ effects: diff.reconfigure([]) });
     };
     const readOriginal = (kind: ChangeKind) => {
       const show = kind === "branch" ? call_git_show_base : call_git_show_head;
-      return git(cwd, show(path.slice(cwd.length + 1).replaceAll("\\", "/")))
-        .catch((): string[] => [])
-        .then((lines) => {
-          const original = view.state.doc.line(view.state.doc.lines).length ? lines : [...lines, ""];
-          return Text.of(original.length ? original : [""]);
-        });
+      return git(cwd, show(path.slice(cwd.length + 1).replaceAll("\\", "/"))).then((lines) => {
+        const original = view.state.doc.line(view.state.doc.lines).length ? lines : [...lines, ""];
+        return Text.of(original.length ? original : [""]);
+      });
     };
+    const readOriginalOrEmpty = (kind: ChangeKind) => readOriginal(kind).catch(() => Text.empty);
     const toggleDiff = (kind: ChangeKind): void => {
       if (diffShown) {
         hideDiff();
         return;
       }
-      readOriginal(kind).then((text) => {
+      readOriginalOrEmpty(kind).then((text) => {
         if (destroyed || original) return;
         diffShown = true;
+        shownKind = kind;
         view.dispatch({
           effects: diff.reconfigure(
             unifiedMergeView({ original: text, gutter: false, mergeControls: false, allowInlineDiffs: true }),
           ),
         });
       });
+    };
+    // The open diff, the original card or unified, takes the revision's text as git has it now; git failing leaves it.
+    const refreshOriginal = () => {
+      if (!original && !diffShown) return;
+      const asked = ++originalAsked;
+      readOriginal(shownKind).then(
+        (next) => {
+          if (destroyed || asked !== originalAsked) return;
+          const now = original ? original.view.state.doc : getOriginalDoc(view.state);
+          if (now.eq(next)) return;
+          const changes = ChangeSet.of(changedSpan(now, next), now.length);
+          if (!original) {
+            view.dispatch({ effects: updateOriginalDoc.of({ doc: next, changes }) });
+            return;
+          }
+          original.view.dispatch({ changes });
+          view.dispatch({ effects: compareWith.of({ original: next, kind: shownKind }) });
+        },
+        () => {},
+      );
     };
     const savedText = () => saved.sliceString(0, undefined, view.state.lineBreak);
     /* A save sends what the editor last read or saved, so one over a change made on disk since is refused; then
@@ -724,14 +758,8 @@ export function Editor({
           refused = false;
           onDiskTextLoaded?.();
           if (text === savedText()) return;
-          const [now, next] = [asked.toString(), view.state.toText(text)];
-          const wanted = next.toString();
-          let start = 0;
-          while (start < now.length && now[start] === wanted[start]) start++;
-          let end = 0;
-          while (end < now.length - start && now.at(-1 - end) === wanted.at(-1 - end)) end++;
           view.dispatch({
-            changes: { from: start, to: now.length - end, insert: next.slice(start, next.length - end) },
+            changes: changedSpan(asked, view.state.toText(text)),
             annotations: Transaction.addToHistory.of(false),
           });
           saved = view.state.doc;
@@ -781,6 +809,7 @@ export function Editor({
       if (!original) return false;
       original.view.destroy();
       original = undefined;
+      originalAsked++;
       originalCard!.hidden = true;
       view.scrollDOM.removeEventListener("scroll", followEditor);
       removeEventListener("resize", keepRoom);
@@ -789,9 +818,10 @@ export function Editor({
     };
     const openOriginal = (kind: ChangeKind) => {
       if (original || !originalCard || !originalHasRoom()) return;
-      Promise.all([readOriginal(kind), loadLanguage(path)]).then(([text, support]) => {
+      Promise.all([readOriginalOrEmpty(kind), loadLanguage(path)]).then(([text, support]) => {
         if (destroyed || original || !originalHasRoom()) return;
         if (diffShown) hideDiff();
+        shownKind = kind;
         const marks = new Compartment();
         original = {
           marks,
@@ -907,7 +937,13 @@ export function Editor({
     editorSavers.add(saveEditor);
     showChangeBars();
     const relative = path.slice(cwd.length + 1).replaceAll("\\", "/");
-    const stops = [onGitChanged(cwd, showChangeBars), onFileChanged(cwd, relative, reload)];
+    const stops = [
+      onGitChanged(cwd, () => {
+        showChangeBars();
+        refreshOriginal();
+      }),
+      onFileChanged(cwd, relative, reload),
+    ];
     if (live)
       liveEditors.set(path, () => ({
         path,
