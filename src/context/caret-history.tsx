@@ -1,7 +1,8 @@
 /* Caret history: the carets visited, Alt+← / Alt+→ stepping over those in deleted files; while Alt stays down a box
    over the editor lists them. */
 import { useEffect, useRef } from "preact/hooks";
-import type { Caret } from "../editor/editor";
+import type { ViewUpdate } from "@codemirror/view";
+import { positionOf, type Caret } from "../editor/editor";
 import { icon } from "./section";
 
 const clockIcon = icon("M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM8 4.5V8l2.5 1.5");
@@ -17,6 +18,17 @@ export function recordCaret({ entries, index }: CaretHistory, caret: Caret): Car
     return { entries: entries.map((e, i) => (i === index ? caret : e)), index };
   const kept = [...entries.slice(0, index + 1), caret].slice(-50);
   return { entries: kept, index: kept.length - 1 };
+}
+
+/* An edit of `path` moves its entries along; the same object back when it has none, so typing renders nothing more. */
+export function mapCarets(history: CaretHistory, path: string, { state, changes }: ViewUpdate): CaretHistory {
+  if (!history.entries.some((caret) => caret.path === path)) return history;
+  const entries = history.entries.map((caret) => {
+    if (caret.path !== path) return caret;
+    const offset = changes.mapPos(Math.min(caret.offset, changes.length)); // the file may be shorter since the visit
+    return { ...caret, offset, ...positionOf(state, offset), text: state.doc.lineAt(offset).text.trim() };
+  });
+  return { ...history, entries };
 }
 
 export const reachableCaret = ({ entries, index }: CaretHistory, missing: string[], direction: number) => {

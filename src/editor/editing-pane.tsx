@@ -1,5 +1,5 @@
 /* Editing pane: the editor on one file over the search bar, whose search takes the pane's place while it runs. */
-import type { EditorView } from "@codemirror/view";
+import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { missing_files, pick_file, read_file, write_file } from "../ipc/files";
 import { onAgentRequest } from "../ipc/mcp";
@@ -67,6 +67,7 @@ type PaneProps = {
   goTo?: { path: string; line: number; column: number };
   onOpen: (path: string, at?: { line: number; column: number }) => void;
   onCaret: (caret: Caret) => void;
+  onEdit: (path: string, update: ViewUpdate) => void;
   onNewShell: (folder: string) => void;
   /** Each changed path's git status letter, for the search tree. */
   statuses: Map<string, string>;
@@ -87,6 +88,7 @@ export function EditingPane({
   goTo,
   onOpen,
   onCaret,
+  onEdit,
   onNewShell,
   statuses,
   fileGitState,
@@ -170,6 +172,7 @@ export function EditingPane({
                 setCaret(caret);
                 onCaret(caret);
               }}
+              onEdit={onEdit}
               onGone={() => {
                 setError("");
                 onOpen("");

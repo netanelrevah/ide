@@ -1,9 +1,10 @@
 /* App shell. One bundle serves both windows: the panel ("main") and project windows.
    A project window: top bar (one tab per project) over the current project's editing pane and utility pane. */
+import type { ViewUpdate } from "@codemirror/view";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { CaretHistoryBox, reachableCaret, recordCaret, type CaretHistory } from "./context/caret-history";
+import { CaretHistoryBox, mapCarets, reachableCaret, recordCaret, type CaretHistory } from "./context/caret-history";
 import { useContextPages } from "./context/context";
 import { outputIcon } from "./context/git-section";
 import { EditingPane } from "./editor/editing-pane";
@@ -157,7 +158,8 @@ function useCaretHistory(root: string, file: OpenFile, active: boolean) {
     changeBox();
   };
   const record = (caret: Caret) => setHistory((current) => recordCaret(current, caret));
-  return { history, missing, boxShown: box !== undefined, goFromBox, record };
+  const edited = (path: string, update: ViewUpdate) => setHistory((current) => mapCarets(current, path, update));
+  return { history, missing, boxShown: box !== undefined, goFromBox, record, edited };
 }
 
 /** A config chip's file: a click toggles its quick look, a double-click opens it in the editor. */
@@ -263,6 +265,7 @@ function Project({ cwd, root, current, minimap, configFileRequest, onShowing, pr
           goTo={file.goTo}
           onOpen={file.open}
           onCaret={carets.record}
+          onEdit={carets.edited}
           onNewShell={(startIn) => setNewShell({ checkout: root, startIn })}
           statuses={context.statuses}
           fileGitState={context.fileGitState}
