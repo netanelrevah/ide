@@ -240,8 +240,8 @@ test.describe("on Windows", () => {
     await page.evaluate(() =>
       window.printTerminal("t7", Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\r\n")),
     );
+    await expect(page.locator(".panes:not([inert]) .xterm-rows")).toContainText("line 99");
     const top = page.locator(".panes:not([inert]) .xterm-rows > div").first();
-    await expect(top).not.toHaveText(/^\s*$/);
     const before = await top.textContent();
     const rows = await page.locator(".panes:not([inert]) .xterm-rows > div").count();
     await page.setViewportSize({ width: 1600, height: 1100 });
@@ -277,6 +277,44 @@ test("herdr-core's shells come back as tabs, reattached at the view's size: none
   await utility.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
   await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
   expect(await calls(page, "open_terminal")).toHaveLength(0);
+});
+
+test("a window resize mid-drag doesn't reach the shell: its size goes once, 200 ms after the last tick", async ({
+  page,
+}) => {
+  // The clock runs with the machine's until it's paused: then the debounce runs on the test's time only.
+  await page.clock.install();
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  const terminal = page.locator(".panes:not([inert]) .layer:not([hidden]) .terminal:not(.xterm)");
+  await expect(terminal.locator(".xterm-rows")).toContainText("shell t7");
+  await page.clock.pauseAt(Date.now() + 60_000);
+  /* A tick is over once a ResizeObserver of the test's own has seen it: the terminal's is called in the same step. Its
+     box alone isn't enough, reading it lays the page out before the observers are called. */
+  const seen = () => terminal.evaluate((host) => Number(host.dataset.resizesSeen));
+  await terminal.evaluate((host) => {
+    host.dataset.resizesSeen = "-1";
+    new ResizeObserver(() => (host.dataset.resizesSeen = String(Number(host.dataset.resizesSeen) + 1))).observe(host);
+  });
+  await expect.poll(seen).toBe(0);
+  const tick = async (height: number) => {
+    const before = await seen();
+    await page.setViewportSize({ width: 1600, height });
+    await expect.poll(seen).toBeGreaterThan(before);
+  };
+  await tick(900);
+  await page.clock.runFor(200);
+  const first = await calls(page, "resize_terminal");
+  const settled = first.length;
+  for (const height of [880, 860, 840, 820]) {
+    await tick(height);
+    await page.clock.runFor(100);
+  }
+  expect(await calls(page, "resize_terminal")).toHaveLength(settled);
+  await page.clock.runFor(100);
+  await expect.poll(() => calls(page, "resize_terminal")).toHaveLength(settled + 1);
+  const [last, before] = [(await calls(page, "resize_terminal")).at(-1)!, first.at(-1)!];
+  expect(last).toMatchObject({ id: "t7" });
+  expect(last.rows as number).toBeLessThan(before.rows as number);
 });
 
 test("a shell opened behind another draws its letters a cell apart once shown", async ({ page }) => {
