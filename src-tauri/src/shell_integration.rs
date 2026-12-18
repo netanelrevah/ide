@@ -65,7 +65,8 @@ mod tests {
         let integration = ShellIntegration(PathBuf::from("marks"));
         let pwsh = integration.command("pwsh.exe", &mut Map::new()).unwrap();
         assert!(
-            pwsh[pwsh.len() - 1].starts_with("$global:__ide_user_prompt = $function:prompt; function global:prompt {; $succeeded")
+            pwsh[pwsh.len() - 1]
+                .starts_with("$global:__ide_user_prompt = $function:prompt; function global:prompt {; $succeeded")
         );
         assert!(!pwsh[pwsh.len() - 1].contains('\n'));
         assert_eq!(integration.command("/usr/bin/nu", &mut Map::new()), None);
