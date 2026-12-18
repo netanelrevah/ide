@@ -5,7 +5,16 @@ import { missing_files, pick_file, read_file, write_file } from "../ipc/files";
 import { onAgentRequest } from "../ipc/mcp";
 import { useBinding } from "../keymap";
 import { Search } from "../search/search";
-import { Editor, Header, liveEditors, positionOf, StatusLine, type Caret, type EditorSnapshot } from "./editor";
+import {
+  Editor,
+  Header,
+  liveEditors,
+  loadLanguage,
+  positionOf,
+  StatusLine,
+  type Caret,
+  type EditorSnapshot,
+} from "./editor";
 import { LanguageServerStatus, useLanguageServerKeys, useLanguageServers } from "./language-servers";
 
 type OpenFileArguments = { path: string; line?: number; column?: number };
@@ -104,9 +113,10 @@ export function EditingPane({
   }, [file]);
   useEffect(() => {
     if (!path) setFile(undefined);
+    // With its language, so the file opens coloured.
     else
-      read_file(cwd, path).then(
-        (text) => {
+      Promise.all([read_file(cwd, path), loadLanguage(path)?.catch(() => undefined)]).then(
+        ([text]) => {
           setFile({ path, text });
           setError("");
         },

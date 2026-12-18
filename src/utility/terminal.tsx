@@ -1,7 +1,7 @@
 /* Terminal: xterm.js on a herdr-core shell; it outlives the view. */
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal as XTerm } from "@xterm/xterm";
+import { type IMarker, Terminal as XTerm } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   attach_terminal,
@@ -41,11 +41,18 @@ export function openXterm(host: HTMLElement) {
     cursorWidth: 2,
     // Under a program reading the mouse (Claude Code), a Mac's ⌥ drag selects, as Shift does elsewhere.
     macOptionClickForcesSelection: true,
+    // The commands' pass and fail marks (recordCommands), under the scrollbar; decorations are a proposed API.
+    allowProposedApi: true,
+    overviewRuler: { width: 14 },
+    // ConPTY keeps a line in scrollback once there: more rows add blank ones under the screen, never pull lines back
+    // down. xterm otherwise would, and the shell's cursor moves would land that many rows up.
+    windowsPty: navigator.userAgent.includes("Windows") ? { backend: "conpty" } : {},
     theme: {
       background: token("--bg-editor"),
       foreground: token("--text"),
       cursor: token("--set-state"),
       selectionBackground: token("--bg-selection"),
+      overviewRulerBorder: token("--bg-editor"),
       scrollbarSliderBackground: token("--border-control"),
       scrollbarSliderHoverBackground: token("--neutral-marker"),
       ...Object.fromEntries(
@@ -117,6 +124,90 @@ export function openXterm(host: HTMLElement) {
   return { term, fit };
 }
 
+/** A command the shell ran: its line, folder, exit code and milliseconds. */
+type Ran = { text: string; folder: string; exit: number; took?: number };
+/** `jump` scrolls to it (none for one from before a reload: its line is gone), `rerun` types it again with Enter. */
+export type Command = Ran & { jump?: () => void; rerun: () => void };
+
+const savedCommandsKey = (shell: string) => `commands:${shell}`;
+const commandsKept = 200;
+export const forgetCommands = (shell: string) => localStorage.removeItem(savedCommandsKey(shell));
+
+/* The shell's commands, from its prompt's marks (src-tauri/shell-integration loads them into the shell: OSC 133
+   shell integration, OSC 7 the folder). A command is what was typed after the prompt (B) when the next one comes
+   (D, its exit code): PSReadLine's prediction is gone from the line by then. A screen cleared since takes its command
+   with it. Each one gets a pass or fail mark on the scrollbar, and Ctrl+↑/↓ (⌘ on a Mac) scrolls between them. They're
+   kept by the shell's id (`shell`), so a reload lists them again. */
+function recordCommands(term: XTerm, host: HTMLElement, shell: Promise<string>, onCommands: (c: Command[]) => void) {
+  const commands: Command[] = [],
+    markers: IMarker[] = [],
+    style = getComputedStyle(host);
+  const command = (ran: Ran, marker?: IMarker): Command => ({
+    ...ran,
+    jump: marker && (() => !marker.isDisposed && term.scrollToLine(marker.line)),
+    rerun: () => term.input(`${ran.text}\r`),
+  });
+  const show = () => {
+    commands.splice(0, commands.length - commandsKept);
+    onCommands([...commands]);
+  };
+  shell.then((id) => {
+    const saved: Ran[] = JSON.parse(localStorage.getItem(savedCommandsKey(id)) ?? "[]");
+    commands.unshift(...saved.map((ran) => command(ran)));
+    show();
+  });
+  const save = () =>
+    shell.then((id) => {
+      const ran = commands.map(({ text, folder, exit, took }): Ran => ({ text, folder, exit, took }));
+      localStorage.setItem(savedCommandsKey(id), JSON.stringify(ran));
+    });
+  host.addEventListener(
+    "keydown",
+    (event) => {
+      const up = event.key === "ArrowUp";
+      if (!(up || event.key === "ArrowDown") || !(mac ? event.metaKey : event.ctrlKey)) return;
+      if (event.altKey || event.shiftKey || term.buffer.active.type !== "normal") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const top = term.buffer.active.viewportY,
+        lines = markers.filter((marker) => !marker.isDisposed).map((marker) => marker.line);
+      const line = up ? lines.findLast((l) => l < top) : lines.find((l) => l > top);
+      if (line !== undefined) term.scrollToLine(line);
+      else if (!up) term.scrollToBottom();
+    },
+    true,
+  );
+  let folder = "",
+    typed: { marker: IMarker; column: number; entered?: number } | undefined;
+  term.parser.registerOscHandler(7, (url) => {
+    if (url) folder = decodeURIComponent(new URL(url).pathname).replace(/^\/(?=\w:)/, "");
+    return true;
+  });
+  term.parser.registerOscHandler(133, (mark) => {
+    const [kind, exit] = mark.split(";");
+    if (kind === "B") typed = { marker: term.registerMarker(0), column: term.buffer.active.cursorX };
+    if (kind !== "D" || !typed) return true;
+    const { marker, column, entered } = typed,
+      buffer = term.buffer.active;
+    typed = undefined;
+    let text = buffer.getLine(marker.line)?.translateToString(true, column) ?? "";
+    for (let y = marker.line + 1; buffer.getLine(y)?.isWrapped; y++) text += buffer.getLine(y)!.translateToString(true);
+    text = text.trim();
+    if (marker.isDisposed || !text) return true;
+    const ran = { text, folder, exit: Number(exit) || 0, took: entered && Date.now() - entered };
+    markers.push(marker);
+    const color = style.getPropertyValue(ran.exit ? "--problem-text" : "--passing");
+    term.registerDecoration({ marker, overviewRulerOptions: { color } });
+    commands.push(command(ran, marker));
+    show();
+    save();
+    return true;
+  });
+  term.onData((data) => {
+    if (typed && data.includes("\r")) typed.entered = Date.now();
+  });
+}
+
 type TerminalProps = {
   cwd: string;
   /** Where a new shell runs: `cwd` or one of its worktrees. */
@@ -127,6 +218,7 @@ type TerminalProps = {
   onId?: (id: string) => void;
   onStatus?: (status: ProgramStatus | null) => void;
   onTitle?: (title: string) => void;
+  onCommands?: (commands: Command[]) => void;
   /** Its shell exited (or was killed): the tab goes. */
   onExit?: () => void;
   focusOnOpen?: boolean;
@@ -144,6 +236,7 @@ export function Terminal({
   onId,
   onStatus,
   onTitle,
+  onCommands,
   onExit,
   focusOnOpen,
 }: TerminalProps) {
@@ -158,11 +251,27 @@ export function Terminal({
       setStopped(m.kind === "unreachable");
       if (m.kind === "unreachable") return;
       onStatus?.(m.kind === "status" ? m.status : null);
-      if (m.kind === "exit") onExit?.();
+      if (m.kind !== "exit") return;
+      id.then(forgetCommands);
+      onExit?.();
     };
     const open = () => open_terminal(cwd, checkout, startIn ?? null, term.cols, term.rows, print);
-    const id =
-      attach === undefined ? open() : attach_terminal(attach, term.cols, term.rows, print).then(() => attach, open);
+    // Out of layout xterm keeps its 24 rows: a shell attached at them, then grown, would leave its screen in scrollback.
+    const laidOut = new Promise<void>((resolve) => {
+      const waiting = new ResizeObserver(() => {
+        if (!host.current?.clientHeight) return;
+        waiting.disconnect();
+        resolve();
+      });
+      waiting.observe(host.current!);
+    });
+    const id = laidOut.then(() => {
+      fit();
+      return attach === undefined
+        ? open()
+        : attach_terminal(attach, term.cols, term.rows, print).then(() => attach, open);
+    });
+    if (onCommands) recordCommands(term, host.current!, id, onCommands);
     id.then(onId, (e) => term.write(String(e)));
     // xterm answers ConPTY's startup cursor query before the id is back, so input waits on it.
     term.onData((data) => id.then((i) => write_terminal(i, data)));

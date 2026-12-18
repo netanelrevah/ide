@@ -13,6 +13,7 @@ mod mcp_server;
 mod project;
 mod runner;
 mod search;
+mod shell_integration;
 mod terminals;
 mod tray;
 mod updater;
@@ -65,6 +66,9 @@ fn main() {
             });
             app.manage(token);
             app.manage(relay);
+            app.manage(shell_integration::ShellIntegration::install(
+                app.path().app_data_dir()?.join("shell-integration"),
+            )?);
             tray::setup(app.handle())?;
             tray::on_launch(
                 app.handle(),
