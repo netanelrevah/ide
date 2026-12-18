@@ -935,6 +935,52 @@ test("a double click on a local bar opens HEAD's file read-only in its own card 
   await expect(editor.nth(2)).toHaveText("three!?");
 });
 
+const commit = (page: Page) =>
+  page.evaluate(
+    ([alpha]) => {
+      window.scenario.stdout!["call_git_show_head src/main.ts"] = ["one", "two!", "three"];
+      window.emit("git-changed", alpha);
+    },
+    [alpha],
+  );
+
+test("a commit while the unified diff is open updates its old side, no toggle needed", async ({ page }) => {
+  await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
+  const [changed, deleted] = [page.locator(".cm-lineNumbers .cm-changed-local"), page.locator(".cm-deletedText")];
+  await changed.click();
+  await expect(deleted).toHaveText("0");
+  await commit(page);
+  await expect(deleted).toHaveCount(0);
+  await expect(page.locator(".cm-deletedLine")).toHaveCount(0);
+});
+
+test("a commit while the original card is open updates it and its marks, no toggle needed", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
+  const old = page.locator(".original .cm-line");
+  await expect(old).toHaveText(["one", "tw0", "three", ""]);
+  await commit(page);
+  await expect(old).toHaveText(["one", "two!", "three", ""]);
+  await expect(page.locator(".original .cm-removed-line")).toHaveCount(0);
+  await expect(page.locator(".editing .cm-added-line")).toHaveCount(0);
+});
+
+test("git failing while a diff is open leaves its old side as it was", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, { ...splitScenario, stderr: {} }, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
+  const old = page.locator(".original .cm-line");
+  await expect(old).toHaveText(["one", "tw0", "three", ""]);
+  const asked = (await calls(page, "call_git_show_head")).length;
+  await page.evaluate(
+    () => (window.scenario.stderr!["call_git_show_head src/main.ts"] = ["fatal: unable to read tree"]),
+  );
+  await commit(page);
+  await expect.poll(() => calls(page, "call_git_show_head")).toHaveLength(asked + 1);
+  await expect(old).toHaveText(["one", "tw0", "three", ""]);
+});
+
 test("the original card's × closes it", async ({ page }) => {
   await page.setViewportSize({ width: 2400, height: 1080 });
   await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
@@ -2118,6 +2164,16 @@ test("a change on disk loads into an unedited editor, and is never saved over un
   await page.keyboard.press("Control+s");
   await expect.poll(() => onDisk()).toBe("zero\none\ntwo");
   await expect(page.locator(".editing .pane-header .problem")).toHaveCount(0);
+});
+
+test("a change on disk that drops one of two blank lines at the end loads", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n\n" } }, { [`last-file:${alpha}`]: file });
+  await expect(page.locator(".cm-line")).toHaveText(["one", "", ""]);
+  await page.evaluate((file) => {
+    window.scenario.files![file] = "one\n";
+    dispatchEvent(new Event("focus"));
+  }, file);
+  await expect(page.locator(".cm-line")).toHaveText(["one", ""]);
 });
 
 test("a change on disk while an earlier one loads is loaded too", async ({ page }) => {
