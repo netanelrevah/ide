@@ -15,7 +15,7 @@ import { useRemembered } from "../remembered";
 import { ShellIcon, shellName } from "../shell-icon";
 import { name } from "../window/topbar";
 import { mostUrgent, StatusDot } from "./program-status";
-import { Terminal } from "./terminal";
+import { type Command, Terminal } from "./terminal";
 
 export type View = Page["key"] | number; // a number is a shell's tab
 
@@ -99,11 +99,26 @@ export function Tab({ name, label, selected, hint, onSelect, onClose, onDoubleCl
   );
 }
 
-/* The sidebar: Spaces (`children`: the projects and the shells) over Context's pages (Git). Stacked it's too short
-   for both: `Spaces | Git` tabs show one (project.css); otherwise a drag on the line between them sizes Spaces. The
-   choice and the size are the same in every project. */
+/* The sidebar: Spaces (`children`: the projects and the shells) over Context's pages (Git, Branches), their own tabs
+   showing one. Stacked it's too short for both halves: `Spaces | Git | Branches` tabs show one (project.css);
+   otherwise a drag on the line between them sizes Spaces. The choices and the size are the same in every project. */
 function Sidebar({ context, children }: { context: Page[]; children: ComponentChildren }) {
   const [half, setHalf] = useRemembered<"spaces" | Page["key"]>("sidebar-half", "spaces");
+  const [page, setPage] = useRemembered<Page["key"]>("sidebar-page", context[0]!.key);
+  const contextTabs = (selected: (key: Page["key"]) => boolean) =>
+    context.map((p) => (
+      <Tab
+        key={p.key}
+        name={p.name}
+        label={p.label}
+        hint={p.hint}
+        selected={selected(p.key)}
+        onSelect={() => {
+          setHalf(p.key);
+          setPage(p.key);
+        }}
+      />
+    ));
   const [spacesHeight, setSpacesHeight] = useRemembered<number | null>("sidebar-spaces-height", null);
   const drag = (down: PointerEvent) => {
     const line = down.currentTarget as HTMLElement;
@@ -114,48 +129,59 @@ function Sidebar({ context, children }: { context: Page[]; children: ComponentCh
       line.onpointermove = null;
     };
   };
-  const [page, setPage] = useRemembered<Page["key"]>("sidebar-page", context[0]!.key);
-  const halfClass = (key: typeof half) => (half === key ? "sidebar-half shown" : "sidebar-half");
   return (
     <nav class="sidebar" aria-label="Sidebar">
       <div class="tabs sidebar-halves" role="tablist" aria-label="Sidebar halves">
         <Tab name="Spaces" label="Spaces" selected={half === "spaces"} onSelect={() => setHalf("spaces")} />
-        {context.map((p) => (
-          <Tab
-            key={p.key}
-            name={p.name}
-            label={p.label}
-            hint={p.hint}
-            selected={half === p.key}
-            onSelect={() => setHalf(p.key)}
-          />
-        ))}
+        {contextTabs((key) => half === key)}
       </div>
       <div
-        class={`spaces ${halfClass("spaces")}`}
+        class={`spaces sidebar-half${half === "spaces" ? " shown" : ""}`}
         style={spacesHeight === null ? undefined : { "--spaces-height": `${spacesHeight}px` }}
       >
         {children}
       </div>
       <div class="sidebar-split" onPointerDown={drag} />
-      <div class="tabs sidebar-pages" role="tablist" aria-label="Context pages">
-        {context.map((p) => (
-          <Tab
-            key={p.key}
-            name={p.name}
-            label={p.label}
-            hint={p.hint}
-            selected={page === p.key}
-            onSelect={() => setPage(p.key)}
-          />
-        ))}
+      <div class="tabs sidebar-pages" role="tablist" aria-label="Context">
+        {contextTabs((key) => page === key)}
       </div>
       {context.map((p) => (
-        <div key={p.key} class={`${halfClass(p.key)}${page === p.key ? " paged" : ""}`}>
+        <div key={p.key} class={`sidebar-half${half === p.key ? " shown" : ""}${page === p.key ? " current" : ""}`}>
           {p.content}
         </div>
       ))}
     </nav>
+  );
+}
+
+/* The shown shell's commands, newest first, a card between the sidebar and the terminal (project.css: only with room
+   for it). A row shows how the command ended, its line and folder, how long it took; a click scrolls the terminal to
+   it, ↻ runs it again. */
+function Commands({ commands }: { commands: Command[] }) {
+  const took = (ms: number) => (ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60_000)}m`);
+  return (
+    <section class="commands" aria-label="Commands">
+      <header class="pane-header">Commands</header>
+      {commands.length ? (
+        <ol>
+          {commands.toReversed().map((c, i) => (
+            <li key={commands.length - i} data-failed={c.exit !== 0}>
+              <button class="command" title={`${c.text}\n${c.folder}`} onClick={c.jump} disabled={!c.jump}>
+                <span class="command-exit">{c.exit === 0 ? "✓" : `✗ ${c.exit}`}</span>
+                <span class="command-text">{c.text}</span>
+                <span class="command-folder">{c.folder.split(/[\\/]/).filter(Boolean).at(-1)}</span>
+                {c.took !== undefined && <span class="command-took">{took(c.took)}</span>}
+              </button>
+              <button class="command-rerun" aria-label={`Run ${c.text} again`} title="Run again" onClick={c.rerun}>
+                ↻
+              </button>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p class="commands-empty">The shell's commands show here once it marks its prompt.</p>
+      )}
+    </section>
   );
 }
 
@@ -250,6 +276,7 @@ function UtilityTabs({
   const shells = tabs.filter((t) => typeof t === "number");
   const [statuses, setStatuses] = useState<Record<number, ProgramStatus | null>>({});
   const [titles, setTitles] = useState<Record<number, string>>({});
+  const [commands, setCommands] = useState<Record<number, Command[]>>({});
   useEffect(() => onStatus(mostUrgent(shells.map((t) => statuses[t]))), [statuses]);
   const next = useRef(Math.max(restored.length, 1));
   const [shell, setShell] = useState("");
@@ -340,6 +367,7 @@ function UtilityTabs({
   return (
     <div class="tabbed">
       {projects && <Sidebar context={context}>{projects(sidebarShells)}</Sidebar>}
+      {projects && typeof view === "number" && <Commands commands={commands[view] ?? []} />}
       <div class="views">
         <div class="tabs" role="tablist" aria-label="Utility pane">
           {/* With the sidebar the shells' tabs are its rows: the shown one's header (as the editor's) stands here. */}
@@ -404,6 +432,7 @@ function UtilityTabs({
                     const name = title.replace(/^[^\p{L}\p{N}]\s+/u, "");
                     setTitles((s) => (s[t] === name ? s : { ...s, [t]: name }));
                   }}
+                  onCommands={(list) => setCommands((all) => ({ ...all, [t]: list }))}
                   onExit={() => closeExited.current(t, true)}
                   focusOnOpen={t >= restored.length || t === focused}
                 />

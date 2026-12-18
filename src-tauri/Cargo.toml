@@ -6,15 +6,15 @@ license = "MIT"
 
 # Exact pins (supply-chain): bump deliberately, only to releases at least 14 days old.
 [build-dependencies]
-tauri-build = { version = "=2.7.2", features = [] }
+tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "=2.12.3", features = ["tray-icon"] }
+tauri = { version = "=2.13.1", features = ["tray-icon"] }
 tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-updater = "=2.14.1"
 semver = "=1.0.28"
 serde = { version = "=1.0.230", features = ["derive"] }
-rfd = { version = "=0.17.2", default-features = false, features = ["gtk3"] }
+rfd = { version = "=0.18.0", default-features = false, features = ["gtk3"] }
 portable-pty = { version = "=0.9.0", default-features = false }
 toml = "=1.2.0"
 notify-debouncer-mini = "=0.8.0"
@@ -30,7 +30,7 @@ getrandom = "=0.4.3"
 [target.'cfg(windows)'.dependencies]
 # Already in the tree (Tauri's): the project window's subclass that keeps a lone Alt out of the system menu, and the
 # login environment spawns get.
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { version = "=0.101.0", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_System_Environment",
