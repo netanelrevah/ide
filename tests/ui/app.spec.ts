@@ -76,22 +76,28 @@ test("the scroll thumb drags and a track press jumps, both moving scrollTop", as
   await expectScrollTop((track.height / 2 - start.height / 2) * ratio);
 });
 
-test("past 2004 px the editor card grows by the minimap's 100 px, the text where it was and as wide", async ({
-  page,
-}) => {
+test("past 2012 px the minimap is a card of 100 px beside the editor's, which keeps its width", async ({ page }) => {
   await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(1000) } }, { [`last-file:${alpha}`]: file });
-  const [editing, content] = [page.locator(".editing"), page.locator(".cm-content")];
-  // Past the text and from the card's edge: setViewportSize sets the screen too, so at 1904 px the font is FHD's 12 px.
-  const measure = async () => {
-    const [card, text] = [(await editing.boundingBox())!, (await content.boundingBox())!];
-    return { left: text.x - card.x, past: card.width - text.width };
-  };
+  const [editing, minimap] = [page.locator(".editing"), page.getByRole("region", { name: "Minimap" })];
+  // Past the text: setViewportSize sets the screen too, so at 1904 px the font is FHD's 12 px.
+  const past = async () =>
+    (await editing.boundingBox())!.width - (await page.locator(".cm-content").boundingBox())!.width;
   await page.setViewportSize({ width: 1904, height: 1080 });
+  await expect(minimap).toBeHidden();
   await expect(page.locator(".cm-minimap")).toHaveCount(0);
-  const narrow = await measure();
+  const narrow = await past();
   await page.setViewportSize({ width: 2100, height: 1080 });
-  await expect(page.locator(".cm-minimap canvas")).toBeVisible();
-  expect(await measure()).toEqual({ left: narrow.left, past: narrow.past + 100 });
+  await expect(minimap.locator(".cm-minimap canvas")).toBeVisible();
+  expect(await past()).toBe(narrow);
+  const [card, map] = [(await editing.boundingBox())!, (await minimap.boundingBox())!];
+  expect(map.width).toBe(102);
+  expect(map.x).toBeGreaterThan(card.x + card.width);
+});
+
+test("the minimap draws a file with nothing to scroll too", async ({ page }) => {
+  await page.setViewportSize({ width: 2100, height: 1080 });
+  await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(10) } }, { [`last-file:${alpha}`]: file });
+  await expect(page.locator(".minimap .cm-minimap canvas")).toBeVisible();
 });
 
 test("the minimap: a press scrolls there, a change mark on it still scrolls to its line", async ({ page }) => {
@@ -178,6 +184,72 @@ test("a shell whose core stayed unreachable shows Reconnect, which asks Rust to 
   await expect(utility.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
 });
 
+test("a shell's marked commands list beside it, newest first, and again after a reload; ↻ runs one again, Ctrl+↑ scrolls to it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  const utility = page.locator(".panes:not([inert])");
+  const commands = utility.getByRole("region", { name: "Commands" });
+  await expect(commands).toContainText("The shell's commands show here");
+  const prompt = "\x1b]133;D;0\x07\x1b]7;file:///C:/work/my%20app\x07\x1b]133;A\x07\r\nPS> \x1b]133;B\x07";
+  await page.evaluate((prompt) => window.printTerminal("t7", prompt), prompt);
+  for (const [line, output, exit] of [
+    ["npm test", "1 failed", 1],
+    ["git status", "clean", 0],
+  ] as const)
+    await page.evaluate(
+      ([line, output, prompt]) => window.printTerminal("t7", `${line}\r\n${output}${prompt}`),
+      [line, output, prompt.replace(";D;0", `;D;${exit}`)],
+    );
+  const rows = commands.getByRole("listitem");
+  await expect(rows).toHaveText([/^✓git status\s*my app/, /^✗ 1npm test\s*my app/]);
+  await rows.first().hover();
+  await rows.first().getByRole("button", { name: "Run git status again" }).click();
+  await expect.poll(() => calls(page, "write_terminal")).toContainEqual({ id: "t7", data: "git status\r" });
+  await page.evaluate(() => window.printTerminal("t7", "\r\nout".repeat(80)));
+  await page.locator(".xterm-helper-textarea").press("Control+ArrowUp");
+  await expect(utility.locator(".xterm-rows > div").first()).toHaveText(/^PS> git status/);
+  await page.reload();
+  await expect(rows).toHaveText([/^✓git status\s*my app/, /^✗ 1npm test\s*my app/]);
+});
+
+test("the scrollbar and its marks stand 8 px past the 80th column, at the card's edge", async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 1440 });
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  const utility = page.locator(".panes:not([inert])");
+  const box = async (selector: string) => (await utility.locator(selector).first().boundingBox())!;
+  const gaps = async () => {
+    const [screen, ruler, terminal] = [
+      await box(".xterm-screen"),
+      await box(".xterm-decoration-overview-ruler"),
+      await box(".terminal"),
+    ];
+    return [ruler.x - screen.x - screen.width, terminal.x + terminal.width - ruler.x - ruler.width].map(Math.round);
+  };
+  await expect.poll(gaps).toEqual([8, 0]);
+});
+
+test.describe("on Windows", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
+  test("more rows add blank ones under the screen, as ConPTY does: no line comes back from scrollback", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1600, height: 700 });
+    await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+    await page.evaluate(() =>
+      window.printTerminal("t7", Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\r\n")),
+    );
+    const top = page.locator(".panes:not([inert]) .xterm-rows > div").first();
+    await expect(top).not.toHaveText(/^\s*$/);
+    const before = await top.textContent();
+    const rows = await page.locator(".panes:not([inert]) .xterm-rows > div").count();
+    await page.setViewportSize({ width: 1600, height: 1100 });
+    await expect.poll(() => page.locator(".panes:not([inert]) .xterm-rows > div").count()).toBeGreaterThan(rows);
+    await expect(top).toHaveText(before!);
+  });
+});
+
 test("the projects list moves the keys: a shell's row to that shell, a project's row to the editor", async ({
   page,
 }) => {
@@ -199,6 +271,9 @@ test("herdr-core's shells come back as tabs, reattached at the view's size: none
   const utility = page.locator(".panes:not([inert])");
   await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t7");
   await expect.poll(() => calls(page, "attach_terminal")).toMatchObject([{ id: "t7", cols: 80 }, { id: "t8" }]);
+  const [shown, hidden] = await calls(page, "attach_terminal");
+  expect(hidden?.rows).toBe(shown?.rows);
+  expect(shown?.rows).toBeGreaterThan(24);
   await utility.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
   await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
   expect(await calls(page, "open_terminal")).toHaveLength(0);
@@ -430,8 +505,8 @@ test("git outputs open at the last run and stay when focus leaves", async ({ pag
     stdout: { [status]: ["## main", ...Array.from({ length: 40 }, (_, i) => ` M file${i}.ts`)] },
   });
   await page.setViewportSize({ width: 1600, height: 720 });
-  const output = page.locator(".output");
   await expect(page.locator(".project")).toHaveAttribute("data-view", "stacked");
+  const output = page.locator(".output");
   await showUtilityTab(page, "git");
   await page.getByRole("button", { name: "Git outputs" }).click();
   await expect(output.locator(".run").last()).toBeInViewport();
@@ -563,23 +638,33 @@ test("top bar tabs that don't fit: only the current one, a hamburger listing the
   await expect(hamburger).toBeHidden();
 });
 
-test("with the sidebar Git leaves the strip for its bottom half: under Spaces side by side, behind a tab stacked", async ({
+test("with the sidebar Git and Branches leave the strip for its bottom half, tabbed: under Spaces side by side, behind a tab stacked", async ({
   page,
 }) => {
   await launch(page, { projects: [alpha], stdout: { [status]: ["## main", " M src/main.ts"] } });
   const panes = page.locator(".panes:not([inert])");
   const [sidebar, strip] = [panes.locator(".sidebar"), panes.locator(".views .tabs")];
   const [change, spaces] = [sidebar.locator(".git-row", { hasText: "main.ts" }), sidebar.locator(".spaces")];
+  const branches = sidebar.getByText(/^Local ·/);
   await page.setViewportSize({ width: 1904, height: 1080 });
   await expect(change).toBeVisible();
   await expect(spaces).toBeVisible();
+  await expect(branches).toBeHidden();
+  await expect(sidebar.getByRole("tab", { name: "Spaces" })).toBeHidden();
   const [spacesBox, sidebarBox] = [await spaces.boundingBox(), await sidebar.boundingBox()];
   expect(Math.abs(spacesBox!.height - sidebarBox!.height / 2)).toBeLessThan(5); // half, until dragged
   await expect(strip.getByRole("tab", { name: "git" })).toHaveCount(0);
-  await page.setViewportSize({ width: 1600, height: 900 });
+  await sidebar.getByRole("tab", { name: "branches" }).click();
+  await expect(branches).toBeVisible();
   await expect(change).toBeHidden();
   await sidebar.getByRole("tab", { name: "git" }).click();
+  await page.setViewportSize({ width: 1600, height: 900 });
   await expect(change).toBeVisible();
+  await expect(spaces).toBeHidden();
+  await sidebar.getByRole("tab", { name: "Spaces" }).click();
+  await expect(change).toBeHidden();
+  await sidebar.getByRole("tab", { name: "branches" }).click();
+  await expect(branches).toBeVisible();
   await expect(spaces).toBeHidden();
   await page.setViewportSize({ width: 800, height: 900 });
   await expect(sidebar).toHaveCount(0);
@@ -696,7 +781,7 @@ test("change bars: git's changed lines, plus edited ones until git answers again
   await expect(changed).toHaveText(["2", "3"]);
   await expect(marks).toHaveClass(["cm-scroll-mark cm-changed-branch", "cm-scroll-mark cm-changed-local"]);
   await expect(marks.first()).toBeVisible();
-  await page.locator(".pane-header").click();
+  await page.locator(".editing .pane-header").click();
   await expect(changed).toHaveText(["2"]);
 });
 
@@ -786,26 +871,30 @@ const splitScenario = {
   },
 };
 
-test("a double click on a local bar opens the file side by side against HEAD, read-only on the old side; Esc closes it", async ({
+test("a double click on a local bar opens HEAD's file read-only in its own card beside the editor; Esc closes it", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 2100, height: 1080 });
+  await page.setViewportSize({ width: 2400, height: 1080 });
   await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
   const changed = page.locator(".cm-lineNumbers .cm-changed-local");
   await expect(changed).toHaveText(["2"]);
-  await page.locator(".cm-line").nth(2).click();
+  await page.locator(".editing .cm-line").nth(2).click();
   await changed.dblclick();
-  const [old, current] = [page.locator(".cm-merge-a .cm-line"), page.locator(".cm-merge-b .cm-line")];
-  await expect(old).toHaveText(["one", "tw0", "three", ""]);
-  await expect(current).toHaveText(["one", "two!", "three", ""]);
-  await expect(page.locator(".cm-merge-a .cm-content")).toHaveAttribute("aria-readonly", "true");
-  await current.nth(2).click();
+  const [original, editor] = [page.locator(".original .cm-line"), page.locator(".editing .cm-line")];
+  await expect(original).toHaveText(["one", "tw0", "three", ""]);
+  await expect(editor).toHaveText(["one", "two!", "three", ""]);
+  await expect(page.locator(".original .cm-content")).toHaveAttribute("aria-readonly", "true");
+  await expect(page.locator(".original .original-revision")).toHaveText("HEAD");
+  await expect(page.locator(".original .cm-removed-line")).toHaveText(["tw0"]);
+  await expect(page.locator(".editing .cm-added-line")).toHaveText(["two!"]);
+  await editor.nth(2).click();
   await page.keyboard.type("!");
+  await expect(page.locator(".editing .cm-added-line")).toHaveText(["two!", "three!"]);
   await page.keyboard.press("Escape");
-  await expect(page.locator(".cm-mergeView")).toHaveCount(0);
-  await expect(page.locator(".cm-line")).toHaveText(["one", "two!", "three!", ""]);
+  await expect(page.locator(".original")).toBeHidden();
+  await expect(page.locator(".cm-added-line")).toHaveCount(0);
   await page.keyboard.type("?");
-  await expect(page.locator(".cm-line").nth(2)).toHaveText("three!?");
+  await expect(editor.nth(2)).toHaveText("three!?");
 });
 
 const commit = (page: Page) =>
@@ -827,21 +916,23 @@ test("a commit while the unified diff is open updates its old side, no toggle ne
   await expect(page.locator(".cm-deletedLine")).toHaveCount(0);
 });
 
-test("a commit while the split is open updates its old side, no toggle needed", async ({ page }) => {
-  await page.setViewportSize({ width: 2100, height: 1080 });
+test("a commit while the original card is open updates it and its marks, no toggle needed", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
   await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
   await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
-  const old = page.locator(".cm-merge-a .cm-line");
+  const old = page.locator(".original .cm-line");
   await expect(old).toHaveText(["one", "tw0", "three", ""]);
   await commit(page);
   await expect(old).toHaveText(["one", "two!", "three", ""]);
+  await expect(page.locator(".original .cm-removed-line")).toHaveCount(0);
+  await expect(page.locator(".editing .cm-added-line")).toHaveCount(0);
 });
 
 test("git failing while a diff is open leaves its old side as it was", async ({ page }) => {
-  await page.setViewportSize({ width: 2100, height: 1080 });
+  await page.setViewportSize({ width: 2400, height: 1080 });
   await launch(page, { ...splitScenario, stderr: {} }, { [`last-file:${alpha}`]: file });
   await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
-  const old = page.locator(".cm-merge-a .cm-line");
+  const old = page.locator(".original .cm-line");
   await expect(old).toHaveText(["one", "tw0", "three", ""]);
   const asked = (await calls(page, "call_git_show_head")).length;
   await page.evaluate(
@@ -852,23 +943,26 @@ test("git failing while a diff is open leaves its old side as it was", async ({ 
   await expect(old).toHaveText(["one", "tw0", "three", ""]);
 });
 
-test("a change on disk while the split is open closes it: the editor shows the disk's text", async ({ page }) => {
-  await page.setViewportSize({ width: 2100, height: 1080 });
+test("the original card's × closes it", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
   await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
   await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
-  await expect(page.locator(".cm-mergeView")).toHaveCount(1);
-  await page.evaluate(
-    ([alpha, file]) => {
-      window.scenario.files![file!] = "one\ntwo!\nthree\nfour\n";
-      window.emit("files-changed", { cwd: alpha, folders: ["src"] });
-    },
-    [alpha, file],
-  );
-  await expect(page.locator(".cm-mergeView")).toHaveCount(0);
-  await expect(page.locator(".cm-line")).toHaveText(["one", "two!", "three", "four", ""]);
+  await expect(page.locator(".original")).toBeVisible();
+  await page.getByRole("button", { name: "Close the original" }).click();
+  await expect(page.locator(".original")).toBeHidden();
 });
 
-// 80 lines with one inserted after the first and the 30th deleted: long enough to scroll, the two sides' lines aligned.
+test("a window narrowed past the original card's room closes it for the unified diff", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
+  await expect(page.locator(".original")).toBeVisible();
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect(page.locator(".original")).toBeHidden();
+  await expect(page.locator(".cm-deletedText")).toHaveText("0");
+});
+
+// 80 lines with one inserted after the first and the 30th deleted: long enough to scroll.
 const [oldLines, newLines] = [Array.from({ length: 80 }, (_, i) => `const l${i + 1} = ${i + 1};`), [] as string[]];
 newLines.push(oldLines[0]!, "const inserted = 0;", ...oldLines.slice(1, 29), ...oldLines.slice(30));
 const longSplitScenario = {
@@ -880,79 +974,29 @@ const longSplitScenario = {
   },
 };
 
-// The widths where each view holds the split's two sides: side by side from 1904, stacked just under it.
-for (const { view, width, storage, terminal } of [
-  { view: "side by side", width: 2100, storage: {}, terminal: true },
-  { view: "stacked", width: 1900, storage: {}, terminal: true },
-  { view: "tabs", width: 1900, storage: { "split-view": '"tabs"' }, terminal: false },
-])
-  test.describe(`the split diff, ${view}`, () => {
-    const box = async (locator: Locator) => (await locator.boundingBox())!;
-    const open = async (page: Page) => {
-      await page.setViewportSize({ width, height: 1080 });
-      await launch(page, longSplitScenario, { [`last-file:${alpha}`]: file, ...storage });
-      await expect(page.locator(".cm-lineNumbers .cm-changed-local").first()).toBeVisible();
-      const before = { card: await box(page.locator(".editing")), terminal: await box(page.locator(".views")) };
-      await page.locator(".cm-lineNumbers .cm-changed-local").first().dblclick();
-      await expect(page.locator(".cm-mergeView")).toHaveCount(1);
-      return before;
-    };
-    const line = (page: Page, side: "a" | "b", text: string) =>
-      page.locator(`.cm-merge-${side} .cm-line`, { hasText: text });
-
-    test("the sides are level columns in the card, the old left of the new, over no editor", async ({ page }) => {
-      await open(page);
-      const [old, current, header] = await Promise.all([
-        box(page.locator(".cm-merge-a")),
-        box(page.locator(".cm-merge-b")),
-        box(page.locator(".editing .pane-header")),
-      ]);
-      expect(current.y).toBe(old.y);
-      expect(current.x).toBeGreaterThanOrEqual(old.x + old.width - 0.5);
-      expect(old.y).toBeLessThan(header.y + header.height + 2);
-      await expect(page.locator(".editor > .cm-editor")).toBeHidden();
-    });
-
-    test("the card's widening leaves the terminal's box alone", async ({ page }) => {
-      test.skip(!terminal);
-      const before = await open(page);
-      const [card, shell] = await Promise.all([box(page.locator(".editing")), box(page.locator(".views"))]);
-      for (const key of ["x", "y", "width", "height"] as const) expect(shell[key]).toBeCloseTo(before.terminal[key], 0);
-      // Side by side the card runs over the terminal; stacked it runs on to the right, over nothing.
-      if (view === "side by side") expect(card.x).toBeLessThan(shell.x + shell.width);
-      else expect(card.width).toBeGreaterThan(before.card.width);
-    });
-
-    test("a wheel on the new side scrolls both, the lines of both sides staying aligned", async ({ page }) => {
-      await open(page);
-      const [old, current] = [line(page, "a", "l31 = 31"), line(page, "b", "l31 = 31")];
-      expect((await box(old)).y).toBeCloseTo((await box(current)).y, 0);
-      const start = (await box(current)).y;
-      const side = await box(page.locator(".cm-merge-b"));
-      await page.mouse.move(side.x + 200, side.y + 100);
-      await page.mouse.wheel(0, 300);
-      await expect.poll(async () => (await box(current)).y).toBeLessThan(start - 100);
-      // Polled: the scroll is animated, and the two boxes are read one after the other.
-      await expect.poll(async () => (await box(old)).y - (await box(current)).y).toBeCloseTo(0, 0);
-    });
-
-    test("the close button closes it and gives the card back as it was", async ({ page }) => {
-      const before = await open(page);
-      await page.getByRole("button", { name: "Close the side by side diff" }).click();
-      await expect(page.locator(".cm-mergeView")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Close the side by side diff" })).toHaveCount(0);
-      await expect(page.locator(".editor > .cm-editor")).toBeVisible();
-      expect(await box(page.locator(".editing"))).toEqual(before.card);
-      if (terminal) expect(await box(page.locator(".views"))).toEqual(before.terminal);
-    });
-  });
+test("a wheel on the editor scrolls the original too, the lines at the top level", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, longSplitScenario, { [`last-file:${alpha}`]: file });
+  await page.locator(".cm-lineNumbers .cm-changed-local").first().dblclick();
+  const box = async (locator: Locator) => (await locator.boundingBox())!;
+  const old = page.locator(".original .cm-line", { hasText: "l20 = 20" });
+  const current = page.locator(".editing .cm-line", { hasText: "l20 = 20" });
+  await expect(old).toBeVisible();
+  const start = (await box(current)).y;
+  const editor = await box(page.locator(".editing .cm-content"));
+  await page.mouse.move(editor.x + 200, editor.y + 100);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(async () => (await box(current)).y).toBeLessThan(start - 100);
+  // Polled: the scroll is animated, and the two boxes are read one after the other.
+  await expect.poll(async () => (await box(old)).y - (await box(current)).y).toBeCloseTo(0, 0);
+});
 
 test("a narrow window keeps the unified diff on a double click", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 900 });
   await launch(page, splitScenario, { [`last-file:${alpha}`]: file });
   await page.locator(".cm-lineNumbers .cm-changed-local").dblclick();
   await expect(page.locator(".cm-deletedText")).toHaveText("0");
-  await expect(page.locator(".cm-mergeView")).toHaveCount(0);
+  await expect(page.locator(".original")).toBeHidden();
 });
 
 test("a file git doesn't track has no change bars, edited lines neither", async ({ page }) => {
@@ -2025,7 +2069,7 @@ test("the editor losing focus saves its edits", async ({ page }) => {
   await page.keyboard.press("Control+End");
   await page.keyboard.type("two");
   expect(await calls(page, "write_file")).toHaveLength(0);
-  await page.locator(".pane-header").click();
+  await page.locator(".editing .pane-header").click();
   await expect
     .poll(() => calls(page, "write_file"))
     .toEqual([{ root: alpha, path: file, text: "one\ntwo", expected: "one\n" }]);
@@ -2075,13 +2119,13 @@ test("a change on disk loads into an unedited editor, and is never saved over un
   await page.keyboard.press("Control+End");
   await page.keyboard.type("two");
   await onDisk("other\n");
-  await page.locator(".pane-header").click();
-  await expect(page.locator(".pane-header .problem")).toContainText("changed on disk");
+  await page.locator(".editing .pane-header").click();
+  await expect(page.locator(".editing .pane-header .problem")).toContainText("changed on disk");
   expect(await onDisk()).toBe("other\n");
   await page.locator(".cm-content").click();
   await page.keyboard.press("Control+s");
   await expect.poll(() => onDisk()).toBe("zero\none\ntwo");
-  await expect(page.locator(".pane-header .problem")).toHaveCount(0);
+  await expect(page.locator(".editing .pane-header .problem")).toHaveCount(0);
 });
 
 test("a change on disk that drops one of two blank lines at the end loads", async ({ page }) => {
@@ -2112,12 +2156,12 @@ test("a refused save's edits undone load what's on disk and clear the problem", 
   await page.keyboard.press("Control+End");
   await page.keyboard.type("two");
   await page.evaluate((file) => (window.scenario.files![file] = "other\n"), file);
-  await page.locator(".pane-header").click();
-  await expect(page.locator(".pane-header .problem")).toContainText("changed on disk");
+  await page.locator(".editing .pane-header").click();
+  await expect(page.locator(".editing .pane-header .problem")).toContainText("changed on disk");
   await page.locator(".cm-content").click();
   await page.keyboard.press("Control+z");
   await expect(page.locator(".cm-line")).toHaveText(["other", ""]);
-  await expect(page.locator(".pane-header .problem")).toHaveCount(0);
+  await expect(page.locator(".editing .pane-header .problem")).toHaveCount(0);
 });
 
 test("a save while the last one is on its way isn't refused", async ({ page }) => {
@@ -2130,10 +2174,10 @@ test("a save while the last one is on its way isn't refused", async ({ page }) =
     await page.locator(".cm-content").click();
     await page.keyboard.press("Control+End");
     await page.keyboard.type(text);
-    await page.locator(".pane-header").click();
+    await page.locator(".editing .pane-header").click();
   }
   await expect.poll(() => page.evaluate((file) => window.scenario.files![file], file)).toBe("one\ntwothree");
-  await expect(page.locator(".pane-header .problem")).toHaveCount(0);
+  await expect(page.locator(".editing .pane-header .problem")).toHaveCount(0);
 });
 
 test("Files: fd | fzf's matches as a tree in fzf's order, the first selected; empty shows the whole tree", async ({
