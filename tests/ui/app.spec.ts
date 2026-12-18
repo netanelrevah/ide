@@ -240,8 +240,8 @@ test.describe("on Windows", () => {
     await page.evaluate(() =>
       window.printTerminal("t7", Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\r\n")),
     );
+    await expect(page.locator(".panes:not([inert]) .xterm-rows")).toContainText("line 99");
     const top = page.locator(".panes:not([inert]) .xterm-rows > div").first();
-    await expect(top).not.toHaveText(/^\s*$/);
     const before = await top.textContent();
     const rows = await page.locator(".panes:not([inert]) .xterm-rows > div").count();
     await page.setViewportSize({ width: 1600, height: 1100 });
@@ -288,11 +288,18 @@ test("a window resize mid-drag doesn't reach the shell: its size goes once, 200 
   const terminal = page.locator(".panes:not([inert]) .layer:not([hidden]) .terminal:not(.xterm)");
   await expect(terminal.locator(".xterm-rows")).toContainText("shell t7");
   await page.clock.pauseAt(Date.now() + 60_000);
-  // A tick is over once the terminal's box has its height: the observer has seen it by the next frame.
+  /* A tick is over once a ResizeObserver of the test's own has seen it: the terminal's is called in the same step. Its
+     box alone isn't enough, reading it lays the page out before the observers are called. */
+  const seen = () => terminal.evaluate((host) => Number(host.dataset.resizesSeen));
+  await terminal.evaluate((host) => {
+    host.dataset.resizesSeen = "-1";
+    new ResizeObserver(() => (host.dataset.resizesSeen = String(Number(host.dataset.resizesSeen) + 1))).observe(host);
+  });
+  await expect.poll(seen).toBe(0);
   const tick = async (height: number) => {
-    const before = (await terminal.boundingBox())!.height;
+    const before = await seen();
     await page.setViewportSize({ width: 1600, height });
-    await expect.poll(async () => (await terminal.boundingBox())!.height).not.toBe(before);
+    await expect.poll(seen).toBeGreaterThan(before);
   };
   await tick(900);
   await page.clock.runFor(200);
