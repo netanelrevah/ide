@@ -79,7 +79,11 @@ pub async fn open_terminal(
     rows: u16,
     events: Channel,
 ) -> Result<String, String> {
-    let env = window.state::<crate::mcp_server::Token>().shell_environment(&cwd);
+    let mut env = window.state::<crate::mcp_server::Token>().shell_environment(&cwd);
+    let integration = window.state::<crate::shell_integration::ShellIntegration>();
+    let argv = env
+        .as_object_mut()
+        .and_then(|env| integration.command(&default_shell(), env));
     let start_in = match start_in {
         Some(folder) => {
             let folder = Path::new(&checkout).join(folder);
@@ -89,7 +93,17 @@ pub async fn open_terminal(
         None => checkout.clone(),
     };
     terminals
-        .open(&cwd, &checkout, &start_in, env, cols, rows, window.label(), events)
+        .open(
+            &cwd,
+            &checkout,
+            &start_in,
+            argv,
+            env,
+            cols,
+            rows,
+            window.label(),
+            events,
+        )
         .await
         .map_err(|e| format!("shell: {e}"))
 }

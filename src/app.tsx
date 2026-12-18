@@ -7,7 +7,7 @@ import { CaretHistoryBox, reachableCaret, recordCaret, type CaretHistory } from 
 import { useContextPages } from "./context/context";
 import { outputIcon } from "./context/git-section";
 import { EditingPane } from "./editor/editing-pane";
-import { liveEditors, saveAllEditors, type Caret, type EditorSnapshot } from "./editor/editor";
+import { Header, liveEditors, saveAllEditors, type Caret, type EditorSnapshot } from "./editor/editor";
 import { missing_files } from "./ipc/files";
 import { open_checkout } from "./ipc/git";
 import { onGitChanged } from "./ipc/watcher";
@@ -268,6 +268,18 @@ function Project({ cwd, root, current, minimap, configFileRequest, onShowing, pr
           fileGitState={context.fileGitState}
         />
       </section>
+      {/* The open file at a revision, beside the editor for a split diff; the editor shows and fills it (editor.tsx). */}
+      <section class="original" aria-label="Original" hidden>
+        <Header cwd={root} path={file.path}>
+          <span class="original-revision" />
+          <button class="original-close" aria-label="Close the original" title="Close (Esc)">
+            ×
+          </button>
+        </Header>
+        <div class="editor" />
+      </section>
+      {/* The editor's minimap, beside it when the window has room; the editor puts it here (editor.tsx). */}
+      <section class="minimap" aria-label="Minimap" hidden />
       <section class="utility" aria-label="Utility pane">
         <Utility
           cwd={cwd}
@@ -394,7 +406,7 @@ function useMedia(query: string) {
 function useViews() {
   const full = useMedia("(min-width: 1904px)");
   const wide = useMedia("(min-width: 990px), (max-device-width: 1920px) and (min-width: 918px)");
-  const minimap = useMedia("(min-width: 2004px)");
+  const minimap = useMedia("(min-width: 2012px)");
   const [splitView, setSplitView] = useRemembered<SplitView>("split-view", "stacked");
   const [shown, setShown] = useState<"editing" | "utility">("editing");
   useBinding(true, {

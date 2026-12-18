@@ -32,6 +32,7 @@
 }
 /* One code font for the editor and the terminal (xterm reads it from here). */
 .editing,
+.original,
 .utility {
   font: 13px / 20px var(--font-mono);
   display: flex;
@@ -41,14 +42,20 @@
 /* An FHD screen, in every view: 12 px, so 120 columns fit half of it (918 px with the gutter and the gaps). */
 @media (max-device-width: 1920px) {
   .editing,
+  .original,
   .utility {
     font: 12px / 18px var(--font-mono);
   }
 }
 .editing > *,
+.original > *,
 .utility > *,
 .layer > * {
   flex: 1;
+}
+/* The split diff's original side (editor.tsx), shown only side by side, over the terminal's end. */
+.original[hidden] {
+  display: none;
 }
 .layer {
   display: flex;
@@ -60,7 +67,7 @@
   display: none;
 }
 /* A hidden shell stays laid out (xterm measures its glyphs in the DOM: in none they're 0 wide, letters drawn a cell
-   apart), out of the viewport so xterm stops drawing it. */
+   apart; and it attaches at its size, terminal.tsx `laidOut`), out of the viewport so xterm stops drawing it. */
 .layer[hidden]:has(> .terminal) {
   display: flex;
   visibility: hidden;
@@ -86,14 +93,17 @@
   }
   /* The utility pane is two cards: the sidebar and the terminal. */
   .editing,
+  .original,
+  .minimap,
   .sidebar,
+  .commands,
   .views {
     border: 1px solid var(--border-pane);
     border-radius: var(--radius-8);
     background: var(--bg-utility);
     overflow: hidden;
   }
-  :is(.editing, .sidebar, .views):focus-within {
+  :is(.editing, .original, .sidebar, .commands, .views):focus-within {
     border-color: var(--border-control);
   }
   .editing {
@@ -101,14 +111,6 @@
     --width: calc(120ch + 40px);
     width: var(--width);
     background: var(--bg-editor);
-  }
-  /* The editor's split diff (editor.tsx): two 120-column sides. The card grows past the grid's track, which keeps its
-     size, so the terminal doesn't move or resize: the card runs on over the empty window to the right, side by side
-     over the terminal to the left. */
-  .editing:has(.cm-mergeView) {
-    width: calc(240ch + 80px);
-    margin-inline-end: calc(var(--width) - 240ch - 80px);
-    z-index: 1;
   }
   .utility {
     grid-area: 1 / 1;
@@ -132,15 +134,105 @@
   .editing {
     grid-area: 1 / 2;
   }
-  .editing:has(.cm-mergeView) {
-    margin-inline: calc(var(--width) - 240ch - 80px) 0;
+  .original {
+    grid-area: 1 / 1;
+    justify-self: end;
+    z-index: 1;
+    width: calc(120ch + 40px);
+    height: auto;
+    min-height: 0;
+    background: var(--bg-editor);
   }
 }
-/* The editor's minimap (editor.tsx, app.tsx's `minimap`) past the guide: the card grows by its 100 px, the terminal
-   keeping its 80 columns. */
-@media (min-width: 2004px) {
-  .editing {
-    --width: calc(120ch + 140px);
+/* The shown shell's commands (utility.tsx), a card of 40 columns where the sidebar keeps its 28 beside it: stacked
+   from 1252 px, side by side past the editor with its minimap (2012 px) and the card. */
+.commands {
+  display: none;
+}
+@media (min-width: 1252px) and (max-width: 1903px), (min-width: 2352px) {
+  .commands {
+    flex: 0 0 40ch;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+}
+.commands ol {
+  flex: 1;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+}
+.commands li {
+  display: flex;
+  border-radius: var(--radius-4);
+
+  &:hover {
+    background: var(--bg-hover);
+  }
+}
+.command {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+}
+.command-exit {
+  flex: none;
+  color: var(--passing);
+
+  [data-failed="true"] & {
+    color: var(--problem-text);
+  }
+}
+.command-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.command-folder, .command-took, .commands-empty) {
+  flex: none;
+  color: var(--text-muted);
+  font: 11.5px var(--font-sans);
+}
+.commands-empty {
+  margin: 12px 14px;
+}
+.command-rerun {
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+
+  li:not(:hover, :focus-within) & {
+    visibility: hidden;
+  }
+}
+.original-revision {
+  margin-inline-start: auto;
+  font: 11.5px var(--font-sans);
+}
+.original-close {
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+/* The editor's minimap (editor.tsx, app.tsx's `minimap`) in a card of its 100 px past the editor's, the terminal
+   keeping its 80 columns: side by side's 1904 px + the card, its border and a gap. */
+@media (min-width: 2012px) {
+  .panes {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto auto;
+  }
+  .minimap {
+    grid-area: 1 / 3;
   }
 }
 /* Tabs: one card at a time, the other kept (a hidden terminal keeps its size); Alt+F12 switches. */
@@ -245,7 +337,7 @@
   font: inherit;
   cursor: pointer;
 }
-:is(.project-tab, .editing) .close {
+.project-tab .close {
   display: grid;
   place-items: center;
   width: 18px;
@@ -259,20 +351,10 @@
   cursor: pointer;
   opacity: 0;
 }
-/* The split diff's close (editor.tsx), in the header's end. */
-.editing .close {
-  position: absolute;
-  inset: 7px 8px auto auto;
-  margin: 0;
-  opacity: 1;
-}
-.editing:has(.cm-mergeView) .pane-header {
-  padding-inline-end: 32px;
-}
 .project-tab:is(:hover, :focus-within, [aria-current="page"]) .close {
   opacity: 1;
 }
-:is(.project-tab, .editing) .close:hover {
+.project-tab .close:hover {
   background: var(--bg-control-hover);
   color: var(--text-strong);
 }
@@ -466,7 +548,8 @@
   white-space: nowrap;
   overflow: hidden;
 }
-/* The sidebar (utility.tsx `Sidebar`): Spaces over Git, a line between to drag; stacked, tabs show one of them. */
+/* The sidebar (utility.tsx `Sidebar`): Spaces over Git | Branches tabs, a line between to drag; stacked, tabs show
+   one of the three. */
 /* Rows a comfortable press tall, the text as small as elsewhere. */
 .sidebar {
   --sidebar-row: 32px;
@@ -498,22 +581,19 @@
   border-top: 1px solid var(--border-pane);
   cursor: row-resize;
 }
-.sidebar-halves {
+.sidebar-halves,
+.sidebar-half:not(.spaces, .current) {
   display: none;
 }
-/* Side by side, a tab picks the one Context page under Spaces. */
 .sidebar-pages {
   flex: none;
-}
-.project:not([data-view="stacked"]) .sidebar-half:not(.spaces, .paged) {
-  display: none;
 }
 [data-view="stacked"] .sidebar {
   .sidebar-halves {
     display: flex;
   }
-  .sidebar-pages,
   .sidebar-split,
+  .sidebar-pages,
   .sidebar-half:not(.shown) {
     display: none;
   }
@@ -714,16 +794,6 @@
 }
 .editor {
   min-height: 0;
-  /* editor.tsx's split diff: two editors side by side, the pane's height */
-  > .cm-mergeView {
-    height: 100%;
-  }
-  /* The editor under it, kept for the edits, saves and caret. Not `display: none`: CodeMirror's `display: flex` is
-     !important. */
-  > .cm-editor:has(~ .cm-mergeView) {
-    height: 0;
-    visibility: hidden;
-  }
 }
 .pane-header {
   flex: none;
@@ -825,13 +895,79 @@
 .editor .cm-scroller::-webkit-scrollbar {
   width: 0;
 }
-/* No right padding: the views' width leaves 8px past the 80 columns, then xterm's 14px overlay scrollbar, over no
-   text. Hidden overflow: the screen drawn down to the bottom (terminal.tsx) would scroll the panes. */
+/* The editor's scroll thumb, or in the minimap card its minimap (editor.tsx's scrollThumb). */
+.cm-scroll-track {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 8px;
+  z-index: 1;
+}
+:is(.cm-scroll-thumb, .cm-scroll-mark) {
+  position: absolute;
+  right: 2px;
+  width: 6px;
+}
+.cm-scroll-thumb {
+  border-radius: var(--radius-3);
+  background: var(--border-control);
+}
+.cm-scroll-mark {
+  min-height: 2px;
+  cursor: pointer;
+}
+.cm-changed-local.cm-scroll-mark {
+  background: var(--change-bar-local);
+}
+.cm-changed-branch.cm-scroll-mark {
+  background: var(--change-bar-branch);
+}
+.minimap {
+  position: relative;
+  width: 100px;
+  background: var(--bg-editor);
+}
+.cm-minimap {
+  width: 100%;
+
+  canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    pointer-events: none;
+  }
+  .cm-scroll-thumb {
+    right: 0;
+    width: 100%;
+    border-radius: 0;
+    background: color-mix(in srgb, var(--set-state) 20%, transparent);
+    outline: 1px solid var(--set-state);
+    outline-offset: -1px;
+  }
+  &:hover .cm-scroll-thumb {
+    background: color-mix(in srgb, var(--set-state) 30%, transparent);
+  }
+}
+.cm-editor:hover .cm-scroll-thumb {
+  background: var(--neutral-marker);
+}
+.cm-scroll-match {
+  position: absolute;
+  inset-inline: 0;
+  min-height: 2px;
+  background: var(--bg-search-match);
+  pointer-events: none;
+}
+/* No right padding: the views' width leaves 8px past the 80 columns, then xterm's 14px scrollbar and its marks, over
+   no text. Hidden overflow: the screen drawn down to the bottom (terminal.tsx) would scroll the panes. xterm's own
+   element is a `.terminal` too: the padding is the host's only. */
 .terminal {
   min-height: 0;
   overflow: hidden;
-  padding: 8px 0 8px 12px;
   background: var(--bg-editor);
+}
+.terminal:not(.xterm) {
+  padding: 8px 0 8px 12px;
 }
 .terminal .xterm .xterm-viewport {
   background: var(--bg-editor);
