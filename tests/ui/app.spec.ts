@@ -1540,6 +1540,91 @@ test("the search pane's keys: ↓ / ↑ select and preview, → / ← open and c
   await expect(page.locator(".cm-content")).toBeFocused();
 });
 
+for (const [view, width, over] of [
+  ["stacked", 1600, ".views"],
+  ["side by side", 1904, ".editing"],
+] as const) {
+  test(`${view}: search's results and bar cover the ${over} card, the other card and the terminal keep their place`, async ({
+    page,
+  }) => {
+    await launch(
+      page,
+      { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n", [`${alpha}/b.ts`]: "two\n" } },
+      { [`last-file:${alpha}`]: file },
+    );
+    await page.setViewportSize({ width, height: 1000 });
+    const box = async (selector: string) => (await page.locator(`.panes:not([inert]) ${selector}`).boundingBox())!;
+    const [views, editing] = [await box(".views"), await box(".editing")];
+    const resizes = () => calls(page, "resize_terminal");
+    await expect.poll(async () => (await resizes()).length).toBeGreaterThan(0);
+    const resized = await resizes();
+    await page.keyboard.press("Control+Alt+KeyF");
+    await expect(searchTree(page)).toBeVisible();
+    const [tree, bar] = [await box(".search-tree"), await box(".search-bar")];
+    const card = over === ".views" ? views : editing;
+    for (const inside of [tree, bar]) {
+      expect(inside.x).toBeGreaterThanOrEqual(card.x);
+      expect(inside.y).toBeGreaterThanOrEqual(card.y);
+      expect(inside.x + inside.width).toBeLessThanOrEqual(card.x + card.width);
+      expect(inside.y + inside.height).toBeLessThanOrEqual(card.y + card.height);
+    }
+    expect(await box(".views")).toEqual(views);
+    expect(await box(".editing")).toEqual(editing);
+    expect(await resizes()).toEqual(resized);
+    if (over === ".views") {
+      await searchRows(page).nth(2).click();
+      await expect(page.locator(".panes:not([inert]) .editing").getByRole("region", { name: "Preview" })).toContainText(
+        "two",
+      );
+    }
+    await page.keyboard.press("Escape");
+    await expect(searchTree(page)).toBeHidden();
+    await expect(page.locator(".cm-content")).toHaveText("one");
+    await expect(page.locator(".cm-content")).toBeFocused();
+  });
+}
+
+test("stacked: search uncovers the terminal while it has the keys (Ctrl+Enter), covering it again from the bar", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n" } },
+    { [`last-file:${alpha}`]: file, [`focused-shell:${alpha}`]: "t7" },
+  );
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  const searchCovers = () =>
+    page.evaluate(() => {
+      const { x, y, width, height } = document.querySelector(".panes:not([inert]) .views")!.getBoundingClientRect();
+      return !!document.elementFromPoint(x + width / 2, y + height / 2)?.closest(".search-results");
+    });
+  await page.keyboard.press("Control+Shift+KeyF");
+  await page.keyboard.type("one");
+  await expect(commandLine(page)).toHaveValue("call_rg one");
+  await expect.poll(searchCovers).toBe(true);
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await expect.poll(searchCovers).toBe(false);
+  await searchBar(page).click();
+  await expect.poll(searchCovers).toBe(true);
+});
+
+test("the tabs view keeps search over the editor: the terminal's card isn't shown", async ({ page }) => {
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "one\n" } },
+    { [`last-file:${alpha}`]: file, "split-view": '"tabs"' },
+  );
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.keyboard.press("Control+Alt+KeyF");
+  const [tree, editing] = await Promise.all([
+    searchTree(page).boundingBox(),
+    page.locator(".panes:not([inert]) .editing").boundingBox(),
+  ]);
+  expect(tree!.x).toBeGreaterThanOrEqual(editing!.x);
+  expect(tree!.x + tree!.width).toBeLessThanOrEqual(editing!.x + editing!.width);
+});
+
 test("Ctrl+F searches in the file: its matches listed and highlighted, the first after the caret selected; ↓ / ↑ step, Esc puts the caret back, Enter stays at the match", async ({
   page,
 }) => {
