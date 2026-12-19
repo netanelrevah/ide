@@ -6,6 +6,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { uriOf } from "../../src/editor/file-uri";
 import type { LanguageServerEvent, LanguageServerSettings } from "../../src/ipc/language-servers";
+import type { Note, NoteEdit } from "../../src/ipc/notes";
 import type { Project } from "../../src/ipc/projects";
 import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
 
@@ -20,7 +21,8 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     `languageServer`: the mocked server's stderr lines and its definition's place (a file and 0-based line, character);
     it answers initialize and publishes one error on every opened file's first word; `exitsFirst`: the first server
     started exits with 2 before it answers; `languageServerSettings`: "project:language" → what Rust holds for it
-    (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset). */
+    (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset); `notes`: a list's
+    name → its items, in every project. */
 export type Scenario = {
   languageServer?: {
     stderr?: string[];
@@ -42,6 +44,7 @@ export type Scenario = {
   listed?: Terminal[];
   notOnPath?: string[];
   updateFolder?: string;
+  notes?: Record<string, Note[]>;
 };
 export type Call = { cmd: string; args: Record<string, unknown> };
 declare global {
@@ -55,6 +58,10 @@ declare global {
     giveUpReconnecting: (id: string) => void;
     /** Shell `id` prints `text`. */
     printTerminal: (id: string, text: string) => void;
+    /** Shell `id`'s program reports itself (`app`, as Claude Code's "claude-code"), or none: it left. */
+    reportStatus: (id: string, app: string | null) => void;
+    /** An agent edits project `project`'s list `list`, as through the MCP server. */
+    agentEditsNotes: (project: string, list: string, edit: NoteEdit) => Note[];
   }
 }
 
@@ -75,14 +82,33 @@ const {
   languageServer = {},
   languageServerSettings = {},
   updateFolder,
+  notes = {},
 } = window.scenario;
 window.calls = [];
 window.emit = emit;
 let nextTerminal = 1;
+let nextNote = 1;
 const terminalEvents: Record<string, Channel<unknown>> = {};
 window.exitTerminal = (id) => terminalEvents[id]!.onmessage({ kind: "exit", code: 0 });
 window.giveUpReconnecting = (id) => terminalEvents[id]!.onmessage({ kind: "unreachable" });
 window.printTerminal = (id, text) => terminalEvents[id]!.onmessage([...new TextEncoder().encode(text)]);
+window.reportStatus = (id, app) =>
+  terminalEvents[id]!.onmessage({ kind: "status", status: app && { state: "idle", kind: null, app } });
+// As notes.rs, without its checks (notes_tests.rs): a change is heard by every window.
+function editNotes(project: string, list: string, edit: NoteEdit) {
+  notes[list] ??= [];
+  const items = notes[list];
+  const { operation, id, index, fields } = edit as NoteEdit & { id: string; index?: number; fields: Note };
+  const at = items.findIndex((item) => item.id === id);
+  if (operation !== "add" && at < 0) throw `no item "${id}": it may have been removed`;
+  if (operation === "add") items.splice(index ?? items.length, 0, { ...fields, id: `n${nextNote++}` });
+  if (operation === "update") Object.assign(items[at]!, fields);
+  if (operation === "move") items.splice(index!, 0, ...items.splice(at, 1));
+  if (operation === "remove") items.splice(at, 1);
+  emit("notes-changed", { project, list });
+  return [...items];
+}
+window.agentEditsNotes = editNotes;
 // As Rust: the file commands take only a project open in this window.
 const open = new Set(projects);
 function checkProject(root: string) {
@@ -201,6 +227,13 @@ mockIPC(
         return "pwsh.exe";
       case "programs_on_path":
         return args.names.filter((name: string) => !notOnPath.includes(name));
+      case "read_notes":
+        return notes[args.list] ?? [];
+      case "edit_notes":
+        return editNotes(args.project, args.list, args.edit);
+      case "forget_notes":
+        delete notes[args.list];
+        return;
       case "open_terminal": {
         const id = `t${nextTerminal++}`;
         terminalEvents[id] = (payload as { events: Channel<unknown> }).events;

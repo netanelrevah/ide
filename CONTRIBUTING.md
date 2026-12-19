@@ -65,9 +65,14 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       highlighting, git change bars and diff against the branch's base, search match marks) and its status line
                       (caret, the file's git state from Context, language, indentation, line ending) over the search bar;
                       language-servers.tsx: `@codemirror/lsp-client` per checkout and language, its keys (F12,
-                      Shift+F12, Alt+Shift+F) and status part; file-uri.ts: paths ↔ `file:///` URIs
+                      Shift+F12, Alt+Shift+F) and status part; file-uri.ts: paths ↔ `file:///` URIs;
+                      diagram.tsx: a mermaid file's Preview (mermaid loaded on first use). An agent's (MCP) highlights
+                      (lines, a diagram's elements, a tooltip above) stay until a click or a key there, or their timeout,
+                      then blink and go; its tour steps through them under a bar (editing-pane.tsx)
   utility/            Utility pane: one tab bar over Context's tabs, the shells and git outputs (utility.tsx;
-                      with the sidebar, the shown shell's header leads it); terminal.tsx: xterm.js
+                      with the sidebar, the shown shell's header leads it; its card: the shell's commands, newest
+                      last, pasted back on click, or its tasks while Claude runs there; snippets, copied on click;
+                      bookmarks, files or URLs); terminal.tsx: xterm.js
   git/                git.ts: git's machine output parsed (pure; git.test.ts runs in Node); git-output.tsx: git()
                       runs and logs a git operation (ipc/git.ts), Git outputs shows each run
   search/             The search bar under the editor (search.tsx) and its results' tree (tree.tsx): modes In file
@@ -99,6 +104,10 @@ src-tauri/            Rust shell
   src/files.rs        Reads, writes and lists project files; refuses paths outside the project
   src/watcher.rs      One recursive watch per project root (notify, 200 ms debounce): `git-changed` / `files-changed`
                       events; notify drops an overflow silently, so the webview also refreshes on focus
+  src/mcp_server.rs   The MCP server the shells' agents call (an endpoint per shell): project and notes tools answered
+                      here, editor tools (open, highlight, tour) relayed to the project's window
+  src/notes.rs        A project's notes in the app data folder (`projects/<hex>.json`): snippets, bookmarks and each
+                      Claude shell's tasks, edited item by item by id under the file's lock; `notes-changed` after each
   src/project.rs      Project detection: the kind (Tauri app, Rust crate, Go service or workspace, Python CLI) from the manifests
   tauri.conf.json     Window, CSP, bundle config
   capabilities/       Webview permissions
@@ -153,11 +162,13 @@ The updater checks every download against `plugins.updater.pubkey` (tauri.conf.j
 immutable releases setting stays off: the lanes overwrite their latest.json. A dev build (`npm run app`) never checks.
 
 To update the installed IDE from the working tree, without a push: set `folder = 'C:/ide-releases'` under `[updates]` in
-the user config, and run `npm run local-release` (signing key in the environment). It builds the checkout as
-`<package.json version>-canary.<unix time>.local` into that folder, with a latest.json naming the bundle by a file URL.
-With a folder set, the IDE reads it next to its lane, at the usual times or the tray's "Check for updates", and takes
-the newer: both carry their build time, so the later of a local build and a canary wins. An IDE older than the folder
-setting needs the first one installed by hand: the folder's `ide-setup.exe`.
+the user config, and run `npm run local-release`. It signs with `TAURI_SIGNING_PRIVATE_KEY` (the key or its path),
+else `~/.tauri/ide.key`, and builds the checkout as `<package.json version>-canary.<unix time>.local` into that folder,
+with a latest.json naming the bundle by a file URL. The folder has no default: its latest.json's version isn't signed,
+so a folder every IDE read could hold back its updates. With a folder set, the IDE reads it next to its lane, at the
+usual times or the tray's "Check for updates", and takes the newer: both carry their build time, so the later of a
+local build and a canary wins. An IDE older than the folder setting needs the first one installed by hand: the
+folder's `ide-setup.exe`.
 
 ## Config
 

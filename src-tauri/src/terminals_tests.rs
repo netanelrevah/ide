@@ -31,6 +31,7 @@ fn a_shell_belongs_to_the_window_showing_it_until_its_project_detaches_then_kill
                 project,
                 other,
                 other,
+                "k1",
                 None,
                 json!({"IDE_MCP_URL": "x"}),
                 80,
@@ -43,6 +44,7 @@ fn a_shell_belongs_to_the_window_showing_it_until_its_project_detaches_then_kill
         let in_other = [ProjectTerminal {
             id: id.clone(),
             checkout: other.into(),
+            key: Some("k1".into()),
         }];
         assert_eq!(terminals.of_project(project, "w1").await.unwrap(), in_other);
         assert!(terminals.of_project(project, "w2").await.unwrap().is_empty());
@@ -81,7 +83,7 @@ fn a_core_restart_reattaches_the_shown_shell_without_an_exit() {
             Ok(())
         });
         let id = terminals
-            .open(project, project, project, None, json!({}), 80, 24, "w1", events)
+            .open(project, project, project, "k1", None, json!({}), 80, 24, "w1", events)
             .await
             .unwrap();
         let before = terminals.current().unwrap();

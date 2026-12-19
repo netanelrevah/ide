@@ -1,6 +1,7 @@
 /* The project window on the Vite dev server, the Rust side mocked (mock-tauri.ts). */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { resolve } from "node:path";
+import type { Note } from "../../src/ipc/notes.ts";
 import type { Scenario } from "./mock-tauri.ts";
 
 const mock = `/@fs/${resolve(import.meta.dirname, "mock-tauri.ts").replaceAll("\\", "/")}`;
@@ -94,6 +95,21 @@ test("past 2012 px the minimap is a card of 100 px beside the editor's, which ke
   expect(map.x).toBeGreaterThan(card.x + card.width);
 });
 
+test("past 2012 px the minimap's card stands from the start with no file, so the first file doesn't move the editor", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2100, height: 1080 });
+  await launch(page, { projects: [alpha], files: { [file]: "one\n" } });
+  const [editing, minimap] = [page.locator(".editing"), page.getByRole("region", { name: "Minimap" })];
+  await expect(searchRows(page)).toHaveText(["▸src"]);
+  await expect(minimap).toBeVisible();
+  const before = await editing.boundingBox();
+  await searchRows(page).first().click();
+  await searchRows(page).nth(1).dblclick();
+  await expect(minimap.locator(".cm-minimap canvas")).toBeVisible();
+  expect(await editing.boundingBox()).toEqual(before);
+});
+
 test("the minimap draws a file with nothing to scroll too", async ({ page }) => {
   await page.setViewportSize({ width: 2100, height: 1080 });
   await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(10) } }, { [`last-file:${alpha}`]: file });
@@ -184,7 +200,7 @@ test("a shell whose core stayed unreachable shows Reconnect, which asks Rust to 
   await expect(utility.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
 });
 
-test("a shell's marked commands list beside it, newest first, and again after a reload; ↻ runs one again, Ctrl+↑ scrolls to it", async ({
+test("a shell's marked commands list beside it, newest last, and again after a reload; ⎘ pastes one, Ctrl+↑ scrolls to it", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 2400, height: 1080 });
@@ -203,15 +219,117 @@ test("a shell's marked commands list beside it, newest first, and again after a 
       [line, output, prompt.replace(";D;0", `;D;${exit}`)],
     );
   const rows = commands.getByRole("listitem");
-  await expect(rows).toHaveText([/^✓git status\s*my app/, /^✗ 1npm test\s*my app/]);
-  await rows.first().hover();
-  await rows.first().getByRole("button", { name: "Run git status again" }).click();
-  await expect.poll(() => calls(page, "write_terminal")).toContainEqual({ id: "t7", data: "git status\r" });
+  await expect(rows).toHaveText([/^✗ 1npm test\s*my app/, /^✓git status\s*my app/]);
+  await rows.last().hover();
+  await rows.last().getByRole("button", { name: "Paste git status to the shell" }).click();
+  await expect.poll(() => calls(page, "write_terminal")).toContainEqual({ id: "t7", data: "git status" });
   await page.evaluate(() => window.printTerminal("t7", "\r\nout".repeat(80)));
   await page.locator(".xterm-helper-textarea").press("Control+ArrowUp");
   await expect(utility.locator(".xterm-rows > div").first()).toHaveText(/^PS> git status/);
   await page.reload();
-  await expect(rows).toHaveText([/^✓git status\s*my app/, /^✗ 1npm test\s*my app/]);
+  await expect(rows).toHaveText([/^✗ 1npm test\s*my app/, /^✓git status\s*my app/]);
+});
+
+test("the commands card stacks commands over snippets over bookmarks; a drag on a line sizes the section over it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  const utility = page.locator(".panes:not([inert])");
+  const sections = utility.locator(".notes > section");
+  await expect(sections.locator(".pane-header")).toHaveText(["Commands", "Snippets+", "Bookmarks+"]);
+  await utility
+    .locator(".notes-split")
+    .first()
+    .dragTo(sections.first(), { targetPosition: { x: 10, y: 120 } });
+  await expect.poll(async () => Math.round((await sections.first().boundingBox())!.height)).toBe(120);
+});
+
+test("snippets copy on a click; the user adds, edits and removes one, and sees the agent's", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await launch(page, {
+    projects: [alpha],
+    terminals: { [alpha]: ["t7"] },
+    notes: { snippets: [{ id: "s1", text: "npm run local-release", title: "release" }] },
+  });
+  const snippets = page.locator(".panes:not([inert])").getByRole("region", { name: "Snippets" });
+  await snippets.getByRole("button", { name: "release" }).click();
+  await expect(snippets.getByText("Copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("npm run local-release");
+  await snippets.getByRole("button", { name: "Add to Snippets" }).click();
+  await snippets.getByRole("textbox", { name: "text" }).fill("git status");
+  await snippets.getByRole("textbox", { name: "text" }).press("Control+Enter");
+  await expect(snippets.getByRole("listitem")).toHaveText([/release/, /git status/]);
+  await snippets.getByRole("listitem").last().hover();
+  await snippets.getByRole("button", { name: "Edit git status" }).click();
+  await snippets.getByRole("textbox", { name: "title" }).fill("status");
+  await snippets.getByRole("button", { name: "Save" }).click();
+  await expect(snippets.getByRole("listitem")).toHaveText([/release/, /status/]);
+  await snippets.getByRole("listitem").first().hover();
+  await snippets.getByRole("button", { name: "Remove release" }).click();
+  await expect(snippets.getByRole("listitem")).toHaveText([/status/]);
+  await page.evaluate(
+    (alpha) => window.agentEditsNotes(alpha, "snippets", { operation: "add", fields: { text: "cargo test" } }),
+    alpha,
+  );
+  await expect(snippets.getByRole("listitem")).toHaveText([/status/, /cargo test/]);
+});
+
+test("a bookmark opens its file at its line in the editor, or its URL in the browser", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  const bookmarks: Note[] = [
+    { id: "b1", target: "src/a.ts:2", title: "a" },
+    { id: "b2", target: "https://example.com/docs" },
+  ];
+  await launch(page, {
+    projects: [alpha],
+    terminals: { [alpha]: ["t7"] },
+    files: { [`${alpha}/src/a.ts`]: "one\ntwo\n" },
+    notes: { bookmarks },
+  });
+  const list = page.locator(".panes:not([inert])").getByRole("region", { name: "Bookmarks" });
+  await list.getByRole("button", { name: "a", exact: true }).click();
+  await expect
+    .poll(() => calls(page, "read_file"))
+    .toContainEqual(expect.objectContaining({ path: `${alpha}/src/a.ts` }));
+  await expect(page.locator(".cm-activeLine")).toHaveText("two");
+  await list.getByRole("button", { name: "https://example.com/docs" }).click();
+  await expect.poll(() => calls(page, "open_url")).toEqual([{ url: "https://example.com/docs" }]);
+});
+
+test("a shell running Claude shows its tasks in the commands' place; a glyph steps a task; the tasks go with the shell", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, {
+    projects: [alpha],
+    terminals: { [alpha]: [{ id: "t7", checkout: alpha, key: "k7" }] },
+    notes: { "tasks/k7": [{ id: "x1", text: "write tests", state: "in_progress" }] },
+  });
+  const utility = page.locator(".panes:not([inert])");
+  await expect(utility.getByRole("region", { name: "Commands" })).toBeVisible();
+  await page.evaluate(() => window.reportStatus("t7", "claude-code"));
+  const tasks = utility.getByRole("region", { name: "Tasks" });
+  await expect(tasks.getByRole("listitem")).toHaveText(["◐write tests✎×"]);
+  await tasks.getByRole("button", { name: "write tests: in progress" }).click();
+  await expect(tasks.getByRole("button", { name: "write tests: done" })).toHaveText("●");
+  await page.evaluate(() => window.reportStatus("t7", null));
+  await expect(utility.getByRole("region", { name: "Commands" })).toBeVisible();
+  await page.evaluate(() => window.exitTerminal("t7"));
+  await expect.poll(() => calls(page, "forget_notes")).toEqual([{ project: alpha, list: "tasks/k7" }]);
+});
+
+test("each new shell gets its own key for its agent's endpoint", async ({ page }) => {
+  await launch(page, { projects: [alpha] });
+  const utility = page.locator(".panes:not([inert])");
+  await utility.getByText("Click to open Terminal").click();
+  await utility.locator(".sidebar-project-row", { hasText: "alpha" }).hover();
+  await utility.getByRole("button", { name: "New shell" }).click();
+  await expect.poll(() => calls(page, "open_terminal")).toHaveLength(2);
+  const [first, second] = (await calls(page, "open_terminal")).map((args) => args.shellKey);
+  expect(first).toMatch(/^[0-9a-f-]{36}$/);
+  expect(second).not.toBe(first);
 });
 
 test("the scrollbar and its marks stand 8 px past the 80th column, at the card's edge", async ({ page }) => {
@@ -2031,6 +2149,186 @@ test("an agent's open_file opens a checkout-relative path at its line and column
   await expect
     .poll(async () => (await calls(page, "answer_mcp")).at(-1))
     .toEqual({ id: 3, result: null, error: `${alpha}/src/gone.ts: no such file` });
+});
+
+test("an agent's highlight_lines opens the file, its lines marked with the tooltip above them; a click in the editor blinks them, then they go", async ({
+  page,
+}) => {
+  const other = `${alpha}/src/other.ts`;
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "main\n", [other]: "one\ntwo\nthree\nfour\n" } },
+    { [`last-file:${alpha}`]: file },
+  );
+  const tooltip = "Where the count starts";
+  await askEditor(page, 1, alpha, "highlight_lines", { path: "src/other.ts", start_line: 2, end_line: 3, tooltip });
+  await expect.poll(() => calls(page, "answer_mcp")).toEqual([{ id: 1, result: { path: other }, error: null }]);
+  const highlighted = page.locator(".cm-agent-highlight");
+  const note = page.locator(".editor").getByRole("note");
+  await expect(highlighted).toHaveText(["two", "three"]);
+  await expect(note).toHaveText(tooltip);
+  expect((await note.boundingBox())!.y).toBeLessThan((await highlighted.first().boundingBox())!.y);
+  await page.locator(".cm-content").click();
+  await expect(page.locator(".cm-agent-leaving")).toHaveCount(3);
+  await expect(highlighted).toHaveCount(0);
+  await expect(note).toHaveCount(0);
+});
+
+test("a highlight on the shown file goes when its timeout passes, after blinking; a new one takes its place", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await launch(page, { projects: [alpha], files: { [file]: "one\ntwo\nthree\n" } }, { [`last-file:${alpha}`]: file });
+  await expect(page.locator(".cm-content")).toHaveText("onetwothree");
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const highlighted = page.locator(".cm-agent-highlight");
+  await askEditor(page, 1, alpha, "highlight_lines", { path: file, start_line: 1, timeout_seconds: 5 });
+  await expect(highlighted).toHaveText(["one"]);
+  await askEditor(page, 2, alpha, "highlight_lines", { path: file, start_line: 3, timeout_seconds: 5 });
+  await expect(highlighted).toHaveText(["three"]);
+  await page.clock.runFor(4_900);
+  await expect(page.locator(".cm-agent-leaving")).toHaveCount(0);
+  await page.clock.runFor(100);
+  await expect(page.locator(".cm-agent-leaving")).toHaveText(["three"]);
+  await page.clock.runFor(800);
+  await expect(highlighted).toHaveCount(0);
+});
+
+test("an agent's tour shows its stops in turn, with a bar to pause, step and end it; a click in the editor pauses it (the focus an opened file's editor takes doesn't), Esc and stop_tour end it", async ({
+  page,
+}) => {
+  const other = `${alpha}/src/other.ts`;
+  await page.clock.install();
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "main\n", [other]: "one\ntwo\nthree\n" } },
+    { [`last-file:${alpha}`]: file },
+  );
+  await expect(page.locator(".cm-content")).toHaveText("main");
+  await page.clock.pauseAt(Date.now() + 60_000);
+  // Preact runs effects after a frame, which the paused clock holds.
+  const frames = () => page.clock.runFor(100);
+  const stops = [
+    { path: file, tooltip: "Where it starts" },
+    { path: "src/other.ts", start_line: 2, end_line: 3 },
+    { path: other, start_line: 1 },
+  ];
+  await askEditor(page, 1, alpha, "start_tour", { stops, seconds: 10 });
+  await expect
+    .poll(() => calls(page, "answer_mcp"))
+    .toEqual([{ id: 1, result: { paths: [file, other, other] }, error: null }]);
+  const tour = page.getByRole("toolbar", { name: "Tour" });
+  const highlighted = page.locator(".cm-agent-highlight");
+  await expect(tour).toContainText("1 / 3");
+  await frames();
+  await expect(highlighted).toHaveText(["main"]);
+  await expect(page.locator(".editor").getByRole("note")).toHaveText("Where it starts");
+  await expect(tour.getByRole("button", { name: "Previous stop" })).toBeDisabled();
+  await page.clock.runFor(10_000);
+  await expect(tour).toContainText("2 / 3");
+  await frames();
+  await expect(highlighted).toHaveText(["two", "three"]);
+  await page.locator(".cm-content").click();
+  await expect(tour.getByRole("button", { name: "Play" })).toBeVisible();
+  await page.clock.runFor(800);
+  await expect(highlighted).toHaveCount(0);
+  await page.clock.runFor(20_000);
+  await expect(tour).toContainText("2 / 3");
+  await tour.getByRole("button", { name: "Previous stop" }).click();
+  await expect(tour).toContainText("1 / 3");
+  await frames();
+  await expect(highlighted).toHaveText(["main"]);
+  await page.clock.runFor(20_000);
+  await expect(tour).toContainText("1 / 3");
+  await tour.getByRole("button", { name: "Play" }).click();
+  await frames();
+  await page.clock.runFor(10_000);
+  await expect(tour).toContainText("2 / 3");
+  await frames();
+  await page.clock.runFor(10_000);
+  await expect(tour).toContainText("3 / 3");
+  await frames();
+  await expect(highlighted).toHaveText(["one"]);
+  await expect(tour.getByRole("button", { name: "Next stop" })).toBeDisabled();
+  await page.clock.runFor(10_000);
+  await expect(tour).toHaveCount(0);
+  await expect(page.locator(".cm-agent-leaving")).toHaveText(["one"]);
+  await page.clock.runFor(800);
+  await expect(highlighted).toHaveCount(0);
+  await askEditor(page, 2, alpha, "start_tour", { stops, seconds: 10 });
+  await expect(tour).toContainText("1 / 3");
+  await frames();
+  await page.keyboard.press("Escape");
+  await expect(tour).toHaveCount(0);
+  await askEditor(page, 3, alpha, "start_tour", { stops, seconds: 10 });
+  await expect(tour).toContainText("1 / 3");
+  await askEditor(page, 4, alpha, "stop_tour", {});
+  await expect(tour).toHaveCount(0);
+  await askEditor(page, 5, alpha, "start_tour", { stops: [{ path: file, elements: ["A"] }], seconds: 10 });
+  await expect
+    .poll(async () => (await calls(page, "answer_mcp")).at(-1))
+    .toEqual({ id: 5, result: null, error: `${file}: not a mermaid file (.mmd, .mermaid)` });
+  await expect(tour).toHaveCount(0);
+});
+
+const diagramFile = `${alpha}/docs/flow.mmd`;
+
+test("a mermaid file's Preview (an agent's open_file can set it) shows its diagram in the editor's place, drawn again with the file's edits; one mermaid can't draw shows its error", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], files: { [diagramFile]: "flowchart LR\n  A[Start] --> B[End]\n" } },
+    { [`last-file:${alpha}`]: diagramFile },
+  );
+  const preview = page.getByRole("button", { name: "Preview" });
+  const diagram = page.getByLabel("Diagram");
+  await expect(preview).toHaveAttribute("aria-pressed", "false");
+  await askEditor(page, 1, alpha, "open_file", { path: "docs/flow.mmd", preview: true });
+  await expect(preview).toHaveAttribute("aria-pressed", "true");
+  const labels = diagram.locator(".nodeLabel");
+  await expect(labels).toHaveText(["Start", "End"]);
+  await expect(page.locator(".editing .cm-editor")).toBeHidden();
+  await preview.click();
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("  B --> C[Again]");
+  await preview.click();
+  await expect(labels).toHaveText(["Start", "End", "Again"]);
+  await preview.click();
+  await page.locator(".cm-content").focus();
+  await page.keyboard.type(" -->");
+  await preview.click();
+  await expect(diagram.locator(".problem")).toBeVisible();
+});
+
+test("an agent's highlight_diagram opens the file's preview, its elements outlined with the tooltip above; a click in the diagram blinks them, then they go; a file not mermaid's is its error", async ({
+  page,
+}) => {
+  await launch(
+    page,
+    { projects: [alpha], files: { [file]: "main\n", [diagramFile]: "flowchart TD\n  A[Start] --> B[End]\n" } },
+    { [`last-file:${alpha}`]: file },
+  );
+  const tooltip = "Where it ends";
+  await askEditor(page, 1, alpha, "highlight_diagram", { path: "docs/flow.mmd", elements: ["B", "L_A_B_0"], tooltip });
+  await expect.poll(() => calls(page, "answer_mcp")).toEqual([{ id: 1, result: { path: diagramFile }, error: null }]);
+  const diagram = page.getByLabel("Diagram");
+  const highlighted = diagram.locator(".diagram-highlight");
+  await expect(highlighted).toHaveCount(2);
+  await expect(highlighted.first()).toHaveAttribute("data-id", "L_A_B_0");
+  await expect(highlighted.last()).toContainText("End");
+  const note = diagram.getByRole("note");
+  await expect(note).toHaveText(tooltip);
+  expect((await note.boundingBox())!.y).toBeLessThan((await highlighted.last().boundingBox())!.y);
+  await diagram.click();
+  await expect(diagram).toHaveClass(/diagram-leaving/);
+  await expect(highlighted).toHaveCount(0);
+  await expect(note).toHaveCount(0);
+  await askEditor(page, 2, alpha, "highlight_diagram", { path: file, elements: ["A"] });
+  await expect
+    .poll(async () => (await calls(page, "answer_mcp")).at(-1))
+    .toEqual({ id: 2, result: null, error: `${file}: not a mermaid file (.mmd, .mermaid)` });
 });
 
 const pythonFile = `${alpha}/src/main.py`;

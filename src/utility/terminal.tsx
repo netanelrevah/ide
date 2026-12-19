@@ -126,8 +126,8 @@ export function openXterm(host: HTMLElement) {
 
 /** A command the shell ran: its line, folder, exit code and milliseconds. */
 type Ran = { text: string; folder: string; exit: number; took?: number };
-/** `jump` scrolls to it (none for one from before a reload: its line is gone), `rerun` types it again with Enter. */
-export type Command = Ran & { jump?: () => void; rerun: () => void };
+/** `jump` scrolls to it (none for one from before a reload: its line is gone), `paste` puts it at the prompt. */
+export type Command = Ran & { jump?: () => void; paste: () => void };
 
 const savedCommandsKey = (shell: string) => `commands:${shell}`;
 const commandsKept = 200;
@@ -145,7 +145,7 @@ function recordCommands(term: XTerm, host: HTMLElement, shell: Promise<string>, 
   const command = (ran: Ran, marker?: IMarker): Command => ({
     ...ran,
     jump: marker && (() => !marker.isDisposed && term.scrollToLine(marker.line)),
-    rerun: () => term.input(`${ran.text}\r`),
+    paste: () => term.paste(ran.text),
   });
   const show = () => {
     commands.splice(0, commands.length - commandsKept);
@@ -215,7 +215,9 @@ type TerminalProps = {
   /** A folder inside `checkout` a new shell starts in. */
   startIn?: string;
   attach?: string;
-  onId?: (id: string) => void;
+  /** The attached shell's key (none from before keys); a new shell gets a new one. */
+  shellKey?: string;
+  onId?: (id: string, shellKey?: string) => void;
   onStatus?: (status: ProgramStatus | null) => void;
   onTitle?: (title: string) => void;
   onCommands?: (commands: Command[]) => void;
@@ -225,7 +227,7 @@ type TerminalProps = {
 };
 
 /* `attach`: a live shell's id (from before a webview reload) to show again, its scrollback first; a new shell when
-   it is gone or missing. `onId` hears the shell's id, `onStatus` its program's status (none once it exits), `onTitle`
+   it is gone or missing. `onId` hears the shell's id and key, `onStatus` its program's status (none once it exits), `onTitle`
    the title its program set (herdr-core repaints it on attach). `focusOnOpen`: one the user opened takes the keys; a
    reattached one leaves them where they are. */
 export function Terminal({
@@ -233,6 +235,7 @@ export function Terminal({
   checkout,
   startIn,
   attach,
+  shellKey,
   onId,
   onStatus,
   onTitle,
@@ -255,7 +258,11 @@ export function Terminal({
       id.then(forgetCommands);
       onExit?.();
     };
-    const open = () => open_terminal(cwd, checkout, startIn ?? null, term.cols, term.rows, print);
+    let key = shellKey;
+    const open = () => {
+      key = crypto.randomUUID();
+      return open_terminal(cwd, checkout, startIn ?? null, key, term.cols, term.rows, print);
+    };
     // Out of layout xterm keeps its 24 rows: a shell attached at them, then grown, would leave its screen in scrollback.
     const laidOut = new Promise<void>((resolve) => {
       const waiting = new ResizeObserver(() => {
@@ -272,7 +279,10 @@ export function Terminal({
         : attach_terminal(attach, term.cols, term.rows, print).then(() => attach, open);
     });
     if (onCommands) recordCommands(term, host.current!, id, onCommands);
-    id.then(onId, (e) => term.write(String(e)));
+    id.then(
+      (i) => onId?.(i, key),
+      (e) => term.write(String(e)),
+    );
     // xterm answers ConPTY's startup cursor query before the id is back, so input waits on it.
     term.onData((data) => id.then((i) => write_terminal(i, data)));
     term.onResize(({ cols, rows }) => id.then((i) => resize_terminal(i, cols, rows)));

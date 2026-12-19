@@ -18,8 +18,19 @@ fn echo_alpha() -> Arc<Relay> {
     })
 }
 
+/// Notes in a fresh folder named `name`.
+fn fresh_notes(name: &str) -> Arc<Notes> {
+    let folder = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    Arc::new(Notes::new(folder, |_, _| {}))
+}
+
 /// The raw HTTP response to one request with `headers` and `body`, to a server answering with token "secret".
 fn send(path: &str, headers: &str, body: &str) -> String {
+    send_with(fresh_notes("ide-mcp-notes"), path, headers, body)
+}
+
+fn send_with(notes: Arc<Notes>, path: &str, headers: &str, body: &str) -> String {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -27,7 +38,12 @@ fn send(path: &str, headers: &str, body: &str) -> String {
         .block_on(async {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
-            tokio::spawn(serve(listener, "secret".into(), echo_alpha()));
+            let server = Server {
+                token: "secret".into(),
+                relay: echo_alpha(),
+                notes,
+            };
+            tokio::spawn(serve(listener, Arc::new(server)));
             let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
             let request = format!(
                 "POST {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n{body}",
@@ -41,11 +57,69 @@ fn send(path: &str, headers: &str, body: &str) -> String {
 }
 
 fn endpoint(project: &str) -> String {
-    let url = Token("secret".into()).shell_environment(project)["IDE_MCP_URL"]
+    let url = Token("secret".into()).shell_environment(project, "k-1")["IDE_MCP_URL"]
         .as_str()
         .unwrap()
         .to_owned();
     url.split_once(&PORT.to_string()).unwrap().1.to_owned()
+}
+
+#[test]
+fn an_endpoint_names_its_project_and_its_shell_when_it_has_one() {
+    let project = "C:/work/alpha".to_owned();
+    let path = endpoint(&project);
+    let shell = Some("k-1".to_owned());
+    assert_eq!(
+        read_endpoint(&path),
+        Some(Endpoint {
+            project: project.clone(),
+            shell
+        })
+    );
+    let without_shell = path.replace("/shells/k-1", "");
+    assert_eq!(read_endpoint(&without_shell), Some(Endpoint { project, shell: None }));
+    assert_eq!(read_endpoint(&path.replace("k-1", "k/../1")), None);
+}
+
+/// The text of a tool call's answer, and whether it is an error.
+fn call_tool(notes: &Arc<Notes>, path: &str, name: &str, arguments: Value) -> (Value, bool) {
+    let call =
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
+    let response = send_with(notes.clone(), path, AUTHORIZED, &call.to_string());
+    let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let text = body["result"]["content"][0]["text"].as_str().unwrap();
+    (
+        serde_json::from_str(text).unwrap_or(text.into()),
+        body["result"]["isError"] == true,
+    )
+}
+
+#[test]
+fn an_agent_edits_the_projects_snippets_and_its_shells_tasks_item_by_item() {
+    let notes = fresh_notes("ide-mcp-notes-edits");
+    let path = project_path();
+    let (added, _) = call_tool(&notes, &path, "add_snippet", json!({"text": "cargo test"}));
+    let id = added[0]["id"].clone();
+    call_tool(&notes, &path, "update_snippet", json!({"id": id, "title": "tests"}));
+    let (listed, _) = call_tool(&notes, &path, "list_snippets", json!({}));
+    assert_eq!(listed, json!([{"id": id, "text": "cargo test", "title": "tests"}]));
+    let (gone, failed) = call_tool(&notes, &path, "remove_bookmark", json!({"id": "gone"}));
+    assert!(failed && gone.as_str().unwrap().contains("no item"), "{gone}");
+    call_tool(
+        &notes,
+        &path,
+        "add_task",
+        json!({"text": "read", "state": "in_progress"}),
+    );
+    assert_eq!(
+        notes.read("C:/work/alpha", "tasks/k-1").unwrap()[0]["state"],
+        "in_progress"
+    );
+    let (no_shell, failed) = call_tool(&notes, &path.replace("/shells/k-1", ""), "list_tasks", json!({}));
+    assert!(
+        failed && no_shell.as_str().unwrap().contains("open a new shell"),
+        "{no_shell}"
+    );
 }
 
 fn project_path() -> String {

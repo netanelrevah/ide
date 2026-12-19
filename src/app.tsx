@@ -281,8 +281,9 @@ function Project({ cwd, root, current, minimap, configFileRequest, onShowing, pr
         </Header>
         <div class="editor" />
       </section>
-      {/* The editor's minimap, beside it when the window has room; the editor puts it here (editor.tsx). */}
-      <section class="minimap" aria-label="Minimap" hidden />
+      {/* The editor's minimap, beside it when the window has room, empty with no file so the first doesn't move the
+          editor; the editor puts it here (editor.tsx). */}
+      <section class="minimap" aria-label="Minimap" hidden={!minimap} />
       <section class="utility" aria-label="Utility pane">
         <Utility
           cwd={cwd}
@@ -293,7 +294,7 @@ function Project({ cwd, root, current, minimap, configFileRequest, onShowing, pr
           setGit={utility.setGit}
           look={utility.look}
           setLook={utility.setLook}
-          onLock={file.open}
+          onOpen={file.open}
           projects={projects}
           onStatus={onStatus}
           newShell={newShell}

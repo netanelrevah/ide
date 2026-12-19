@@ -4,6 +4,7 @@ mod files;
 mod git;
 mod language_servers;
 mod mcp;
+mod notes;
 mod projects;
 mod runner;
 mod search;
@@ -87,6 +88,10 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         mcp::agent_registered,
         mcp::answer_mcp,
         mcp::register_agent,
+        notes::read_notes,
+        notes::edit_notes,
+        notes::forget_notes,
+        notes::open_url,
         updater::pending_update,
         updater::install_update,
         updater::check_for_updates,
