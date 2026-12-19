@@ -158,6 +158,13 @@ fn an_editor_tool_goes_to_the_window_holding_the_project_and_fails_when_none_doe
 }
 
 #[test]
+fn initialize_tells_the_agent_when_to_use_the_tools() {
+    let initialize = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+    let answer = send(&project_path(), AUTHORIZED, initialize);
+    assert!(answer.contains(r#""instructions":"The IDE the user runs"#), "{answer}");
+}
+
+#[test]
 fn a_notification_is_accepted_and_an_unknown_method_is_an_error() {
     let notification = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
     assert!(send(&project_path(), AUTHORIZED, notification).starts_with("HTTP/1.1 202"));

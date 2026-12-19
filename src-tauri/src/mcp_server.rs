@@ -363,6 +363,19 @@ fn call_notes(notes: &Notes, endpoint: &Endpoint, name: &str, arguments: &Value)
     )
 }
 
+/// What `initialize` tells the agent about using the tools at all; each tool's own description says how.
+const INSTRUCTIONS: &str = "The IDE the user runs this shell in, beside you. Use it to show, not to tell:
+- To point the user at code, highlight its lines (`highlight_lines`, a short tooltip saying why) rather than quoting \
+it; to walk them through several places, `start_tour`. Open a file (`open_file`) when they should work in it.
+- For a flow or a structure, write a mermaid file (.mmd) and show it with `open_file` and `preview: true`; point at \
+its parts with `highlight_diagram`.
+- Keep this shell's task list (`list_tasks`, `add_task`, `update_task`, …) as your plan for multi-step work: add the \
+steps, mark each in progress and done as you go. Read it before you change it, and change one task at a time; the \
+user edits it too.
+- Snippets and bookmarks belong to the project and the user: add one when it'll be wanted again (a command, a file \
+and line, a URL), not for this task alone.
+- `get_open_file` says what the user is looking at and their unsaved edits: read it when they say \"this\" or \"here\".";
+
 fn list_tools() -> Value {
     let line = json!({"type": "integer", "minimum": 1});
     let tooltip = json!({"type": "string", "description": "What it is, or why it matters."});
@@ -480,6 +493,7 @@ async fn call(
             "protocolVersion": params["protocolVersion"],
             "capabilities": {"tools": {}},
             "serverInfo": {"name": AGENT_SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
+            "instructions": INSTRUCTIONS,
         })),
         (Some("ping"), _) => Ok(json!({})),
         (Some("tools/list"), None) => Ok(json!({"tools": []})),

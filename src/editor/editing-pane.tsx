@@ -231,9 +231,12 @@ export function EditingPane({
   const restoring = useRef(restore);
   useEffect(() => {
     if (file) restoring.current = undefined;
-    // Another file's diagram highlight is over: coming back to its file doesn't show it again.
-    setDiagramHighlight((shown) => (shown && file && shows(shown.path) ? shown : undefined));
   }, [file]);
+  // Another file's diagram highlight is over: coming back to its file doesn't show it again. By the asked path, not
+  // the read file: the read of the file before may land after the highlight came.
+  useEffect(() => {
+    setDiagramHighlight((shown) => (shown && path && slashed(path) === slashed(shown.path) ? shown : undefined));
+  }, [path]);
   useEffect(() => {
     if (!path) return setFile(undefined);
     // A slower read of the file before (its language loading) doesn't replace this one.
