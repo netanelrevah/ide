@@ -28,22 +28,25 @@ export type TerminalMessage =
   | { kind: "unreachable" }
   | Extract<Event, { kind: "exit" }>;
 /** Runs the user's shell in herdr-core, in `checkout`: project `cwd`'s folder or one of its worktrees, starting in
-    `startIn` (a folder inside it) when given; resolves to its id (`t7`). */
+    `startIn` (a folder inside it) when given; resolves to its id (`t7`). `shellKey` names it to its agent's MCP
+    endpoint, its tasks kept under it. */
 export const open_terminal = (
   cwd: string,
   checkout: string,
   startIn: string | null,
+  shellKey: string,
   cols: number,
   rows: number,
   onMessage: (m: TerminalMessage) => void,
-) => invoke<string>("open_terminal", { cwd, checkout, startIn, cols, rows, events: new Channel(onMessage) });
+) => invoke<string>("open_terminal", { cwd, checkout, startIn, shellKey, cols, rows, events: new Channel(onMessage) });
 /** A live terminal's output at this size, from here on: its scrollback first. Rejects once it exited. */
 export const attach_terminal = (id: string, cols: number, rows: number, onMessage: (m: TerminalMessage) => void) =>
   invoke<void>("attach_terminal", { id, cols, rows, events: new Channel(onMessage) });
 /** After an `unreachable` message: tries to reach herdr-core again, the tabs reattach once it does. */
 export const reconnect_terminals = () => invoke<void>("reconnect_terminals");
-/** Mirrors `terminals::ProjectTerminal`: a shell to reattach and the checkout it runs in. */
-export type ProjectTerminal = { id: string; checkout: string };
+/** Mirrors `terminals::ProjectTerminal`: a shell to reattach, the checkout it runs in and its key (none on shells from
+    before keys). */
+export type ProjectTerminal = { id: string; checkout: string; key?: string | null };
 /** The project's live shells to reattach, in start order. */
 export const project_terminals = (cwd: string) => invoke<ProjectTerminal[]>("project_terminals", { cwd });
 /** Mirrors `terminals::Listed`: `window` is the label showing it (null: detached), `started` in Unix milliseconds. */

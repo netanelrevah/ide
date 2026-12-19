@@ -1,5 +1,7 @@
 // The MCP server agents in the IDE's shells call (streamable HTTP, request/response only): one listener, one endpoint
-// per project, `/projects/<the project's path in hex>/mcp`. Shells find it in `IDE_MCP_URL` / `IDE_MCP_TOKEN`.
+// per shell, `/projects/<the project's path in hex>/shells/<the shell's key>/mcp` (shells from before keys have the
+// project's, without `/shells/<key>`). Shells find it in `IDE_MCP_URL` / `IDE_MCP_TOKEN`.
+use crate::notes::{Edit, Item, Notes};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
@@ -80,11 +82,21 @@ impl Token {
         Ok(Self(token.into()))
     }
 
-    /// What a shell of `project` gets in its environment.
-    pub fn shell_environment(&self, project: &str) -> Value {
-        let url = format!("http://127.0.0.1:{PORT}/projects/{}/mcp", hex(project.as_bytes()));
+    /// What a shell of `project` gets in its environment; `shell` its key, which its tasks are kept under.
+    pub fn shell_environment(&self, project: &str, shell: &str) -> Value {
+        let url = format!(
+            "http://127.0.0.1:{PORT}/projects/{}/shells/{shell}/mcp",
+            hex(project.as_bytes())
+        );
         json!({"IDE_MCP_URL": url, "IDE_MCP_TOKEN": &*self.0})
     }
+}
+
+/// A shell's key, as the webview makes it (a UUID): a list's name and a URL's part, so nothing else.
+pub fn check_shell_key(key: &str) -> Result<(), String> {
+    (!key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then_some(())
+        .ok_or_else(|| format!("shell key {key:?} isn't letters, digits and dashes"))
 }
 
 /// The name Claude Code knows these tools by, and the server's own: `ide` and the like are other IDEs' integrations.
@@ -116,27 +128,52 @@ pub fn build_agent_lookup() -> Vec<String> {
     ["claude", "mcp", "get", AGENT_SERVER_NAME].map(String::from).into()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn read_project(path: &str) -> Option<String> {
-    let hex = path.strip_prefix("/projects/")?.strip_suffix("/mcp")?;
+/// Whom an endpoint serves: the project, and the shell for one opened since shells had keys.
+#[derive(Debug, PartialEq)]
+struct Endpoint {
+    project: String,
+    shell: Option<String>,
+}
+
+/// `/projects/<hex>/mcp` or `/projects/<hex>/shells/<key>/mcp`.
+fn read_endpoint(path: &str) -> Option<Endpoint> {
+    let rest = path.strip_prefix("/projects/")?.strip_suffix("/mcp")?;
+    let (hex, shell) = match rest.split_once("/shells/") {
+        Some((hex, shell)) => (hex, Some(shell.to_owned())),
+        None => (rest, None),
+    };
+    if shell.as_deref().is_some_and(|key| check_shell_key(key).is_err()) {
+        return None;
+    }
     let bytes = (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok())
         .collect::<Option<Vec<u8>>>()?;
-    String::from_utf8(bytes).ok()
+    Some(Endpoint {
+        project: String::from_utf8(bytes).ok()?,
+        shell,
+    })
+}
+
+/// What the server answers with: the token agents send, the editor's tools, the projects' notes.
+pub struct Server {
+    pub token: Arc<str>,
+    pub relay: Arc<Relay>,
+    pub notes: Arc<Notes>,
 }
 
 /// Answers on `listener` until the IDE exits.
-pub async fn serve(listener: TcpListener, token: Arc<str>, relay: Arc<Relay>) {
+pub async fn serve(listener: TcpListener, server: Arc<Server>) {
     while let Ok((stream, _)) = listener.accept().await {
-        let (token, relay) = (token.clone(), relay.clone());
+        let server = server.clone();
         tokio::spawn(async move {
             let service = hyper::service::service_fn(move |request| {
-                let (token, relay) = (token.clone(), relay.clone());
-                async move { Ok::<_, std::convert::Infallible>(answer(request, &token, &relay).await) }
+                let server = server.clone();
+                async move { Ok::<_, std::convert::Infallible>(answer(request, &server).await) }
             });
             let io = hyper_util::rt::TokioIo::new(stream);
             let _ = hyper::server::conn::http1::Builder::new()
@@ -146,7 +183,7 @@ pub async fn serve(listener: TcpListener, token: Arc<str>, relay: Arc<Relay>) {
     }
 }
 
-async fn answer(request: Request<Incoming>, token: &str, relay: &Relay) -> Response<Full<Bytes>> {
+async fn answer(request: Request<Incoming>, server: &Server) -> Response<Full<Bytes>> {
     let reply = |status: StatusCode, body: String| {
         Response::builder()
             .status(status)
@@ -161,15 +198,16 @@ async fn answer(request: Request<Incoming>, token: &str, relay: &Relay) -> Respo
         return refuse(StatusCode::FORBIDDEN);
     }
     // `/mcp`: the registration's default, for an agent outside the IDE's shells; no project, no tools, no token.
-    let project = match request.uri().path() {
+    let endpoint = match request.uri().path() {
         "/mcp" => None,
-        path => match read_project(path) {
-            Some(project) => Some(project),
+        path => match read_endpoint(path) {
+            Some(endpoint) => Some(endpoint),
             None => return refuse(StatusCode::NOT_FOUND),
         },
     };
-    let authorized = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) == Some(&format!("Bearer {token}"));
-    if project.is_some() && !authorized {
+    let bearer = format!("Bearer {}", server.token);
+    let authorized = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) == Some(&bearer);
+    if endpoint.is_some() && !authorized {
         return refuse(StatusCode::UNAUTHORIZED);
     }
     if request.method() != Method::POST {
@@ -184,7 +222,7 @@ async fn answer(request: Request<Incoming>, token: &str, relay: &Relay) -> Respo
     let Some(id) = message.get("id") else {
         return refuse(StatusCode::ACCEPTED);
     };
-    let outcome = match call(relay, project.as_deref(), &message["method"], &message["params"]).await {
+    let outcome = match call(server, endpoint.as_ref(), &message["method"], &message["params"]).await {
         Ok(result) => ("result", result),
         Err((code, message)) => ("error", json!({"code": code, "message": message})),
     };
@@ -194,11 +232,163 @@ async fn answer(request: Request<Incoming>, token: &str, relay: &Relay) -> Respo
 }
 
 /// The tools the editor answers, through the relay.
-const EDITOR_TOOLS: [&str; 2] = ["get_open_file", "open_file"];
+const EDITOR_TOOLS: [&str; 6] = [
+    "get_open_file",
+    "open_file",
+    "highlight_lines",
+    "highlight_diagram",
+    "start_tour",
+    "stop_tour",
+];
+
+/// The notes' lists the agent edits item by item, with `list_<noun>s` and `<operation>_<noun>`: the noun, what the
+/// list is, its items' fields.
+const NOTE_LISTS: [(&str, &str); 3] = [
+    (
+        "task",
+        "this shell's task list, shown to the user beside the shell while Claude runs in it",
+    ),
+    (
+        "snippet",
+        "the project's snippets: text the user copies with a click, to paste somewhere else",
+    ),
+    (
+        "bookmark",
+        "the project's bookmarks: files and URLs the user opens with a click",
+    ),
+];
+
+fn list_note_tools() -> Vec<Value> {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    let index = json!({"type": "integer", "minimum": 0, "description": "From 0; past the end is the end."});
+    let id = text("The item's id, as the list gives it.");
+    let mut tools = vec![];
+    for (noun, about) in NOTE_LISTS {
+        let (first, fields) = match noun {
+            "task" => (
+                "text",
+                json!({"text": text("What to do."), "state": {"enum": crate::notes::TASK_STATES}}),
+            ),
+            "snippet" => (
+                "text",
+                json!({"text": text("The text to copy."), "title": text("Shown instead of it.")}),
+            ),
+            _ => (
+                "target",
+                json!({
+                    "target": text("A file (absolute or project-relative, `:line` optional) or an http(s) URL."),
+                    "title": text("Shown instead of it."),
+                }),
+            ),
+        };
+        let with = |extra: Value| {
+            let mut properties = fields.as_object().cloned().unwrap_or_default();
+            properties.extend(extra.as_object().cloned().unwrap_or_default());
+            properties
+        };
+        let after = "Gives the list after, each item with its id.";
+        let tool = |operation: &str, description: String, properties: Value, required: Value| {
+            json!({
+                "name": format!("{operation}_{noun}"),
+                "description": description,
+                "inputSchema": {"type": "object", "properties": properties, "required": required},
+            })
+        };
+        tools.extend([
+            json!({
+                "name": format!("list_{noun}s"),
+                "description": format!("Lists {about}, in order, each item with its id."),
+                "inputSchema": {"type": "object", "properties": {}},
+            }),
+            tool(
+                "add",
+                format!("Adds an item to {about}, at `index` or the end. {after}"),
+                with(json!({"index": index})).into(),
+                json!([first]),
+            ),
+            tool(
+                "update",
+                format!("Sets the given fields of item `id` of {about}. {after}"),
+                with(json!({"id": id})).into(),
+                json!(["id"]),
+            ),
+            tool(
+                "move",
+                format!("Moves item `id` of {about} to `index`. {after}"),
+                json!({"id": id, "index": index}),
+                json!(["id", "index"]),
+            ),
+            tool(
+                "remove",
+                format!("Removes item `id` from {about}. {after}"),
+                json!({"id": id}),
+                json!(["id"]),
+            ),
+        ]);
+    }
+    tools
+}
+
+/// A notes tool's answer: `name` is `list_<noun>s` or `<operation>_<noun>`; None for any other tool.
+fn call_notes(notes: &Notes, endpoint: &Endpoint, name: &str, arguments: &Value) -> Option<Result<Vec<Item>, String>> {
+    let (operation, noun) = name.split_once('_')?;
+    let noun = if operation == "list" {
+        noun.strip_suffix('s')?
+    } else {
+        noun
+    };
+    let known = ["list", "add", "update", "move", "remove"].contains(&operation);
+    if !known || !NOTE_LISTS.iter().any(|(n, _)| *n == noun) {
+        return None;
+    }
+    let list = match (noun, &endpoint.shell) {
+        ("task", Some(shell)) => format!("tasks/{shell}"),
+        ("task", None) => {
+            return Some(Err(
+                "this shell has no task list: it opened before shells had one; open a new shell".into(),
+            ));
+        }
+        _ => format!("{noun}s"),
+    };
+    if operation == "list" {
+        return Some(notes.read(&endpoint.project, &list));
+    }
+    let mut fields = arguments.as_object().cloned().unwrap_or_default();
+    let edit =
+        json!({"operation": operation, "id": fields.remove("id"), "index": fields.remove("index"), "fields": fields});
+    Some(
+        serde_json::from_value::<Edit>(edit)
+            .map_err(|e| e.to_string())
+            .and_then(|edit| notes.edit(&endpoint.project, &list, edit)),
+    )
+}
+
+/// What `initialize` tells the agent about using the tools at all; each tool's own description says how.
+const INSTRUCTIONS: &str = "The IDE the user runs this shell in, beside you. Use it to show, not to tell:
+- To point the user at code, highlight its lines (`highlight_lines`, a short tooltip saying why) rather than quoting \
+it; to walk them through several places, `start_tour`. Open a file (`open_file`) when they should work in it.
+- For a flow or a structure, write a mermaid file (.mmd) and show it with `open_file` and `preview: true`; point at \
+its parts with `highlight_diagram`.
+- Keep this shell's task list (`list_tasks`, `add_task`, `update_task`, …) as your plan for multi-step work: add the \
+steps, mark each in progress and done as you go. Read it before you change it, and change one task at a time; the \
+user edits it too.
+- Snippets and bookmarks belong to the project and the user: add one when it'll be wanted again (a command, a file \
+and line, a URL), not for this task alone.
+- `get_open_file` says what the user is looking at and their unsaved edits: read it when they say \"this\" or \"here\".";
 
 fn list_tools() -> Value {
     let line = json!({"type": "integer", "minimum": 1});
-    json!([
+    let tooltip = json!({"type": "string", "description": "What it is, or why it matters."});
+    let timeout = json!({"type": "number", "exclusiveMinimum": 0});
+    let path = json!({"type": "string", "description": "Absolute, or relative to the editor's checkout."});
+    let elements = json!({
+        "type": "array",
+        "items": {"type": "string"},
+        "minItems": 1,
+        "description": "Ids from the mermaid text: nodes (`A` of `A[Start]`), subgraphs, edges (`e1` of \
+            `A e1@--> B`; one without an id is `L_A_B_0`, the first edge from A to B).",
+    });
+    let mut tools = json!([
         {
             "name": "get_project",
             "description": "The project open in the IDE this shell belongs to: its folder and its git worktrees.",
@@ -212,49 +402,123 @@ fn list_tools() -> Value {
         },
         {
             "name": "open_file",
-            "description": "Opens a file in the project's editor, the caret at `line` and `column` when given.",
+            "description": "Opens a file in the project's editor, the caret at `line` and `column` when given. For a \
+                mermaid file (.mmd, .mermaid), `preview` shows its diagram (true) or its text (false); without it, as \
+                the user left it.",
             "inputSchema": {
                 "type": "object",
-                "properties": {
-                    "path": {"type": "string", "description": "Absolute, or relative to the editor's checkout."},
-                    "line": line,
-                    "column": line,
-                },
+                "properties": {"path": path, "line": line, "column": line, "preview": {"type": "boolean"}},
                 "required": ["path"],
             },
         },
-    ])
+        {
+            "name": "highlight_lines",
+            "description": "Shows the user lines of a file in the project's editor, opening it: marked, with `tooltip` \
+                above them, until the user clicks or types in the editor or `timeout_seconds` pass (30 by default). One at a \
+                time: a new highlight replaces the last.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": path,
+                    "start_line": line,
+                    "end_line": line,
+                    "tooltip": tooltip,
+                    "timeout_seconds": timeout,
+                },
+                "required": ["path", "start_line"],
+            },
+        },
+        {
+            "name": "highlight_diagram",
+            "description": "Shows the user elements of a mermaid diagram (a .mmd or .mermaid file) in the project's \
+                editor, opening it in its preview: outlined, with `tooltip` above the first, until the user clicks \
+                in the diagram or `timeout_seconds` pass (30 by default).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": path, "elements": elements, "tooltip": tooltip, "timeout_seconds": timeout},
+                "required": ["path", "elements"],
+            },
+        },
+        {
+            "name": "start_tour",
+            "description": "Walks the user through `stops` in the project's editor, `seconds` on each: a stop with \
+                `elements` is a diagram highlight, else a lines one (`start_line` 1 by default). A bar over the editor \
+                pauses it, steps back and forth, and ends it; a click or a key in the editor pauses it, Esc ends it. One at a \
+                time: a new tour replaces the last.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "stops": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "path": path,
+                                "start_line": line,
+                                "end_line": line,
+                                "elements": elements,
+                                "tooltip": tooltip,
+                            },
+                            "required": ["path"],
+                        },
+                    },
+                    "seconds": timeout,
+                },
+                "required": ["stops", "seconds"],
+            },
+        },
+        {
+            "name": "stop_tour",
+            "description": "Ends the tour in the project's editor, and its highlight.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+    ]);
+    tools.as_array_mut().expect("an array").extend(list_note_tools());
+    tools
 }
 
 fn text_content(text: String, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
-async fn call(relay: &Relay, project: Option<&str>, method: &Value, params: &Value) -> Result<Value, (i64, String)> {
-    match (method.as_str(), project) {
+async fn call(
+    server: &Server,
+    endpoint: Option<&Endpoint>,
+    method: &Value,
+    params: &Value,
+) -> Result<Value, (i64, String)> {
+    match (method.as_str(), endpoint) {
         (Some("initialize"), _) => Ok(json!({
             "protocolVersion": params["protocolVersion"],
             "capabilities": {"tools": {}},
             "serverInfo": {"name": AGENT_SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
+            "instructions": INSTRUCTIONS,
         })),
         (Some("ping"), _) => Ok(json!({})),
         (Some("tools/list"), None) => Ok(json!({"tools": []})),
         (Some("tools/list"), Some(_)) => Ok(json!({"tools": list_tools()})),
         (Some("tools/call"), None) => Err((-32602, "no project: this agent didn't start in an IDE shell".into())),
-        (Some("tools/call"), Some(project)) => match params["name"].as_str() {
-            Some("get_project") => {
+        (Some("tools/call"), Some(endpoint)) => {
+            let project = &endpoint.project;
+            let name = params["name"].as_str().unwrap_or_default();
+            let answer = |answer: Result<Value, String>| match answer {
+                Ok(result) => text_content(result.to_string(), false),
+                Err(e) => text_content(e, true),
+            };
+            if name == "get_project" {
                 let project =
                     json!({"path": project, "worktrees": crate::git::read_worktree_paths(Path::new(project))});
-                Ok(text_content(project.to_string(), false))
+                return Ok(text_content(project.to_string(), false));
             }
-            Some(tool) if EDITOR_TOOLS.contains(&tool) => {
-                Ok(match relay.ask(project, tool, &params["arguments"]).await {
-                    Ok(result) => text_content(result.to_string(), false),
-                    Err(e) => text_content(e, true),
-                })
+            if EDITOR_TOOLS.contains(&name) {
+                return Ok(answer(server.relay.ask(project, name, &params["arguments"]).await));
             }
-            name => Err((-32602, format!("no tool {name:?}"))),
-        },
+            match call_notes(&server.notes, endpoint, name, &params["arguments"]) {
+                Some(items) => Ok(answer(items.map(Value::from))),
+                None => Err((-32602, format!("no tool {name:?}"))),
+            }
+        }
         (method, _) => Err((-32601, format!("no method {method:?}"))),
     }
 }

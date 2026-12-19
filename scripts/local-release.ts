@@ -1,16 +1,26 @@
-/* npm run local-release: builds this checkout, signed with the key in TAURI_SIGNING_PRIVATE_KEY, into the user config's
-   `[updates] folder`, which the installed IDE reads next to its lane, the later build winning. */
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+/* npm run local-release: builds this checkout, signed with the key in TAURI_SIGNING_PRIVATE_KEY (else
+   `~/.tauri/ide.key`), into the user config's `[updates] folder`, which the installed IDE reads next to its lane,
+   the later build winning. */
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+const tauriHome = join(homedir(), ".tauri");
+const defaultKey = join(tauriHome, "ide.key");
+// Tauri takes the key's text or its file's path.
+process.env.TAURI_SIGNING_PRIVATE_KEY ||= existsSync(defaultKey) ? defaultKey : "";
 if (!process.env.TAURI_SIGNING_PRIVATE_KEY)
-  throw new Error("TAURI_SIGNING_PRIVATE_KEY isn't set: the updater takes signed builds only");
+  throw new Error(
+    `TAURI_SIGNING_PRIVATE_KEY isn't set and ${defaultKey} is missing: the updater takes signed builds only`,
+  );
 const windows = process.platform === "win32";
 const userConfig = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "ide", "config.toml");
-const folder = readFileSync(userConfig, "utf8").match(/^folder\s*=\s*['"](.+)['"]\s*$/m)?.[1];
+// No default: the IDE takes updates only from a folder the user named.
+const folder = existsSync(userConfig)
+  ? readFileSync(userConfig, "utf8").match(/^folder\s*=\s*['"](.+)['"]\s*$/m)?.[1]
+  : undefined;
 if (!folder) throw new Error(`${userConfig} has no [updates] folder = '<path>'`);
 
 // A canary's version and build time, marked local: the later of the two wins (release.yml).

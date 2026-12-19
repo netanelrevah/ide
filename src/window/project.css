@@ -1,3 +1,8 @@
+/* The panes scroll themselves; the body never does. What's drawn off-screen in it for a moment (mermaid draws a
+   diagram in a temporary element there) would flash a scrollbar at the window's edge. */
+body:has(.project) {
+  overflow: hidden;
+}
 .project {
   display: grid;
   grid-template: 40px minmax(0, 1fr) / minmax(0, 1fr);
@@ -96,14 +101,14 @@
   .original,
   .minimap,
   .sidebar,
-  .commands,
+  .notes,
   .views {
     border: 1px solid var(--border-pane);
     border-radius: var(--radius-8);
     background: var(--bg-utility);
     overflow: hidden;
   }
-  :is(.editing, .original, .sidebar, .commands, .views):focus-within {
+  :is(.editing, .original, .sidebar, .notes, .views):focus-within {
     border-color: var(--border-control);
   }
   .editing {
@@ -144,35 +149,44 @@
     background: var(--bg-editor);
   }
 }
-/* The shown shell's commands (utility.tsx), a card of 40 columns where the sidebar keeps its 28 beside it: stacked
-   from 1252 px, side by side past the editor with its minimap (2012 px) and the card. */
-.commands {
+/* Commands, snippets and bookmarks (utility.tsx `Notes`), a card of 40 columns where the sidebar keeps its 28 beside
+   it: stacked from 1252 px, side by side past the editor with its minimap (2012 px) and the card. A section sized by
+   a drag keeps its height; the others share what's left. */
+.notes {
   display: none;
 }
 @media (min-width: 1252px) and (max-width: 1903px), (min-width: 2352px) {
-  .commands {
+  .notes {
     flex: 0 0 40ch;
     display: flex;
     flex-direction: column;
     min-width: 0;
   }
 }
-.commands ol {
+.notes > section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.notes ol {
   flex: 1;
   margin: 0;
   padding: 4px;
   overflow: auto;
   list-style: none;
 }
-.commands li {
+.notes li {
   display: flex;
+  align-items: center;
   border-radius: var(--radius-4);
 
   &:hover {
     background: var(--bg-hover);
   }
 }
-.command {
+.command,
+.note {
   flex: 1;
   display: flex;
   gap: 8px;
@@ -192,27 +206,64 @@
     color: var(--problem-text);
   }
 }
-.command-text {
+.command-text,
+.note {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:is(.command-folder, .command-took, .commands-empty) {
+.note:not(button) {
+  padding: 2px 6px;
+}
+[data-state="done"] > .note {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+:is(.command-folder, .command-took, .notes-empty, .notes-error, .note-copied) {
   flex: none;
   color: var(--text-muted);
   font: 11.5px var(--font-sans);
 }
-.commands-empty {
+.notes-empty,
+.notes-error {
   margin: 12px 14px;
 }
-.command-rerun {
+.notes-error {
+  color: var(--problem-text);
+}
+.note-copied {
+  color: var(--passing);
+}
+:is(.command-paste, .note-edit, .note-remove, .note-add, .task-state) {
   border: 0;
   background: none;
   color: var(--text-muted);
-
+  cursor: pointer;
+}
+:is(.command-paste, .note-edit, .note-remove) {
   li:not(:hover, :focus-within) & {
     visibility: hidden;
+  }
+}
+.note-add {
+  margin-inline-start: auto;
+}
+.note-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 6px;
+
+  li > & {
+    flex: 1;
+  }
+  :is(textarea, input) {
+    min-width: 0;
+    font: inherit;
+  }
+  button {
+    align-self: end;
   }
 }
 .original-revision {
@@ -575,7 +626,8 @@
   min-height: 0;
   overflow: auto;
 }
-.sidebar-split {
+.sidebar-split,
+.notes-split {
   flex: none;
   height: 5px;
   border-top: 1px solid var(--border-pane);
@@ -821,6 +873,24 @@
 .crumbs > span:last-child {
   color: var(--text-strong);
 }
+.pane-header > button {
+  margin-inline-start: auto;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-5);
+  background: none;
+  color: var(--text);
+  font: 11px var(--font-sans);
+  cursor: pointer;
+  &:hover,
+  &[aria-pressed="true"] {
+    background: var(--bg-control-hover);
+  }
+  .problem + & {
+    margin-inline-start: 0;
+  }
+}
 .pane-header .problem {
   margin-inline-start: auto;
   overflow: hidden;
@@ -957,6 +1027,120 @@
   min-height: 2px;
   background: var(--bg-search-match);
   pointer-events: none;
+}
+.agent-tooltip {
+  margin: 4px 0 2px 3px;
+  max-width: min(120ch, 100%);
+  padding: 3px 8px;
+  border-left: 3px solid var(--agent-highlight);
+  border-radius: 3px;
+  background: var(--bg-selected);
+  color: var(--text-strong);
+  font-family: var(--font-sans);
+  white-space: pre-wrap;
+}
+/* The editor, or a mermaid file's diagram in its place (diagram.tsx), under what floats over it (editing-pane.tsx):
+   the Preview toggle at the top right, an agent's tour at the bottom middle. */
+.editor-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  & > * {
+    flex: 1;
+  }
+  &:has(> .diagram) > .editor {
+    display: none;
+  }
+}
+.preview-toggle,
+.tour {
+  position: absolute;
+  z-index: 5;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-6);
+  background: var(--bg-menu);
+  box-shadow: var(--shadow-menu);
+}
+.preview-toggle {
+  top: 8px;
+  right: 24px;
+}
+.tour {
+  bottom: 12px;
+  left: 50%;
+  translate: -50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-color: color-mix(in srgb, var(--agent-highlight) 50%, transparent);
+  color: var(--text-muted);
+  font: 11px var(--font-sans);
+  & > span {
+    padding: 0 6px;
+  }
+}
+:is(.preview-toggle, .tour > button) {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--text);
+  font-size: 14px;
+  font-variant-emoji: text;
+  cursor: pointer;
+  &:hover,
+  &[aria-pressed="true"] {
+    background: var(--bg-control-hover);
+  }
+  &:disabled {
+    background: none;
+    opacity: 0.4;
+    cursor: default;
+  }
+}
+.tour > button {
+  border: none;
+  border-radius: var(--radius-4);
+  background: none;
+}
+.diagram {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 16px;
+  outline: none;
+  & > .problem {
+    position: sticky;
+    top: 0;
+    margin: 0 0 8px;
+    font: 12px var(--font-sans);
+    white-space: pre-wrap;
+  }
+  & > .agent-tooltip {
+    position: absolute;
+    margin: 0;
+    translate: 0 calc(-100% - 6px);
+  }
+}
+/* An edge's path itself, a node's or a cluster's shapes; over mermaid's styles, which its svg's id scopes. */
+:is(path.diagram-highlight, .diagram-highlight > :is(rect, polygon, circle, ellipse, path)) {
+  stroke: var(--agent-highlight) !important;
+  stroke-width: 2px !important;
+}
+/* Two blinks in the 800ms before a highlight goes (editor.tsx's `blinkMilliseconds`). */
+@media (prefers-reduced-motion: no-preference) {
+  .cm-agent-leaving,
+  .diagram-leaving :is(.diagram-highlight, .agent-tooltip) {
+    animation: blink 400ms step-end 2;
+  }
+}
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
 }
 /* No right padding: the views' width leaves 8px past the 80 columns, then xterm's 14px scrollbar and its marks, over
    no text. Hidden overflow: the screen drawn down to the bottom (terminal.tsx) would scroll the panes. xterm's own

@@ -1,9 +1,11 @@
 /* Utility pane: one tab bar over Context's tabs, the shells and other views (git outputs, quick look); with the
    sidebar, the shells are its rows and Context's tabs its bottom half instead. One view shows at a time; all stay mounted, so hidden shells keep running. */
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { absolutePath } from "../editor/editing-pane";
 import { QuickLook } from "../editor/editor";
 import { GitOutput, GitOutputLabel } from "../git/git-output";
+import { edit_notes, forget_notes, type Note, type NoteEdit, onNotesChanged, open_url, read_notes } from "../ipc/notes";
 import {
   default_shell,
   kill_terminal,
@@ -18,6 +20,7 @@ import { mostUrgent, StatusDot } from "./program-status";
 import { type Command, Terminal } from "./terminal";
 
 export type View = Page["key"] | number; // a number is a shell's tab
+type OpenFile = (path: string, at?: { line: number; column: number }) => void;
 
 type Props = {
   cwd: string;
@@ -30,7 +33,8 @@ type Props = {
   /** Quick look's config file, null when closed; double-clicking its tab locks it: moves it to the editing pane. */
   look: string | null;
   setLook: (path: string | null) => void;
-  onLock: (path: string) => void;
+  /** Opens a file in the editor: quick look's locked one, a bookmarked one. */
+  onOpen: OpenFile;
   /** The sidebar's project list, the shells under their checkouts; when given, the sidebar (left of the views) holds
       them and Context. */
   projects?: false | ((shells: Shells) => ComponentChildren);
@@ -99,6 +103,17 @@ export function Tab({ name, label, selected, hint, onSelect, onClose, onDoubleCl
   );
 }
 
+/** A drag on a split line sets the height of the part over it. */
+const dragHeight = (setHeight: (height: number) => void) => (down: PointerEvent) => {
+  const line = down.currentTarget as HTMLElement;
+  const top = line.previousElementSibling!.getBoundingClientRect().top;
+  line.setPointerCapture(down.pointerId);
+  line.onpointermove = (move) => setHeight(Math.max(0, Math.round(move.clientY - top)));
+  line.onpointerup = () => {
+    line.onpointermove = null;
+  };
+};
+
 /* The sidebar: Spaces (`children`: the projects and the shells) over Context's pages (Git, Branches), their own tabs
    showing one. Stacked it's too short for both halves: `Spaces | Git | Branches` tabs show one (project.css);
    otherwise a drag on the line between them sizes Spaces. The choices and the size are the same in every project. */
@@ -120,15 +135,6 @@ function Sidebar({ context, children }: { context: Page[]; children: ComponentCh
       />
     ));
   const [spacesHeight, setSpacesHeight] = useRemembered<number | null>("sidebar-spaces-height", null);
-  const drag = (down: PointerEvent) => {
-    const line = down.currentTarget as HTMLElement;
-    const top = line.previousElementSibling!.getBoundingClientRect().top;
-    line.setPointerCapture(down.pointerId);
-    line.onpointermove = (move) => setSpacesHeight(Math.max(0, Math.round(move.clientY - top)));
-    line.onpointerup = () => {
-      line.onpointermove = null;
-    };
-  };
   return (
     <nav class="sidebar" aria-label="Sidebar">
       <div class="tabs sidebar-halves" role="tablist" aria-label="Sidebar halves">
@@ -141,7 +147,7 @@ function Sidebar({ context, children }: { context: Page[]; children: ComponentCh
       >
         {children}
       </div>
-      <div class="sidebar-split" onPointerDown={drag} />
+      <div class="sidebar-split" onPointerDown={dragHeight(setSpacesHeight)} />
       <div class="tabs sidebar-pages" role="tablist" aria-label="Context">
         {contextTabs((key) => page === key)}
       </div>
@@ -154,34 +160,276 @@ function Sidebar({ context, children }: { context: Page[]; children: ComponentCh
   );
 }
 
-/* The shown shell's commands, newest first, a card between the sidebar and the terminal (project.css: only with room
-   for it). A row shows how the command ended, its line and folder, how long it took; a click scrolls the terminal to
-   it, ↻ runs it again. */
-function Commands({ commands }: { commands: Command[] }) {
+/* The shown shell's commands, oldest first, kept scrolled to the newest unless scrolled up. A row shows how the
+   command ended, its line and folder, how long it took; a click scrolls the terminal to it, ⎘ pastes it at the
+   prompt. */
+function Commands({ commands, style }: { commands: Command[]; style?: Record<string, string> }) {
   const took = (ms: number) => (ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60_000)}m`);
+  const list = useRef<HTMLOListElement>(null);
+  const atBottom = useRef(true);
+  useLayoutEffect(() => {
+    if (atBottom.current) list.current?.scrollTo({ top: list.current.scrollHeight });
+  }, [commands]);
   return (
-    <section class="commands" aria-label="Commands">
+    <section class="commands" aria-label="Commands" style={style}>
       <header class="pane-header">Commands</header>
       {commands.length ? (
-        <ol>
-          {commands.toReversed().map((c, i) => (
-            <li key={commands.length - i} data-failed={c.exit !== 0}>
+        <ol
+          ref={list}
+          onScroll={({ currentTarget: l }) => {
+            atBottom.current = l.scrollTop + l.clientHeight >= l.scrollHeight - 1;
+          }}
+        >
+          {commands.map((c, i) => (
+            <li key={i} data-failed={c.exit !== 0}>
               <button class="command" title={`${c.text}\n${c.folder}`} onClick={c.jump} disabled={!c.jump}>
                 <span class="command-exit">{c.exit === 0 ? "✓" : `✗ ${c.exit}`}</span>
                 <span class="command-text">{c.text}</span>
                 <span class="command-folder">{c.folder.split(/[\\/]/).filter(Boolean).at(-1)}</span>
                 {c.took !== undefined && <span class="command-took">{took(c.took)}</span>}
               </button>
-              <button class="command-rerun" aria-label={`Run ${c.text} again`} title="Run again" onClick={c.rerun}>
-                ↻
+              <button
+                class="command-paste"
+                aria-label={`Paste ${c.text} to the shell`}
+                title="Paste to the shell"
+                onClick={c.paste}
+              >
+                ⎘
               </button>
             </li>
           ))}
         </ol>
       ) : (
-        <p class="commands-empty">The shell's commands show here once it marks its prompt.</p>
+        <p class="notes-empty">The shell's commands show here once it marks its prompt.</p>
       )}
     </section>
+  );
+}
+
+/* Project `project`'s list `list` (none: nothing to show), as it changes on either side. */
+function useNotes(project: string, list?: string) {
+  const [items, setItems] = useState<Note[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setItems([]);
+    if (!list) return;
+    const load = () => read_notes(project, list).then(setItems, (e) => setError(String(e)));
+    load();
+    return onNotesChanged(project, list, load);
+  }, [project, list]);
+  const edit = (change: NoteEdit) =>
+    list &&
+    edit_notes(project, list, change).then(
+      (after) => {
+        setItems(after);
+        setError("");
+      },
+      (e) => setError(String(e)),
+    );
+  return { list, items, error, setError, edit };
+}
+type Notes = ReturnType<typeof useNotes>;
+
+type NoteListProps = {
+  name: string;
+  /** The form's fields, the required one first: an item shows its title, else that one. */
+  fields: string[];
+  notes: Notes;
+  empty: string;
+  /** What a click on an item does, its hint in the item's title. */
+  pick?: { hint: string; action: (note: Note) => void };
+  /** Before each item: a task's state, a snippet's copied mark. */
+  mark?: (note: Note) => ComponentChildren;
+  style?: Record<string, string>;
+};
+
+/* A list the user edits as the agents do: + adds an item, ✎ edits one in place, × removes it; in the form Ctrl+Enter
+   saves, Esc cancels. */
+function NoteList({ name, fields, notes, empty, pick, mark, style }: NoteListProps) {
+  // The item in the form: its id, "" for a new one.
+  const [editing, setEditing] = useState<string | null>(null);
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => section.current?.querySelector("textarea")?.focus(), [editing]);
+  const form = (note?: Note) => (
+    <form
+      class="note-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const values = Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
+        notes.edit(note ? { operation: "update", id: note.id, fields: values } : { operation: "add", fields: values });
+        setEditing(null);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") setEditing(null);
+        else if (event.key === "Enter" && event.ctrlKey) event.currentTarget.requestSubmit();
+      }}
+    >
+      {fields.map((field, i) => {
+        const shared = {
+          key: field,
+          name: field,
+          "aria-label": field,
+          placeholder: field,
+          defaultValue: note?.[field],
+        };
+        return i ? <input {...shared} /> : <textarea {...shared} required />;
+      })}
+      <button>Save</button>
+    </form>
+  );
+  const shown = (note: Note) => note.title || note[fields[0]!] || "";
+  return (
+    <section ref={section} aria-label={name} style={style}>
+      <header class="pane-header">
+        {name}
+        {notes.list && (
+          <button class="note-add" aria-label={`Add to ${name}`} title="Add" onClick={() => setEditing("")}>
+            +
+          </button>
+        )}
+      </header>
+      {notes.error && <p class="notes-error">{notes.error}</p>}
+      {editing === "" && form()}
+      {notes.items.length ? (
+        <ol>
+          {notes.items.map((note) => (
+            <li key={note.id} data-state={note.state}>
+              {editing === note.id ? (
+                form(note)
+              ) : (
+                <>
+                  {mark?.(note)}
+                  {pick ? (
+                    <button class="note" title={`${note[fields[0]!]}\n${pick.hint}`} onClick={() => pick.action(note)}>
+                      {shown(note)}
+                    </button>
+                  ) : (
+                    <span class="note" title={note[fields[0]!]}>
+                      {shown(note)}
+                    </span>
+                  )}
+                  <button
+                    class="note-edit"
+                    aria-label={`Edit ${shown(note)}`}
+                    title="Edit"
+                    onClick={() => setEditing(note.id)}
+                  >
+                    ✎
+                  </button>
+                  <button
+                    class="note-remove"
+                    aria-label={`Remove ${shown(note)}`}
+                    title="Remove"
+                    onClick={() => notes.edit({ operation: "remove", id: note.id })}
+                  >
+                    ×
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ol>
+      ) : (
+        editing !== "" && <p class="notes-empty">{empty}</p>
+      )}
+    </section>
+  );
+}
+
+const taskStates = [
+  ["pending", "○"],
+  ["in_progress", "◐"],
+  ["done", "●"],
+] as const;
+
+type NotesProps = {
+  cwd: string;
+  commands: Command[];
+  /** The shown shell runs Claude: its tasks take the commands' place. */
+  claude: boolean;
+  /** The shown shell's key, its tasks' list; none on a shell from before keys. */
+  shellKey?: string;
+  onOpen: OpenFile;
+};
+
+/* A card between the sidebar and the terminal (project.css: only with room for it): the shown shell's commands (its
+   tasks while it runs Claude) over the project's snippets over its bookmarks, the lines between them dragged to size
+   the upper two, the same in every project. A snippet's click copies it; a bookmark's opens its file (`path:line`,
+   under the project unless absolute) or its http(s) URL in the browser; a task's state glyph steps its state. */
+function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
+  const [commandsHeight, setCommandsHeight] = useRemembered<number | null>("notes-commands-height", null);
+  const [snippetsHeight, setSnippetsHeight] = useRemembered<number | null>("notes-snippets-height", null);
+  const sized = (height: number | null) => (height === null ? undefined : { flex: `0 1 ${height}px` });
+  const tasks = useNotes(cwd, claude && shellKey ? `tasks/${shellKey}` : undefined);
+  const snippets = useNotes(cwd, "snippets");
+  const bookmarks = useNotes(cwd, "bookmarks");
+  const [copied, setCopied] = useState<string>();
+  const copy = (note: Note) =>
+    navigator.clipboard.writeText(note.text ?? "").then(
+      () => {
+        setCopied(note.id);
+        setTimeout(() => setCopied((shown) => (shown === note.id ? undefined : shown)), 1500);
+      },
+      (e) => snippets.setError(String(e)),
+    );
+  const openBookmark = ({ target = "" }: Note) => {
+    if (/^https?:\/\//.test(target)) return void open_url(target).catch((e) => bookmarks.setError(String(e)));
+    const [, path = "", line] = target.match(/^(.*?)(?::(\d+))?$/)!;
+    onOpen(absolutePath(cwd, path), line ? { line: Number(line), column: 1 } : undefined);
+  };
+  const stepState = (task: Note) => {
+    const at = taskStates.findIndex(([state]) => state === task.state);
+    tasks.edit({ operation: "update", id: task.id, fields: { state: taskStates[(Math.max(at, 0) + 1) % 3]![0] } });
+  };
+  return (
+    <div class="notes">
+      {claude ? (
+        <NoteList
+          name="Tasks"
+          fields={["text"]}
+          notes={tasks}
+          empty={
+            shellKey
+              ? "Claude's tasks in this shell, and yours, show here."
+              : "A new shell has a task list; this one opened before them."
+          }
+          mark={(task) => {
+            const [state, glyph] = taskStates.find(([state]) => state === task.state) ?? taskStates[0];
+            return (
+              <button
+                class="task-state"
+                aria-label={`${task.text}: ${state.replace("_", " ")}`}
+                title="Next state"
+                onClick={() => stepState(task)}
+              >
+                {glyph}
+              </button>
+            );
+          }}
+          style={sized(commandsHeight)}
+        />
+      ) : (
+        <Commands commands={commands} style={sized(commandsHeight)} />
+      )}
+      <div class="notes-split" onPointerDown={dragHeight(setCommandsHeight)} />
+      <NoteList
+        name="Snippets"
+        fields={["text", "title"]}
+        notes={snippets}
+        empty="Text to copy, yours or the agent's, shows here."
+        pick={{ hint: "Click to copy", action: copy }}
+        mark={(note) => copied === note.id && <span class="note-copied">Copied</span>}
+        style={sized(snippetsHeight)}
+      />
+      <div class="notes-split" onPointerDown={dragHeight(setSnippetsHeight)} />
+      <NoteList
+        name="Bookmarks"
+        fields={["target", "title"]}
+        notes={bookmarks}
+        empty="Files and links, yours or the agent's, show here."
+        pick={{ hint: "Click to open", action: openBookmark }}
+      />
+    </div>
   );
 }
 
@@ -226,7 +474,7 @@ function UtilityTabs({
   setGit,
   look,
   setLook,
-  onLock,
+  onOpen,
   projects,
   onStatus,
   newShell,
@@ -252,7 +500,7 @@ function UtilityTabs({
       label: lookName,
       open: look !== null,
       close: () => setLook(null),
-      onDoubleClick: () => onLock(look!),
+      onDoubleClick: () => onOpen(look!),
       hint: "Double-click to open in the editor",
       content: look && <QuickLook cwd={cwd} path={look} />,
     },
@@ -260,6 +508,9 @@ function UtilityTabs({
   // A restored shell's tab reattaches to it; a tab without a checkout runs in the project's folder.
   const [ids, setIds] = useState<Record<number, string>>(() => ({ ...restored.map((t) => t.id) }));
   const [checkouts, setCheckouts] = useState<Record<number, string>>(() => ({ ...restored.map((t) => t.checkout) }));
+  const [keys, setKeys] = useState<Record<number, string>>(() =>
+    Object.fromEntries(restored.flatMap((t, tab) => (t.key ? [[tab, t.key]] : []))),
+  );
   const [startIns, setStartIns] = useState<Record<number, string>>({});
   const checkoutOf = (t: number) => checkouts[t] ?? cwd;
   // Tabs in the order they opened; a page's tab joins at the end when it opens, leaves when it closes. There's always
@@ -307,11 +558,13 @@ function UtilityTabs({
     if (newShell) add(newShell.checkout, newShell.startIn);
   }, [newShell]);
   // The only place a shell dies: closing its project or window detaches it. One that exited by itself closes too; the
-  // last one leaves a fresh tab, not started (a new project's). A killed one's exit comes after its tab went.
+  // last one leaves a fresh tab, not started (a new project's). A killed one's exit comes after its tab went. Its tasks
+  // go with it.
   const close = (id: number, exited = false) => {
     const i = shells.indexOf(id);
     if (i < 0) return;
     if (!exited && ids[id] !== undefined) kill_terminal(ids[id]);
+    if (keys[id]) forget_notes(cwd, `tasks/${keys[id]}`);
     const fresh = shells.length > 1 ? [] : [next.current++];
     setOrder([...tabs.filter((t) => t !== id), ...fresh]);
     if (view === id) setView(shells[i - 1] ?? shells[i + 1] ?? fresh[0] ?? 0);
@@ -367,7 +620,15 @@ function UtilityTabs({
   return (
     <div class="tabbed">
       {projects && <Sidebar context={context}>{projects(sidebarShells)}</Sidebar>}
-      {projects && typeof view === "number" && <Commands commands={commands[view] ?? []} />}
+      {projects && typeof view === "number" && (
+        <Notes
+          cwd={cwd}
+          commands={commands[view] ?? []}
+          claude={Boolean(statuses[view]?.app)}
+          shellKey={keys[view]}
+          onOpen={onOpen}
+        />
+      )}
       <div class="views">
         <div class="tabs" role="tablist" aria-label="Utility pane">
           {/* With the sidebar the shells' tabs are its rows: the shown one's header (as the editor's) stands here. */}
@@ -424,7 +685,11 @@ function UtilityTabs({
                   checkout={checkoutOf(t)}
                   startIn={startIns[t]}
                   attach={ids[t]}
-                  onId={(id) => setIds((all) => ({ ...all, [t]: id }))}
+                  shellKey={keys[t]}
+                  onId={(id, key) => {
+                    setIds((all) => ({ ...all, [t]: id }));
+                    if (key) setKeys((all) => ({ ...all, [t]: key }));
+                  }}
                   onStatus={(status) =>
                     setStatuses((s) => (JSON.stringify(s[t]) === JSON.stringify(status) ? s : { ...s, [t]: status }))
                   }

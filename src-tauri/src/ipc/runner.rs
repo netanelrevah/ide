@@ -65,8 +65,8 @@ pub(super) use call_command;
 
 /// Runs the machine's shell through herdr-core in `checkout`, one of project `cwd`'s, starting in `start_in` (a folder
 /// inside the checkout; the checkout itself when none), and returns its id (`t7`); never
-/// another program, the webview only types into it. `events` gets raw output as ArrayBuffers, then the `Exit` event.
-/// It outlives the calling window.
+/// another program, the webview only types into it. `shell_key` (the webview's) names it to its agent's MCP endpoint.
+/// `events` gets raw output as ArrayBuffers, then the `Exit` event. It outlives the calling window.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn open_terminal(
@@ -75,11 +75,15 @@ pub async fn open_terminal(
     cwd: String,
     checkout: String,
     start_in: Option<String>,
+    shell_key: String,
     cols: u16,
     rows: u16,
     events: Channel,
 ) -> Result<String, String> {
-    let mut env = window.state::<crate::mcp_server::Token>().shell_environment(&cwd);
+    crate::mcp_server::check_shell_key(&shell_key)?;
+    let mut env = window
+        .state::<crate::mcp_server::Token>()
+        .shell_environment(&cwd, &shell_key);
     let integration = window.state::<crate::shell_integration::ShellIntegration>();
     let argv = env
         .as_object_mut()
@@ -97,6 +101,7 @@ pub async fn open_terminal(
             &cwd,
             &checkout,
             &start_in,
+            &shell_key,
             argv,
             env,
             cols,

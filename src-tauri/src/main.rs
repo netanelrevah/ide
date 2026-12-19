@@ -10,6 +10,7 @@ mod herdr;
 mod ipc;
 mod language_servers;
 mod mcp_server;
+mod notes;
 mod project;
 mod runner;
 mod search;
@@ -57,15 +58,27 @@ fn main() {
                     .emit_to(&window, "mcp-request", request)
                     .map_err(|e| e.to_string())
             }));
-            let relaying = relay.clone();
+            let emitting = app.handle().clone();
+            let notes = Arc::new(notes::Notes::new(
+                app.path().app_data_dir()?.join("projects"),
+                move |project, list| {
+                    let _ = emitting.emit("notes-changed", serde_json::json!({"project": project, "list": list}));
+                },
+            ));
+            let server = Arc::new(mcp_server::Server {
+                token: serving,
+                relay: relay.clone(),
+                notes: notes.clone(),
+            });
             tauri::async_runtime::spawn(async move {
                 match tokio::net::TcpListener::bind(("127.0.0.1", mcp_server::PORT)).await {
-                    Ok(listener) => mcp_server::serve(listener, serving, relaying).await,
+                    Ok(listener) => mcp_server::serve(listener, server).await,
                     Err(e) => eprintln!("MCP server: port {}: {e}", mcp_server::PORT),
                 }
             });
             app.manage(token);
             app.manage(relay);
+            app.manage(notes);
             app.manage(shell_integration::ShellIntegration::install(
                 app.path().app_data_dir()?.join("shell-integration"),
             )?);

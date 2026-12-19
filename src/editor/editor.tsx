@@ -40,6 +40,7 @@ import {
   lineNumbers,
   ViewPlugin,
   type ViewUpdate,
+  WidgetType,
 } from "@codemirror/view";
 import { highlightTree, type Tag, tagHighlighter, tags } from "@lezer/highlight";
 import type { ComponentChildren } from "preact";
@@ -89,6 +90,7 @@ const theme = EditorView.theme(
     ".cm-gutterElement.cm-changed-local": { boxShadow: "inset -3px 0 var(--change-bar-local)" },
     ".cm-gutterElement.cm-changed-branch": { boxShadow: "inset -3px 0 var(--change-bar-branch)" },
     ".cm-search-match": { backgroundColor: "var(--bg-search-match)" },
+    ".cm-agent-highlight": { backgroundColor: "color-mix(in srgb, var(--agent-highlight) 18%, transparent)" },
     ".cm-removed-line": { backgroundColor: "color-mix(in srgb, var(--problem-text) 14%, transparent)" },
     ".cm-added-local": { backgroundColor: "color-mix(in srgb, var(--change-bar-local) 14%, transparent)" },
     ".cm-added-branch": { backgroundColor: "color-mix(in srgb, var(--change-bar-branch) 14%, transparent)" },
@@ -108,6 +110,105 @@ const searchMatches = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
+
+/** Lines (from 1) an agent shows the user, with `tooltip` above them, for `seconds` unless the editor is focused. */
+export type Highlight = { startLine: number; endLine?: number; tooltip?: string; seconds?: number };
+// `from`, `to`: the first and last lines' starts; `leaving` once the user focused the editor or the time passed.
+type ShownHighlight = { from: number; to: number; tooltip?: string; seconds: number; leaving: boolean };
+const setHighlight = StateEffect.define<ShownHighlight | null>();
+class TooltipWidget extends WidgetType {
+  constructor(
+    readonly text: string,
+    readonly leaving: boolean,
+  ) {
+    super();
+  }
+  override eq(other: TooltipWidget) {
+    return other.text === this.text && other.leaving === this.leaving;
+  }
+  toDOM() {
+    const tooltip = document.createElement("div");
+    tooltip.className = `agent-tooltip${this.leaving ? " cm-agent-leaving" : ""}`;
+    tooltip.setAttribute("role", "note");
+    tooltip.textContent = this.text;
+    return tooltip;
+  }
+}
+const highlight = StateField.define<ShownHighlight | null>({
+  create: () => null,
+  update(shown, transaction) {
+    const set = transaction.effects.findLast((effect) => effect.is(setHighlight));
+    if (set) return set.value;
+    if (!shown || !transaction.docChanged) return shown;
+    const { changes } = transaction;
+    return { ...shown, from: changes.mapPos(shown.from, -1), to: changes.mapPos(shown.to, -1) };
+  },
+  provide: (field) =>
+    EditorView.decorations.compute([field], (state) => {
+      const shown = state.field(field);
+      if (!shown) return Decoration.none;
+      const line = Decoration.line({ class: `cm-agent-highlight${shown.leaving ? " cm-agent-leaving" : ""}` });
+      const ranges = [];
+      if (shown.tooltip) {
+        const widget = new TooltipWidget(shown.tooltip, shown.leaving);
+        ranges.push(Decoration.widget({ widget, block: true, side: -1 }).range(shown.from));
+      }
+      for (let at = shown.from; at <= shown.to; at = state.doc.lineAt(at).to + 1) ranges.push(line.range(at));
+      return Decoration.set(ranges, true);
+    }),
+});
+/** How long a highlight blinks before it goes: project.css's `blink`, twice. */
+export const blinkMilliseconds = 800;
+/** The highlight in `view` goes: first it blinks, so the eye catches it going. */
+export const endHighlight = (view: EditorView) => {
+  const shown = view.state.field(highlight);
+  if (shown?.leaving === false) view.dispatch({ effects: setHighlight.of({ ...shown, leaving: true }) });
+};
+/* The highlight goes when the user clicks or types in the editor (not on focus: an opened file's editor takes it), or
+   its time passes. */
+const highlightTimer = ViewPlugin.fromClass(
+  class {
+    timer?: ReturnType<typeof setTimeout>;
+    constructor(readonly view: EditorView) {}
+    update({ state, startState }: ViewUpdate) {
+      const shown = state.field(highlight);
+      if (shown === startState.field(highlight)) return;
+      clearTimeout(this.timer);
+      if (shown)
+        this.timer = shown.leaving
+          ? setTimeout(() => this.view.dispatch({ effects: setHighlight.of(null) }), blinkMilliseconds)
+          : setTimeout(() => endHighlight(this.view), shown.seconds * 1000);
+    }
+    destroy() {
+      clearTimeout(this.timer);
+    }
+  },
+  {
+    eventHandlers: {
+      mousedown() {
+        endHighlight(this.view);
+      },
+      keydown() {
+        endHighlight(this.view);
+      },
+    },
+  },
+);
+/** Shows `highlight` in `view`, scrolled to, in place of the last; lines past the end are the last line. */
+export const highlightLines = (
+  view: EditorView,
+  { startLine, endLine = startLine, tooltip, seconds = 30 }: Highlight,
+) => {
+  const { doc } = view.state;
+  const from = doc.line(Math.min(startLine, doc.lines)).from;
+  const to = doc.line(Math.min(Math.max(endLine, startLine), doc.lines)).from;
+  view.dispatch({
+    effects: [
+      setHighlight.of({ from, to, tooltip, seconds, leaving: false }),
+      EditorView.scrollIntoView(from, { y: "center" }),
+    ],
+  });
+};
 
 /* Git change bars: a class on the line number (a gutter of their own would take columns). Git's lines, moved along
    by edits, plus every line edited since; git's answer after a save replaces them all, so an edit undone loses its
@@ -275,7 +376,6 @@ const scrollThumb = ViewPlugin.fromClass(
           const size = minimap ? (visible / height) * extent : Math.max(24, (visible * visible) / height);
           const at = (y: number) => (y / height) * extent;
           const card = this.minimapCard();
-          if (card) card.hidden = !minimap;
           const home = minimap && card ? card : this.view.dom;
           if (this.track.parentElement !== home) home.append(this.track);
           this.extent = extent;
@@ -374,8 +474,6 @@ const scrollThumb = ViewPlugin.fromClass(
     }
     destroy() {
       this.view.scrollDOM.removeEventListener("scroll", this.place);
-      const card = this.minimapCard();
-      if (card && this.track.parentElement === card) card.hidden = true;
       this.track.remove();
     }
   },
@@ -432,6 +530,8 @@ const extensions = [
   scrollThumb,
   changeBars,
   searchMatches,
+  highlight,
+  highlightTimer,
 ];
 
 /* The language from the file name (@codemirror/language-data), loaded lazily; `loadedLanguage` is it once loaded, so a

@@ -15,6 +15,8 @@ use tauri::ipc::{Channel, InvokeResponseBody, IpcResponse};
 const PROJECT: &str = "ide.cwd";
 /// The checkout it runs in: the project's folder or one of its worktrees (none on shells from before worktrees).
 const CHECKOUT: &str = "ide.checkout";
+/// Its key in its agent's MCP endpoint, which its tasks are kept under (none on shells from before keys).
+const SHELL_KEY: &str = "ide.shell-key";
 /// Scrollback lines an attach shows above the screen.
 const HISTORY: u32 = 1000;
 /// xterm's full reset (RIS).
@@ -67,11 +69,12 @@ pub struct Listed {
     started: u64,
 }
 
-/// A project's shell to reattach, and the checkout it runs in.
+/// A project's shell to reattach, the checkout it runs in and its key.
 #[derive(serde::Serialize, Debug, PartialEq)]
 pub struct ProjectTerminal {
     id: String,
     checkout: String,
+    key: Option<String>,
 }
 
 fn not_shown(id: &str) -> Error {
@@ -239,15 +242,16 @@ impl Terminals {
         })
     }
 
-    /// Runs `argv` (`None`: the machine's shell, as the core picks it) labelled with `checkout` (one of project `cwd`'s),
-    /// starting in `start_in`, kept across core restarts, and shows it in `window`, with `env` on top of the core's
-    /// environment; returns its id.
+    /// Runs `argv` (`None`: the machine's shell, as the core picks it) labelled with `checkout` (one of project `cwd`'s)
+    /// and its key, starting in `start_in`, kept across core restarts, and shows it in `window`, with `env` on top of
+    /// the core's environment; returns its id.
     #[allow(clippy::too_many_arguments)]
     pub async fn open(
         self: &Arc<Self>,
         cwd: &str,
         checkout: &str,
         start_in: &str,
+        key: &str,
         argv: Option<Vec<String>>,
         env: Value,
         cols: u16,
@@ -255,7 +259,7 @@ impl Terminals {
         window: &str,
         events: Channel,
     ) -> Result<String> {
-        let labels = json!({PROJECT: cwd, CHECKOUT: checkout});
+        let labels = json!({PROJECT: cwd, CHECKOUT: checkout, SHELL_KEY: key});
         let size = json!({"cols": cols, "rows": rows});
         let mut run = json!({"cwd": start_in, "size": size, "keep": true, "labels": labels, "env": env});
         if let Some(argv) = argv {
@@ -350,6 +354,7 @@ impl Terminals {
             .map(|(id, t)| ProjectTerminal {
                 id: id.into(),
                 checkout: t["labels"][CHECKOUT].as_str().unwrap_or(cwd).into(),
+                key: t["labels"][SHELL_KEY].as_str().map(Into::into),
             })
             .collect())
     }
