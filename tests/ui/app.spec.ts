@@ -537,6 +537,13 @@ test("the settings page shows the config.toml updates folder, none when unset", 
   await expect(page.getByText("Update folder: none")).toBeVisible();
 });
 
+test("the settings page's third-party notices come only with a built app", async ({ page }) => {
+  await launch(page, { projects: [alpha], listed: [] });
+  await openSettings(page);
+  await page.getByText("Third-party notices").click();
+  await expect(page.getByText("Only in a built app.")).toBeVisible();
+});
+
 test("the settings page registers the editor tools with Claude Code", async ({ page }) => {
   await launch(page, { projects: [alpha], listed: [] });
   await openSettings(page);

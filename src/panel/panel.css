@@ -346,6 +346,13 @@
       font-size: 12px;
     }
   }
+  .notices pre {
+    max-height: 320px;
+    overflow: auto;
+    margin: 4px 0 12px;
+    font-size: 11px;
+    white-space: pre-wrap;
+  }
 }
 .row-menu {
   position-anchor: --row;

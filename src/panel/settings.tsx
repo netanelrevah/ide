@@ -1,5 +1,5 @@
 /* The tray panel's Settings page: the update lane, the config.toml updates folder (read-only), the editor tools'
-   registration with Claude Code, the language servers' settings per project. */
+   registration with Claude Code, the language servers' settings per project, the third-party notices. */
 import { useEffect, useState } from "preact/hooks";
 import { agent_registered, register_agent } from "../ipc/mcp";
 import { type Lane, lanes, set_update_lane, update_folder, update_lane } from "../ipc/updater";
@@ -13,6 +13,15 @@ export function Settings({ onBack }: { onBack: () => void }) {
   const [updateFolder, setUpdateFolder] = useState<string | null>(null);
   // Unregistered (none, a new install): the button adds the tools; registered, it says so.
   const [agent, setAgent] = useState<string>();
+  const [notices, setNotices] = useState<string>();
+  // npm run build writes them: a dev server answers with something else.
+  const readNotices = () =>
+    notices ??
+    fetch("/third-party-notices.txt")
+      .then((answer) =>
+        answer.headers.get("content-type")?.startsWith("text/plain") ? answer.text() : "Only in a built app.",
+      )
+      .then(setNotices);
   useEffect(() => {
     update_lane().then((l) => setLane(l ?? "stable"));
     update_folder().then((f) => setUpdateFolder(f ?? null));
@@ -58,6 +67,11 @@ export function Settings({ onBack }: { onBack: () => void }) {
         {agent ?? "Add the editor tools to Claude Code"}
       </button>
       <LanguageServerSettings />
+      <h2>About</h2>
+      <details class="notices" onToggle={readNotices}>
+        <summary class="menu-item">Third-party notices</summary>
+        <pre>{notices}</pre>
+      </details>
     </section>
   );
 }

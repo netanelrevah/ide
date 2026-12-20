@@ -212,6 +212,11 @@ Known, accepted advisories (all fixed only by upstream bumps):
 - `block-buffer 0.10` GHSA-qwgh-2vcv-g2f7 — fix only in 0.12 (incompatible), needs
   upstream hashing crates to move.
 
+Licenses: `npm run build` ends with `npm run notices` (`scripts/third-party-notices.ts`), which copies the license
+files of every shipped npm package and linked crate into `dist/third-party-notices.txt`; the app embeds it and Settings
+shows it. A crate under a license missing from `src-tauri/deny.toml`'s allow list fails the audit; one with copyleft
+terms (mermaid's elkjs is EPL-2.0) needs a look before it ships.
+
 ## Design system
 
 All in the repo, nothing on the web. Tokens: `src/tokens.css`. Rules:
@@ -229,8 +234,8 @@ it to `src/design/design.tsx`.
 
 CI (`.github/workflows/ci.yml`) runs step 1 on every master push and PR, the Rust half on Linux, Windows and macOS
 (macOS skips PRs while the repo is private); `ci-ok` is the check to require. `audit.yml` runs `npm run audit` and
-`cargo deny check advisories sources` (`src-tauri/deny.toml`) on changes and weekly. Actions are pinned to commits;
-Dependabot (`.github/dependabot.yml`) bumps them and the packages, 14 days after a release.
+`cargo deny check advisories sources licenses` (`src-tauri/deny.toml`) on changes and weekly. Actions are pinned to
+commits; Dependabot (`.github/dependabot.yml`) bumps them and the packages, 14 days after a release.
 
 ## Releasing
 

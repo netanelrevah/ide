@@ -1,9 +1,26 @@
-# cargo deny check advisories sources: CI fails on a known vulnerability or a source other than crates.io.
+# cargo deny check advisories sources licenses: CI fails on a known vulnerability, a source other than crates.io, or
+# a license the app can't ship under its MIT (with the notices npm run build collects).
 
 [advisories]
 # Unmaintained or unsound crates fail only when they're ours; Tauri's transitive ones warn.
 unmaintained = "workspace"
 unsound = "workspace"
+
+[licenses]
+allow = [
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
 
 [sources]
 unknown-registry = "deny"
