@@ -26,6 +26,7 @@ hyper = { version = "=1.13.0", features = ["server", "http1"] }
 hyper-util = { version = "=0.1.21", features = ["tokio"] }
 http-body-util = "=0.1.5"
 getrandom = "=0.4.3"
+sha2 = "=0.11.3"
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree (Tauri's): the project window's subclass that keeps a lone Alt out of the system menu, and the

@@ -382,7 +382,7 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
     tasks.edit({ operation: "update", id: task.id, fields: { state: taskStates[(Math.max(at, 0) + 1) % 3]![0] } });
   };
   return (
-    <div class="notes">
+    <div class="notes" data-tasks-shell={claude ? shellKey : undefined}>
       {claude ? (
         <NoteList
           name="Tasks"

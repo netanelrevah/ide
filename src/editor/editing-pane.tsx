@@ -39,6 +39,7 @@ const checkDiagram = (path: string) => {
 };
 
 type Latest = {
+  active: boolean;
   cwd: string;
   file?: { path: string };
   view?: EditorView;
@@ -107,6 +108,18 @@ function useAgentTools(project: string, latest: { current: Latest }) {
           case "stop_tour":
             endTour();
             return {};
+          // Not an agent's tool: mcp_server.rs asks it after a notes edit. Why the user can't see the list (`shell`'s
+          // tasks, or the project's notes), or null.
+          case "notes_hidden_reason": {
+            const { shell } = args as { shell?: string };
+            if (document.hidden || !latest.current.active) return "the IDE window is hidden or shows another project";
+            const card = [...document.querySelectorAll<HTMLElement>(".notes")].find((notes) =>
+              notes.checkVisibility({ visibilityProperty: true }),
+            );
+            if (!card) return "the window is too narrow for the notes card (2352 px)";
+            if (shell && card.dataset.tasksShell !== shell) return "the terminal shows another shell";
+            return null;
+          }
         }
         throw `no editor tool ${tool}`;
       }),
@@ -217,8 +230,8 @@ export function EditingPane({
   }, [active, !tour]);
   // A call can come before an effect would re-register its listener with the new file.
   const tools = { showHighlight, showDiagramHighlight, startTour, endTour, setPreviewing };
-  const latest = useRef<Latest>({ cwd, file, view, onOpen, ...tools });
-  latest.current = { cwd, file, view, onOpen, ...tools };
+  const latest = useRef<Latest>({ active, cwd, file, view, onOpen, ...tools });
+  latest.current = { active, cwd, file, view, onOpen, ...tools };
   useAgentTools(project, latest);
   const languageServers = useLanguageServers(project, cwd, onOpen);
   useLanguageServerKeys(active, latest);
