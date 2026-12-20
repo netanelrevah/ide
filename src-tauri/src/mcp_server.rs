@@ -7,6 +7,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
 use hyper::{Method, Request, Response, StatusCode};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -379,18 +380,42 @@ async fn read_notes_hidden_reason(server: &Server, endpoint: &Endpoint, name: &s
     }
 }
 
-/// What `initialize` tells the agent about using the tools at all; each tool's own description says how.
-const INSTRUCTIONS: &str = "The IDE the user runs this shell in, beside you. Use it to show, not to tell:
-- To point the user at code, highlight its lines (`highlight_lines`, a short tooltip saying why) rather than quoting \
-it; to walk them through several places, `start_tour`. Open a file (`open_file`) when they should work in it.
-- For a flow or a structure, write a mermaid file (.mmd) and show it with `open_file` and `preview: true`; point at \
-its parts with `highlight_diagram`.
-- Keep this shell's task list (`list_tasks`, `add_task`, `update_task`, …) as your plan for multi-step work: add the \
-steps, mark each in progress and done as you go. Read it before you change it, and change one task at a time; the \
-user edits it too.
-- Snippets and bookmarks belong to the project and the user: add one when it'll be wanted again (a command, a file \
-and line, a URL), not for this task alone.
-- `get_open_file` says what the user is looking at and their unsaved edits: read it when they say \"this\" or \"here\".";
+/// What `initialize` tells the agent about using the tools at all; each tool's own description says how. Claude Code
+/// loads only this and the tools' names upfront (the rest on a search, its first 4096 characters at most): each line
+/// opens with when, so the agent reaches for the tool.
+const INSTRUCTIONS: &str = include_str!("mcp_instructions.md");
+
+/// The long form of INSTRUCTIONS, as a skill (MCP's skills extension) Claude Code loads when its description fits.
+/// Its URI ends in its folder's name, which is its name.
+const SKILL_URI: &str = "skill://ide/SKILL.md";
+const SKILL: &str = include_str!("../skills/ide/SKILL.md");
+
+/// The skill's entry in `skills/list`: its frontmatter (flat `key: value` lines), and its one file's digest and size,
+/// which the client checks.
+fn describe_skill() -> Value {
+    let frontmatter: serde_json::Map<String, Value> = SKILL
+        .lines()
+        .skip(1)
+        .take_while(|line| *line != "---")
+        .filter_map(|line| line.split_once(": "))
+        .map(|(key, value)| (key.to_owned(), value.into()))
+        .collect();
+    let digest: String = Sha256::digest(SKILL).iter().map(|byte| format!("{byte:02x}")).collect();
+    json!({
+        "uri": SKILL_URI,
+        "frontmatter": frontmatter,
+        "resources": [{"uri": SKILL_URI, "digest": format!("sha256:{digest}"), "size": SKILL.len()}],
+    })
+}
+
+/// `result` as revision 2026-07-28 caches it; older clients ignore the fields. The tools and the skill change only
+/// with the IDE's version, and differ by endpoint.
+fn cacheable(mut result: Value) -> Value {
+    result["resultType"] = "complete".into();
+    result["ttlMs"] = 300_000.into();
+    result["cacheScope"] = "private".into();
+    result
+}
 
 fn list_tools() -> Value {
     let line = json!({"type": "integer", "minimum": 1});
@@ -504,16 +529,35 @@ async fn call(
     method: &Value,
     params: &Value,
 ) -> Result<Value, (i64, String)> {
+    let capabilities = json!({"tools": {}, "resources": {}, "extensions": {"io.modelcontextprotocol/skills": {}}});
+    let server_info = json!({"name": AGENT_SERVER_NAME, "version": env!("CARGO_PKG_VERSION")});
     match (method.as_str(), endpoint) {
+        // Revisions before 2026-07-28 open with it; later ones may ask `server/discover`, or nothing.
         (Some("initialize"), _) => Ok(json!({
             "protocolVersion": params["protocolVersion"],
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": AGENT_SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
+            "capabilities": capabilities,
+            "serverInfo": server_info,
             "instructions": INSTRUCTIONS,
         })),
+        (Some("server/discover"), _) => Ok(cacheable(json!({
+            "supportedVersions": ["2026-07-28"],
+            "capabilities": capabilities,
+            "_meta": {"io.modelcontextprotocol/serverInfo": server_info},
+            "instructions": INSTRUCTIONS,
+        }))),
         (Some("ping"), _) => Ok(json!({})),
-        (Some("tools/list"), None) => Ok(json!({"tools": []})),
-        (Some("tools/list"), Some(_)) => Ok(json!({"tools": list_tools()})),
+        (Some("tools/list"), None) => Ok(cacheable(json!({"tools": []}))),
+        (Some("tools/list"), Some(_)) => Ok(cacheable(json!({"tools": list_tools()}))),
+        (Some("skills/list"), None) => Ok(cacheable(json!({"skills": []}))),
+        (Some("skills/list"), Some(_)) => Ok(cacheable(json!({"skills": [describe_skill()]}))),
+        (Some("skills/get"), Some(_)) if params["uri"] == SKILL_URI => {
+            Ok(cacheable(json!({"skill": describe_skill()})))
+        }
+        (Some("resources/list"), _) => Ok(cacheable(json!({"resources": []}))),
+        (Some("resources/read"), Some(_)) if params["uri"] == SKILL_URI => Ok(cacheable(json!({
+            "contents": [{"uri": SKILL_URI, "mimeType": "text/markdown", "text": SKILL}],
+        }))),
+        (Some("skills/get" | "resources/read"), _) => Err((-32602, format!("no skill file {}", params["uri"]))),
         (Some("tools/call"), None) => Err((-32602, "no project: this agent didn't start in an IDE shell".into())),
         (Some("tools/call"), Some(endpoint)) => {
             let project = &endpoint.project;

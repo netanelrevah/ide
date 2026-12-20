@@ -176,6 +176,48 @@ fn initialize_tells_the_agent_when_to_use_the_tools() {
     let initialize = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
     let answer = send(&project_path(), AUTHORIZED, initialize);
     assert!(answer.contains(r#""instructions":"The IDE the user runs"#), "{answer}");
+    assert!(
+        INSTRUCTIONS.len() < 4096,
+        "Claude Code cuts the instructions at 4096 characters"
+    );
+}
+
+/// The result of one JSON-RPC call to a shell's endpoint, or its error.
+fn call_method(method: &str, params: Value) -> Value {
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+    let response = send(&project_path(), AUTHORIZED, &request.to_string());
+    let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    if body["error"].is_null() {
+        body["result"].clone()
+    } else {
+        body["error"].clone()
+    }
+}
+
+#[test]
+fn a_shell_serves_its_skill_whose_digest_and_size_match_the_file() {
+    let discovered = call_method("server/discover", json!({}));
+    assert_eq!(
+        discovered["capabilities"]["extensions"],
+        json!({"io.modelcontextprotocol/skills": {}})
+    );
+    let skill = call_method("skills/list", json!({}))["skills"][0].clone();
+    let name = skill["frontmatter"]["name"].as_str().unwrap();
+    assert_eq!(skill["uri"], format!("skill://{name}/SKILL.md"));
+    assert_eq!(call_method("skills/get", json!({"uri": skill["uri"]}))["skill"], skill);
+    let read = call_method("resources/read", json!({"uri": skill["uri"]}));
+    let text = read["contents"][0]["text"].as_str().unwrap();
+    let digest: String = Sha256::digest(text).iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(
+        skill["resources"],
+        json!([{"uri": skill["uri"], "digest": format!("sha256:{digest}"), "size": text.len()}])
+    );
+    let description = skill["frontmatter"]["description"].as_str().unwrap();
+    assert!(description.starts_with("Work beside the user's IDE"), "{description}");
+    assert_eq!(
+        call_method("skills/get", json!({"uri": "skill://other/SKILL.md"}))["code"],
+        -32602
+    );
 }
 
 #[test]
