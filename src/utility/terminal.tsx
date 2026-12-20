@@ -20,21 +20,27 @@ import { mac } from "../keymap";
    Bold is 500, the heaviest bundled weight (700 would be faked, smearing the glyphs). */
 const ansiColours = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 
-export function openXterm(host: HTMLElement) {
+/* The host's font, read again on every fit: FHD's 12 px (project.css) follows the screen, so a shell opened on another
+   one would keep 13 px past its card's 80 columns. */
+function readHostFont(host: HTMLElement) {
   const style = getComputedStyle(host);
-  const token = (name: string) => style.getPropertyValue(name);
   const fontSize = Number.parseFloat(style.fontSize),
-    fontFamily = token("--font-mono");
+    fontFamily = style.getPropertyValue("--font-mono");
   // xterm's lineHeight scales its glyph box (the font's ascent + descent, in device pixels) and floors the row, not
   // the font size: this ratio makes the row the host's CSS line height, the editor's.
   const measure = new OffscreenCanvas(1, 1).getContext("2d")!;
   measure.font = `${fontSize}px ${fontFamily}`;
   const metrics = measure.measureText("W");
   const glyphBox = Math.ceil((metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent) * devicePixelRatio);
+  const lineHeight = (Number.parseFloat(style.lineHeight) * devicePixelRatio + 0.5) / glyphBox;
+  return { fontFamily, fontSize, lineHeight };
+}
+
+export function openXterm(host: HTMLElement) {
+  const style = getComputedStyle(host);
+  const token = (name: string) => style.getPropertyValue(name);
   const term = new XTerm({
-    fontFamily,
-    fontSize,
-    lineHeight: (Number.parseFloat(style.lineHeight) * devicePixelRatio + 0.5) / glyphBox,
+    ...readHostFont(host),
     fontWeightBold: "500",
     // The editor's caret; a program can still ask for another shape (DECSCUSR).
     cursorStyle: "bar",
@@ -119,7 +125,10 @@ export function openXterm(host: HTMLElement) {
     else term.select(range.start.x, range.start.y, (last - range.start.y + 1) * term.cols - range.start.x);
   });
   // A hidden one (a restored shell's tab) proposes NaN rows, which xterm throws on.
-  const fit = () => term.resize(80, fitAddon.proposeDimensions()?.rows || term.rows);
+  const fit = () => {
+    Object.assign(term.options, readHostFont(host));
+    term.resize(80, fitAddon.proposeDimensions()?.rows || term.rows);
+  };
   fit();
   return { term, fit };
 }
