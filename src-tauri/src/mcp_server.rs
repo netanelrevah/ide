@@ -363,6 +363,22 @@ fn call_notes(notes: &Notes, endpoint: &Endpoint, name: &str, arguments: &Value)
     )
 }
 
+/// Why the user can't see the list notes tool `name` edited, as the window holding the project says (no window is a
+/// reason too); None when they can.
+async fn read_notes_hidden_reason(server: &Server, endpoint: &Endpoint, name: &str) -> Option<String> {
+    let shell = endpoint.shell.as_deref().filter(|_| name.ends_with("_task"));
+    let arguments = json!({"shell": shell});
+    match server
+        .relay
+        .ask(&endpoint.project, "notes_hidden_reason", &arguments)
+        .await
+    {
+        Ok(Value::String(reason)) => Some(reason),
+        Ok(_) => None,
+        Err(e) => Some(e),
+    }
+}
+
 /// What `initialize` tells the agent about using the tools at all; each tool's own description says how.
 const INSTRUCTIONS: &str = "The IDE the user runs this shell in, beside you. Use it to show, not to tell:
 - To point the user at code, highlight its lines (`highlight_lines`, a short tooltip saying why) rather than quoting \
@@ -514,10 +530,19 @@ async fn call(
             if EDITOR_TOOLS.contains(&name) {
                 return Ok(answer(server.relay.ask(project, name, &params["arguments"]).await));
             }
-            match call_notes(&server.notes, endpoint, name, &params["arguments"]) {
-                Some(items) => Ok(answer(items.map(Value::from))),
-                None => Err((-32602, format!("no tool {name:?}"))),
+            let Some(items) = call_notes(&server.notes, endpoint, name, &params["arguments"]) else {
+                return Err((-32602, format!("no tool {name:?}")));
+            };
+            let edited = items.is_ok() && !name.starts_with("list_");
+            let mut result = answer(items.map(Value::from));
+            if edited && let Some(reason) = read_notes_hidden_reason(server, endpoint, name).await {
+                let unseen = format!("The user can't see this list right now: {reason}. Tell them what you changed.");
+                result["content"]
+                    .as_array_mut()
+                    .expect("an array")
+                    .push(json!({"type": "text", "text": unseen}));
             }
+            Ok(result)
         }
         (method, _) => Err((-32601, format!("no method {method:?}"))),
     }

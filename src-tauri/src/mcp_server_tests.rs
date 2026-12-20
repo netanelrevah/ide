@@ -122,6 +122,20 @@ fn an_agent_edits_the_projects_snippets_and_its_shells_tasks_item_by_item() {
     );
 }
 
+#[test]
+fn an_edit_tells_the_agent_when_the_user_cant_see_the_list() {
+    let add = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "add_snippet", "arguments": {"text": "cargo test"}}});
+    let notes = fresh_notes("ide-mcp-notes-hidden");
+    let shown = send_with(notes.clone(), &project_path(), AUTHORIZED, &add.to_string());
+    assert!(!shown.contains("can't see"), "{shown}");
+    let hidden = send_with(notes, &endpoint("C:/work/beta"), AUTHORIZED, &add.to_string());
+    assert!(
+        hidden.contains("can't see this list right now: C:/work/beta is open in no IDE window"),
+        "{hidden}"
+    );
+}
+
 fn project_path() -> String {
     endpoint("C:/work/alpha")
 }
