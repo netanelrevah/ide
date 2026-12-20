@@ -95,6 +95,17 @@ test("past 2012 px the minimap is a card of 100 px beside the editor's, which ke
   expect(map.x).toBeGreaterThan(card.x + card.width);
 });
 
+test("stacked on half a 2K screen, the minimap stands beside the editor and the notes card is gone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(1000) } }, { [`last-file:${alpha}`]: file });
+  const [editing, minimap] = [page.locator(".editing"), page.getByRole("region", { name: "Minimap" })];
+  await expect(minimap.locator(".cm-minimap canvas")).toBeVisible();
+  expect((await minimap.boundingBox())!.x).toBeGreaterThan((await editing.boundingBox())!.x);
+  await expect(page.locator(".notes")).toBeHidden();
+});
+
 test("past 2012 px the minimap's card stands from the start with no file, so the first file doesn't move the editor", async ({
   page,
 }) => {

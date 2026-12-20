@@ -410,8 +410,11 @@ function useMedia(query: string) {
 function useViews() {
   const full = useMedia("(min-width: 1904px)");
   const wide = useMedia("(min-width: 990px), (max-device-width: 1920px) and (min-width: 918px)");
-  const minimap = useMedia("(min-width: 2012px)");
+  const fits = useMedia(
+    "(min-width: 1098px) and (max-width: 1903px), (max-device-width: 1920px) and (min-width: 1026px) and (max-width: 1903px), (min-width: 2012px)",
+  );
   const [splitView, setSplitView] = useRemembered<SplitView>("split-view", "stacked");
+  const minimap = fits && (full || splitView === "stacked");
   const [shown, setShown] = useState<"editing" | "utility">("editing");
   useBinding(true, {
     keys: "Alt+F12",
