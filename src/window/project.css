@@ -149,13 +149,26 @@ body:has(.project) {
     background: var(--bg-editor);
   }
 }
+/* Stacked, the minimap (app.tsx's `minimap`) beside the editor once its card and a gap fit: 1098 px, 1026 at FHD. */
+@media (min-width: 1098px) and (max-width: 1903px),
+  (max-device-width: 1920px) and (min-width: 1026px) and (max-width: 1903px) {
+  .panes {
+    grid-template: minmax(0, 2fr) minmax(0, 3fr) / auto auto;
+  }
+  .utility {
+    grid-column: 1 / 3;
+  }
+  .minimap {
+    grid-area: 2 / 2;
+  }
+}
 /* Commands, snippets and bookmarks (utility.tsx `Notes`), a card of 40 columns where the sidebar keeps its 28 beside
-   it: stacked from 1252 px, side by side past the editor with its minimap (2012 px) and the card. A section sized by
-   a drag keeps its height; the others share what's left. */
+   it: side by side, past the editor with its minimap (2012 px) and the card. Stacked, the minimap has the room. A
+   section sized by a drag keeps its height; the others share what's left. */
 .notes {
   display: none;
 }
-@media (min-width: 1252px) and (max-width: 1903px), (min-width: 2352px) {
+@media (min-width: 2352px) {
   .notes {
     flex: 0 0 40ch;
     display: flex;
