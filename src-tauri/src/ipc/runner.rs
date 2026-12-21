@@ -183,6 +183,16 @@ pub fn resize_terminal(terminals: State<Arc<Terminals>>, id: String, cols: u16, 
     terminals.resize(&id, cols, rows).map_err(|e| e.to_string())
 }
 
+/// The window's cell size and colours, as hc's `Display`: what herdr-core tells a program asking the terminal.
+#[tauri::command]
+pub fn show_terminal_display(
+    terminals: State<Arc<Terminals>>,
+    id: String,
+    display: serde_json::Value,
+) -> Result<(), String> {
+    terminals.show_display(&id, display).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn kill_terminal(terminals: State<'_, Arc<Terminals>>, id: String) -> Result<(), String> {
     terminals.kill(&id).await.map_err(|e| e.to_string())

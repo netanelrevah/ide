@@ -60,6 +60,10 @@ export const default_shell = () => invoke<string>("default_shell");
 export const write_terminal = (id: string, data: string) => invoke<void>("write_terminal", { id, data });
 export const resize_terminal = (id: string, cols: number, rows: number) =>
   invoke<void>("resize_terminal", { id, cols, rows });
+/** Mirrors herdr-core's `Display`: colours as `#rrggbb`, the cell as [width, height] pixels. */
+export type TerminalDisplay = { fg: string; bg: string; cursor: string; cell: [number, number] };
+export const show_terminal_display = (id: string, display: TerminalDisplay) =>
+  invoke<void>("show_terminal_display", { id, display });
 export const kill_terminal = (id: string) => invoke<void>("kill_terminal", { id });
 /** A fresh herdr-core process; the shells keep running and their tabs reattach. */
 export const restart_terminal_core = () => invoke<void>("restart_terminal_core");

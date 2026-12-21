@@ -15,6 +15,7 @@ pub const DATA: u8 = 0;
 pub const CREDIT: u8 = 1;
 pub const CLOSE: u8 = 2;
 pub const RESIZE: u8 = 3;
+pub const FACTS: u8 = 5;
 
 /// Gets a stream's frames as (kind, payload): DATA output, RESIZE, then CLOSE with hc's JSON reason (empty when the
 /// connection itself ended).
