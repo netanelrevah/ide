@@ -11,6 +11,8 @@ mod search;
 mod updater;
 mod watcher;
 
+pub use notes::open_url;
+
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         files::pick_file,
