@@ -9,6 +9,8 @@ import {
   type ProgramStatus,
   reconnect_terminals,
   resize_terminal,
+  show_terminal_display,
+  type TerminalDisplay,
   type TerminalMessage,
   write_terminal,
 } from "../ipc/runner";
@@ -130,7 +132,37 @@ export function openXterm(host: HTMLElement) {
     term.resize(80, fitAddon.proposeDimensions()?.rows || term.rows);
   };
   fit();
-  return { term, fit };
+  // herdr-core answers a program's cell size query (CSI 16 t) in the whole device pixels display() sends; xterm's
+  // pixel mouse reports (mode 1016, Claude Code's on a Mac) are fractional CSS ones, landing cells away. Reported as
+  // the clicked cell's middle in those whole pixels instead. `_core` is xterm's own, not its API.
+  const cell = (): [number, number] => {
+    const screen = host.querySelector<HTMLElement>(".xterm-screen")!;
+    return [
+      Math.round((screen.clientWidth / term.cols) * devicePixelRatio),
+      Math.round((screen.clientHeight / term.rows) * devicePixelRatio),
+    ];
+  };
+  type MouseReport = { col: number; row: number; x: number; y: number };
+  const encodings = (
+    term as unknown as { _core: { coreMouseService: { _encodings: Record<string, (e: MouseReport) => string> } } }
+  )._core.coreMouseService._encodings;
+  const pixels = encodings.SGR_PIXELS!;
+  encodings.SGR_PIXELS = (e) => {
+    const [width, height] = cell();
+    return pixels({ ...e, x: (e.col - 1) * width + (width >> 1), y: (e.row - 1) * height + (height >> 1) });
+  };
+  const paint = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
+  const hex = (colour = "") => {
+    paint.fillStyle = colour;
+    paint.fillRect(0, 0, 1, 1);
+    return `#${[...paint.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  };
+  // What a program asking the terminal gets told: herdr-core otherwise answers with its own defaults.
+  const display = (): TerminalDisplay => {
+    const { foreground, background, cursor } = term.options.theme ?? {};
+    return { fg: hex(foreground), bg: hex(background), cursor: hex(cursor), cell: cell() };
+  };
+  return { term, fit, display };
 }
 
 /** A command the shell ran: its line, folder, exit code and milliseconds. */
@@ -255,7 +287,7 @@ export function Terminal({
   const host = useRef<HTMLDivElement>(null);
   const [stopped, setStopped] = useState(false);
   useEffect(() => {
-    const { term, fit } = openXterm(host.current!);
+    const { term, fit, display } = openXterm(host.current!);
     if (focusOnOpen) term.focus();
     if (onTitle) term.onTitleChange(onTitle);
     const print = (m: TerminalMessage) => {
@@ -288,8 +320,13 @@ export function Terminal({
         : attach_terminal(attach, term.cols, term.rows, print).then(() => attach, open);
     });
     if (onCommands) recordCommands(term, host.current!, id, onCommands);
+    // Hidden, the cell measures 0.
+    const showDisplay = () => host.current?.clientHeight && id.then((i) => show_terminal_display(i, display()));
     id.then(
-      (i) => onId?.(i, key),
+      (i) => {
+        onId?.(i, key);
+        showDisplay();
+      },
       (e) => term.write(String(e)),
     );
     // xterm answers ConPTY's startup cursor query before the id is back, so input waits on it.
@@ -299,7 +336,10 @@ export function Terminal({
     let settling: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
       clearTimeout(settling);
-      settling = setTimeout(fit, 200);
+      settling = setTimeout(() => {
+        fit();
+        showDisplay();
+      }, 200);
     });
     observer.observe(host.current!);
     return () => {

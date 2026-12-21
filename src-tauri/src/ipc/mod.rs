@@ -46,6 +46,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         runner::default_shell,
         runner::write_terminal,
         runner::resize_terminal,
+        runner::show_terminal_display,
         runner::kill,
         search::call_fd_fzf,
         search::call_rg,

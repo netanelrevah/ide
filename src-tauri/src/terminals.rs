@@ -47,6 +47,8 @@ struct Shown {
     cwd: String,
     cols: u16,
     rows: u16,
+    /// The window's cell size and colours (hc's `Display`), for programs that ask the terminal; null until sent.
+    display: Value,
     events: Channel,
 }
 
@@ -208,9 +210,14 @@ impl Terminals {
             .lock()
             .unwrap()
             .get(id)
-            .map(|s| (s.cols, s.rows, s.window.clone(), s.events.clone()));
-        let (cols, rows, window, events) = shown.ok_or_else(|| not_shown(id))?;
-        self.attach_on(herdr, id, cols, rows, &window, events).await
+            .map(|s| (s.cols, s.rows, s.window.clone(), s.events.clone(), s.display.clone()));
+        let (cols, rows, window, events, display) = shown.ok_or_else(|| not_shown(id))?;
+        self.attach_on(herdr, id, cols, rows, &window, events).await?;
+        if display.is_null() {
+            Ok(())
+        } else {
+            self.show_display(id, display)
+        }
     }
 
     /// Output as ArrayBuffers, a reset first: an attach paints the screen and scrollback whole. An exit or a kill ends
@@ -306,6 +313,7 @@ impl Terminals {
                 .into(),
             cols,
             rows,
+            display: Value::Null,
             events: events.clone(),
         };
         // A reattach replaces its own stream, already closed by the core or gone with the old connection.
@@ -337,6 +345,19 @@ impl Terminals {
         self.current()
             .ok_or_else(|| not_shown(id))?
             .send(channel, herdr::RESIZE, &size)
+    }
+
+    /// A shown terminal's cell size and colours, kept for its reattach.
+    pub fn show_display(&self, id: &str, display: Value) -> Result<()> {
+        let channel = {
+            let mut shown = self.shown.lock().unwrap();
+            let shown = shown.get_mut(id).ok_or_else(|| not_shown(id))?;
+            shown.display = display.clone();
+            shown.channel
+        };
+        self.current()
+            .ok_or_else(|| not_shown(id))?
+            .send(channel, herdr::FACTS, display.to_string().as_bytes())
     }
 
     /// The project's live shells, in start order, that no other window shows.
