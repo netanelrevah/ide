@@ -593,6 +593,21 @@ pub fn open(app: &AppHandle, path: &Path, into: Option<&WebviewWindow>) -> tauri
     Ok(label)
 }
 
+/// Keeps the window on the app's own page: a link elsewhere (a language server's hover, say) opens in the browser.
+fn stay_on_page(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
+    let dev = app.config().build.dev_url.clone().filter(|_| tauri::is_dev());
+    move |url| {
+        let own = match &dev {
+            Some(dev) => url.origin() == dev.origin(),
+            None => url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"),
+        };
+        if !own {
+            let _ = crate::ipc::open_url(url.to_string());
+        }
+        own
+    }
+}
+
 /// A new project window titled `path`, built hidden at the project's last place, for the caller to show.
 fn build_window(app: &AppHandle, path: &str) -> tauri::Result<WebviewWindow> {
     static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(0);
@@ -602,7 +617,12 @@ fn build_window(app: &AppHandle, path: &str) -> tauri::Result<WebviewWindow> {
         .inner_size(1200.0, 800.0)
         .visible(false) // shown once placed
         .accept_first_mouse(true) // macOS: else the click that focuses the window is dropped, not sent to the page
-        .focused(false); // WebView2 would take focus on creation, over what the user works in on a session restore
+        .focused(false) // WebView2 would take focus on creation, over what the user works in on a session restore
+        .on_navigation(stay_on_page(app))
+        .on_new_window(|url, _| {
+            let _ = crate::ipc::open_url(url.into());
+            tauri::webview::NewWindowResponse::Deny
+        });
     // The top bar draws the window's buttons; a Mac's traffic lights stay, over it.
     #[cfg(target_os = "macos")]
     let builder = builder
