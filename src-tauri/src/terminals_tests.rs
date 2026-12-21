@@ -86,13 +86,14 @@ fn a_program_asking_the_cell_size_gets_the_one_the_window_showed() {
             .await
             .unwrap();
         terminals.show_display(&id, json!({"cell": [15, 34]})).unwrap();
+        // PowerShell takes the answer as typed keys, and PSReadLine colours them: the text without CSI sequences. bash's
+        // readline would eat its `ESC [6;` as a key, so a Unix shell reads the answer itself.
         let ask = if cfg!(windows) {
             "[Console]::Write([char]27 + '[16t')\r"
         } else {
-            "printf '\\033[16t'\r"
+            "printf '\\033[16t'; read -rs -d t answer; echo \"${answer#*[}\"\r"
         };
         terminals.write(&id, ask.as_bytes()).unwrap();
-        // The shell takes the answer as typed keys, and its line editor colours them: the text without CSI sequences.
         let typed = || {
             let shown = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
             let mut chars = shown.chars();
@@ -107,7 +108,7 @@ fn a_program_asking_the_cell_size_gets_the_one_the_window_showed() {
             text
         };
         let answered = async {
-            while !typed().contains("6;34;15t") {
+            while !typed().contains("6;34;15") {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
         };
