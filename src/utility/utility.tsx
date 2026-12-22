@@ -148,14 +148,16 @@ function Sidebar({ context, children }: { context: Page[]; children: ComponentCh
         {children}
       </div>
       <div class="sidebar-split" onPointerDown={dragHeight(setSpacesHeight)} />
-      <div class="tabs sidebar-pages" role="tablist" aria-label="Context">
-        {contextTabs((key) => page === key)}
-      </div>
-      {context.map((p) => (
-        <div key={p.key} class={`sidebar-half${half === p.key ? " shown" : ""}${page === p.key ? " current" : ""}`}>
-          {p.content}
+      <div class="sidebar-context">
+        <div class="tabs sidebar-pages" role="tablist" aria-label="Context">
+          {contextTabs((key) => page === key)}
         </div>
-      ))}
+        {context.map((p) => (
+          <div key={p.key} class={`sidebar-half${half === p.key ? " shown" : ""}${page === p.key ? " current" : ""}`}>
+            {p.content}
+          </div>
+        ))}
+      </div>
     </nav>
   );
 }
