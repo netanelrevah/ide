@@ -48,7 +48,7 @@ function connect() {
       return id;
     },
     unregisterCallback,
-    async invoke(command: string, args: Record<string, unknown> = {}) {
+    async invoke(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
       switch (command) {
         case "plugin:event|listen": {
           const { event, handler } = args as { event: string; handler: number };
@@ -68,6 +68,12 @@ function connect() {
           return false;
       }
       if (command.startsWith("plugin:window|")) return;
+      // Rust's native dialogs need a window: a tab types the path, Cancel as the dialog's.
+      if (command === "pick_file") return prompt("File to open", args.root as string);
+      if (command === "pick_project") {
+        const path = prompt("Folder to open");
+        return path ? internals.invoke("open_project", { path, newWindow: false }) : undefined;
+      }
       const id = nextId++;
       return new Promise((resolve, reject) => {
         calls.set(id, { resolve, reject });
