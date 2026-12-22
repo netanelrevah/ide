@@ -14,8 +14,12 @@ mod search;
 mod updater;
 mod watcher;
 
-pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
-    let commands = [
+pub use caller::{Caller, ChannelId};
+pub use commands::{Answer, Commands, Reply};
+
+/// Every command, for Tauri's invoke handler and the webapp's sockets alike.
+pub fn commands() -> Commands {
+    [
         files::add,
         projects::add,
         runner::add,
@@ -28,6 +32,5 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         updater::add,
     ]
     .into_iter()
-    .fold(commands::Commands::default(), |commands, add| add(commands));
-    move |invoke| commands.dispatch(invoke).is_none()
+    .fold(Commands::default(), |commands, add| add(commands))
 }

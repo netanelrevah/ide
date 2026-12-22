@@ -24,7 +24,13 @@ pub struct Project {
 pub struct Id<T> {
     pub id: T,
 }
-type Task = Pin<Box<dyn Future<Output = Answer> + Send>>;
+pub type Task = Pin<Box<dyn Future<Output = Answer> + Send>>;
+
+/// A call's answer: here now (an inline command, or arguments that don't parse), or the spawned command's task.
+pub enum Reply {
+    Ready(Answer),
+    Pending(Task),
+}
 
 enum Command {
     Spawned(Box<dyn Fn(Caller, Value) -> Task + Send + Sync>),
@@ -97,29 +103,31 @@ impl Commands {
         self
     }
 
+    /// Calls command `name`; None when there's no such command.
+    pub fn call(&self, name: &str, caller: Caller, arguments: Value) -> Option<Reply> {
+        Some(match self.0.get(name)? {
+            Command::Spawned(command) => Reply::Pending(command(caller, arguments)),
+            Command::Inline(command) => Reply::Ready(command(caller, arguments)),
+        })
+    }
+
     /// Answers a window's `invoke` when its command is here, else hands it back.
     pub fn dispatch(&self, invoke: Invoke) -> Option<Invoke> {
-        let Some(command) = self.0.get(invoke.message.command()) else {
+        if !self.0.contains_key(invoke.message.command()) {
             return Some(invoke);
-        };
+        }
         let caller = Caller::from_webview(invoke.message.webview_ref());
         let InvokeBody::Json(arguments) = invoke.message.payload() else {
             invoke.resolver.reject("a command's arguments are JSON");
             return None;
         };
-        let arguments = arguments.clone();
-        match command {
-            Command::Spawned(command) => {
-                let task = command(caller, arguments);
-                invoke.resolver.respond_async_serialized(async move {
-                    task.await
-                        .map(|value| InvokeResponseBody::Json(value.to_string()))
-                        .map_err(InvokeError::from)
-                })
-            }
-            Command::Inline(command) => invoke
-                .resolver
-                .respond(command(caller, arguments).map_err(InvokeError::from)),
+        match self.call(invoke.message.command(), caller, arguments.clone())? {
+            Reply::Pending(task) => invoke.resolver.respond_async_serialized(async move {
+                task.await
+                    .map(|value| InvokeResponseBody::Json(value.to_string()))
+                    .map_err(InvokeError::from)
+            }),
+            Reply::Ready(answer) => invoke.resolver.respond(answer.map_err(InvokeError::from)),
         }
         None
     }

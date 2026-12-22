@@ -27,6 +27,9 @@ hyper-util = { version = "=0.1.21", features = ["tokio"] }
 http-body-util = "=0.1.5"
 getrandom = "=0.4.3"
 sha2 = "=0.11.3"
+# The webapp's socket, over hyper's upgrade: the handshake's accept key only, no client, no TLS.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree (Tauri's): the project window's subclass that keeps a lone Alt out of the system menu, and the

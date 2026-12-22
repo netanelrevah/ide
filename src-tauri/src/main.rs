@@ -19,6 +19,7 @@ mod terminals;
 mod tray;
 mod updater;
 mod watcher;
+mod webapp_server;
 
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
@@ -29,6 +30,13 @@ pub fn stop_children(app: &AppHandle) {
     app.state::<language_servers::LanguageServers>().kill_all();
 }
 
+/// A closed window or tab. Its shells live on in herdr-core until its projects open again.
+pub fn forget_window(app: &AppHandle, label: &str) {
+    app.state::<tray::Windows>().edit(app, |windows| windows.remove(label));
+    app.state::<Arc<terminals::Terminals>>().detach(label, None);
+    app.state::<language_servers::LanguageServers>().stop_window(label);
+}
+
 fn main() {
     #[cfg(target_os = "macos")]
     {
@@ -37,13 +45,23 @@ fn main() {
         }
         runner::adopt_login_environment();
     }
-    tauri::Builder::default()
+    // Browser tabs, no windows: a process of its own, beside the app if it runs.
+    let headless = std::env::args().any(|arg| arg == "--headless");
+    let commands = Arc::new(ipc::commands());
+    let dispatching = commands.clone();
+    let mut context = tauri::generate_context!();
+    let builder = if headless {
+        context.config_mut().app.windows.clear();
+        tauri::Builder::default()
+    } else {
         // Registered first so a second launch exits before building anything.
-        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             tray::on_launch(app, &args, cwd.as_ref())
         }))
+    };
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             app.manage(tray::Placements::load(app.handle()));
@@ -70,18 +88,29 @@ fn main() {
                 relay: relay.clone(),
                 notes: notes.clone(),
             });
-            tauri::async_runtime::spawn(async move {
-                match tokio::net::TcpListener::bind(("127.0.0.1", mcp_server::PORT)).await {
-                    Ok(listener) => mcp_server::serve(listener, server).await,
-                    Err(e) => eprintln!("MCP server: port {}: {e}", mcp_server::PORT),
-                }
-            });
             app.manage(token);
             app.manage(relay);
             app.manage(notes);
             app.manage(shell_integration::ShellIntegration::install(
                 app.path().app_data_dir()?.join("shell-integration"),
             )?);
+            if headless {
+                // ponytail: no MCP server, its port is the app's; the agents' tools in a tab's shells wait for its own.
+                app.manage(webapp_server::Sockets::default());
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = webapp_server::serve(handle, commands).await {
+                        eprintln!("webapp server: {e}");
+                    }
+                });
+                return Ok(());
+            }
+            tauri::async_runtime::spawn(async move {
+                match tokio::net::TcpListener::bind(("127.0.0.1", mcp_server::PORT)).await {
+                    Ok(listener) => mcp_server::serve(listener, server).await,
+                    Err(e) => eprintln!("MCP server: port {}: {e}", mcp_server::PORT),
+                }
+            });
             tray::setup(app.handle())?;
             tray::on_launch(
                 app.handle(),
@@ -102,16 +131,7 @@ fn main() {
             WindowEvent::Focused(false) if window.label() == "main" => tray::hide_panel_on_blur(window),
             WindowEvent::Focused(focused) if window.label() != "main" => tray::remember_focus(window, *focused),
             WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() != "main" => tray::remember_place(window),
-            // A closed window's shells live on in herdr-core until its projects open again.
-            WindowEvent::Destroyed => {
-                window
-                    .state::<tray::Windows>()
-                    .edit(window.app_handle(), |windows| windows.remove(window.label()));
-                window.state::<Arc<terminals::Terminals>>().detach(window.label(), None);
-                window
-                    .state::<language_servers::LanguageServers>()
-                    .stop_window(window.label());
-            }
+            WindowEvent::Destroyed => forget_window(window.app_handle(), window.label()),
             _ => {}
         })
         .manage(tray::Windows::default())
@@ -121,8 +141,8 @@ fn main() {
         .manage(Arc::new(terminals::Terminals::default()))
         .manage(watcher::Watchers::default())
         .manage(updater::PendingUpdate::default())
-        .invoke_handler(ipc::handler())
-        .build(tauri::generate_context!())
+        .invoke_handler(move |invoke| dispatching.dispatch(invoke).is_none())
+        .build(context)
         .expect("error while building tauri application")
         // A quit drops herdr-core's connection, which detaches the shells.
         .run(|app, event| {

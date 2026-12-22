@@ -12,6 +12,9 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
   `fn(Caller, Arguments)` (`Arguments` one serde struct, camelCase as the page sends it; `IgnoredAny` for none), its
   states from `caller.app.state()`. The module's `add` registers each in `ipc::commands::Commands` by name: `add`
   (spawned), `add_async`, or `add_inline` for one whose order matters (a terminal's keystrokes).
+- A command never assumes a native window: `ide --headless` serves the same `Commands` to browser tabs over a socket
+  (`webapp_server.rs`), each tab a label as a window is. A channel argument is `ipc::ChannelId` and becomes a channel
+  through `caller.channel(id)`; closing anything per window goes in `forget_window`, which both call.
 - They're called only through typed wrappers in `src/ipc/<module>.ts` (the only `invoke` callers). Command names are
   snake_case and identical on both sides, wrappers included.
 - Grant webview permissions in `src-tauri/capabilities/`: least privilege, only what a feature needs.
