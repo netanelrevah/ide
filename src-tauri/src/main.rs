@@ -22,7 +22,7 @@ mod watcher;
 mod webapp_server;
 
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 /// On quit, and before the updater's installer, whose `process::exit` skips `RunEvent::Exit`.
 pub fn stop_children(app: &AppHandle) {
@@ -72,15 +72,14 @@ fn main() {
                 let windows = handle.state::<tray::Windows>();
                 let window = windows.0.lock().expect("windows lock").window_holding(project);
                 let window = window.ok_or_else(|| format!("{project} is open in no IDE window"))?;
-                handle
-                    .emit_to(&window, "mcp-request", request)
-                    .map_err(|e| e.to_string())
+                webapp_server::notify(&handle, Some(&window), "mcp-request", request).map_err(|e| e.to_string())
             }));
             let emitting = app.handle().clone();
             let notes = Arc::new(notes::Notes::new(
                 app.path().app_data_dir()?.join("projects"),
                 move |project, list| {
-                    let _ = emitting.emit("notes-changed", serde_json::json!({"project": project, "list": list}));
+                    let changed = serde_json::json!({"project": project, "list": list});
+                    let _ = webapp_server::notify(&emitting, None, "notes-changed", changed);
                 },
             ));
             let server = Arc::new(mcp_server::Server {

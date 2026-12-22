@@ -9,7 +9,7 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 const TRAY_ICON: &str = "tray";
@@ -587,7 +587,7 @@ pub fn open(app: &AppHandle, path: &Path, into: Option<&str>) -> tauri::Result<S
     if new_window {
         return Ok(label);
     }
-    app.emit_to(&label, "show-project", &path)?;
+    crate::webapp_server::notify(app, Some(&label), "show-project", &path)?;
     show(&app.get_webview_window(&label).expect("registered window"))?;
     Ok(label)
 }

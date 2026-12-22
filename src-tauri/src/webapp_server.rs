@@ -7,18 +7,18 @@ use futures_util::{SinkExt, StreamExt};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
-    CONNECTION, CONTENT_TYPE, COOKIE, HeaderMap, LOCATION, ORIGIN, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SET_COOKIE,
-    UPGRADE,
+    CONNECTION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HeaderMap, LOCATION, ORIGIN, SEC_WEBSOCKET_ACCEPT,
+    SEC_WEBSOCKET_KEY, SET_COOKIE, UPGRADE,
 };
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -51,11 +51,35 @@ impl Sockets {
     }
 }
 
+/// Rust's event `event` for the pages of `target` (a window's or a tab's label), or for every page: Tauri's emit for
+/// windows, a text frame `{"event", "payload"}` for tabs.
+pub fn notify<S: Serialize + Clone>(
+    app: &AppHandle,
+    target: Option<&str>,
+    event: &str,
+    payload: S,
+) -> tauri::Result<()> {
+    if let Some(sockets) = app.try_state::<Sockets>() {
+        let frame = Message::text(json!({"event": event, "payload": serde_json::to_value(&payload)?}).to_string());
+        for (label, socket) in sockets.0.lock().expect("sockets lock").iter() {
+            if target.is_none_or(|target| target == label) {
+                let _ = socket.send(frame.clone());
+            }
+        }
+    }
+    match target {
+        Some(label) => app.emit_to(label, event, payload),
+        None => app.emit(event, payload),
+    }
+}
+
 struct Server {
     app: AppHandle,
     commands: Arc<Commands>,
     /// `<name>=<token>`: the cookie the sign-in sets. Named by the port, so two servers' tabs keep their own.
     cookie: String,
+    /// tauri.conf.json's, which lets the page reach only its own socket.
+    csp: String,
     port: u16,
     tabs: AtomicU64,
 }
@@ -71,7 +95,11 @@ pub async fn serve(app: AppHandle, commands: Arc<Commands>) -> std::io::Result<(
     getrandom::fill(&mut random).map_err(std::io::Error::other)?;
     let token = hex(&random);
     println!("IDE: http://127.0.0.1:{port}/?token={token}");
+    let csp = app.config().app.security.csp.as_ref().expect("tauri.conf.json's csp");
     let server = Arc::new(Server {
+        csp: csp
+            .to_string()
+            .replace("connect-src ", &format!("connect-src ws://127.0.0.1:{port} ")),
         app,
         commands,
         cookie: format!("ide-token-{port}={token}"),
@@ -126,6 +154,7 @@ fn answer(request: Request<Incoming>, server: Arc<Server>) -> Response<Full<Byte
     match server.app.asset_resolver().get(file.to_owned()) {
         Some(asset) => reply(StatusCode::OK)
             .header(CONTENT_TYPE, asset.mime_type())
+            .header(CONTENT_SECURITY_POLICY, &server.csp)
             .body(Full::new(asset.bytes.into()))
             .expect("a valid response"),
         None => refuse(StatusCode::NOT_FOUND),
@@ -199,8 +228,8 @@ fn answer_call(id: u64, answer: Answer) -> Message {
     )
 }
 
-/// A tab, while its socket is open: a window labelled `web-<n>`. Calls run in the order they come, as Tauri's handler
-/// runs them, so an inline command still runs before the next.
+/// A tab, while its socket is open: a window labelled `web-<n>`, which its first frame `{"label"}` tells it. Calls run
+/// in the order they come, as Tauri's handler runs them, so an inline command still runs before the next.
 async fn talk<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(socket: WebSocketStream<S>, server: Arc<Server>) {
     let label = format!("web-{}", server.tabs.fetch_add(1, Ordering::Relaxed));
     let (mut sink, mut stream) = socket.split();
@@ -211,6 +240,7 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(socket: WebSoc
         .lock()
         .expect("sockets lock")
         .insert(label.clone(), sending.clone());
+    let _ = sending.send(Message::text(json!({"label": label}).to_string()));
     let writer = tokio::spawn(async move {
         while let Some(message) = outgoing.recv().await {
             if sink.send(message).await.is_err() {

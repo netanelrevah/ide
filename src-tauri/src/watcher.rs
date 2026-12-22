@@ -4,6 +4,7 @@
 // ignore rules changed). notify drops a buffer overflow silently, so the webview also refreshes on window focus.
 use crate::git_config;
 use crate::search::FileLists;
+use crate::webapp_server::notify;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 use serde::Serialize;
@@ -11,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 /// A watched root: the windows watching it, once per watch (a project moving windows shows in both for a moment), its
 /// watch, and git's files outside it that decide what's ignored in it, with the folders watched for them.
@@ -67,20 +68,18 @@ impl Watchers {
             let handle = app.clone();
             let mut debouncer = new_debouncer(Duration::from_millis(200), move |batch: DebounceEventResult| {
                 let emit = |event: &str, folders: Option<Vec<String>>| {
-                    let _ = app.emit(
-                        event,
-                        FoldersChanged {
-                            cwd: root.clone(),
-                            folders,
-                        },
-                    );
+                    let changed = FoldersChanged {
+                        cwd: root.clone(),
+                        folders,
+                    };
+                    let _ = notify(&app, None, event, changed);
                 };
                 let files = app.state::<FileLists>(); // forgotten on a change: the next Files search lists them again
                 let Ok(DebouncedEventBatch::Events(events)) = batch else {
                     files.forget(&root);
                     emit("files-changed", None);
                     emit("ignore-changed", Some(vec!["".into()]));
-                    let _ = app.emit("git-changed", &root);
+                    let _ = notify(&app, None, "git-changed", &root);
                     return;
                 };
                 let paths: Vec<_> = events.into_iter().map(|event| event.path).collect();
@@ -102,7 +101,7 @@ impl Watchers {
                     emit("ignore-changed", Some(sorted.ignores));
                 }
                 if sorted.git || watchers.changed_repository_outside(&root, &paths) {
-                    let _ = app.emit("git-changed", &root);
+                    let _ = notify(&app, None, "git-changed", &root);
                 }
             })?;
             debouncer.watcher().watch(Path::new(&cwd), RecursiveMode::Recursive)?;

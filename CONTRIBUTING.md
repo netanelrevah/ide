@@ -14,7 +14,9 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
   (spawned), `add_async`, or `add_inline` for one whose order matters (a terminal's keystrokes).
 - A command never assumes a native window: `ide --headless` serves the same `Commands` to browser tabs over a socket
   (`webapp_server.rs`), each tab a label as a window is. A channel argument is `ipc::ChannelId` and becomes a channel
-  through `caller.channel(id)`; closing anything per window goes in `forget_window`, which both call.
+  through `caller.channel(id)`; closing anything per window goes in `forget_window`, which both call. Rust's events go
+  through `webapp_server::notify`, never `emit` / `emit_to`, so tabs hear them too; in the tab, `src/web-tauri.ts`
+  answers `invoke` and `listen` over the socket.
 - They're called only through typed wrappers in `src/ipc/<module>.ts` (the only `invoke` callers). Command names are
   snake_case and identical on both sides, wrappers included.
 - Grant webview permissions in `src-tauri/capabilities/`: least privilege, only what a feature needs.
@@ -51,7 +53,8 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 
 ```
 src/                  UI (Preact + TS): a folder per feature; a module several features use stays here
-  main.tsx            Entry: renders <App />
+  main.tsx            Entry: renders <App /> once web-tauri.ts is connected
+  web-tauri.ts        Tauri's IPC over the socket, in a browser tab (`ide --headless`) only
   app.tsx             App shell: tray panel, or project window (top bar, editing pane, utility pane)
   index.html          The app's page; design.html: dev-only design system page (design/design.tsx)
   tokens.css          Design tokens (colours, fonts, shapes) + local fonts; linked first

@@ -1,0 +1,90 @@
+/* Tauri in a browser tab (ide --headless): the tab's socket to Rust stands in for Tauri's IPC, as
+   tests/ui/mock-tauri.ts's mocks do, so src/ipc/*.ts stays the same. The frames are webapp_server.rs's. In Tauri, or
+   with the mock in place, it does nothing. */
+type Callback = (data: unknown) => void;
+type Frame =
+  | { label: string }
+  | { channel: number; message: unknown }
+  | { event: string; payload: unknown }
+  | { id: number; answer: unknown }
+  | { id: number; error: unknown };
+
+/** Resolved once the tab knows its label (the socket's first frame), which the page reads before it renders. */
+export const connected = "__TAURI_INTERNALS__" in window ? Promise.resolve() : connect();
+
+function connect() {
+  const socket = new WebSocket(`ws://${location.host}/socket`);
+  socket.binaryType = "arraybuffer";
+  let nextId = 1;
+  const callbacks = new Map<number, Callback>();
+  // A channel's next index: Tauri's `Channel` delivers its messages in that order.
+  const indexes = new Map<number, number>();
+  const calls = new Map<number, { resolve: Callback; reject: Callback }>();
+  // Events are heard here, not in Rust: the socket gets every event for its tab.
+  const listeners = new Map<string, number[]>();
+  const deliver = (channel: number, message: unknown) => {
+    const index = indexes.get(channel) ?? 0;
+    indexes.set(channel, index + 1);
+    callbacks.get(channel)?.({ index, message });
+  };
+  const unregisterCallback = (id: number) => {
+    callbacks.delete(id);
+    indexes.delete(id);
+  };
+  const unlisten = (event: string, id: number) => {
+    listeners.set(event, listeners.get(event)?.filter((handler) => handler !== id) ?? []);
+    unregisterCallback(id);
+  };
+  const internals = {
+    transformCallback(callback?: Callback, once = false) {
+      const id = nextId++;
+      callbacks.set(id, (data) => {
+        if (once) unregisterCallback(id);
+        callback?.(data);
+      });
+      return id;
+    },
+    unregisterCallback,
+    async invoke(command: string, args: Record<string, unknown> = {}) {
+      switch (command) {
+        case "plugin:event|listen": {
+          const { event, handler } = args as { event: string; handler: number };
+          listeners.set(event, [...(listeners.get(event) ?? []), handler]);
+          return handler;
+        }
+        case "plugin:event|unlisten":
+          return unlisten(args.event as string, args.eventId as number);
+      }
+      const id = nextId++;
+      return new Promise((resolve, reject) => {
+        calls.set(id, { resolve, reject });
+        socket.send(JSON.stringify({ id, command, arguments: args }));
+      });
+    },
+  };
+  return new Promise<void>((resolve, reject) => {
+    socket.addEventListener("error", reject);
+    socket.addEventListener("message", ({ data }) => {
+      if (data instanceof ArrayBuffer) return deliver(new DataView(data).getUint32(0), data.slice(4));
+      const frame: Frame = JSON.parse(data);
+      if ("label" in frame) {
+        const { label } = frame;
+        const metadata = { currentWindow: { label }, currentWebview: { windowLabel: label, label } };
+        Object.assign(window, {
+          __TAURI_INTERNALS__: { ...internals, metadata },
+          __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: unlisten },
+        });
+        return resolve();
+      }
+      if ("channel" in frame) return deliver(frame.channel, frame.message);
+      if ("event" in frame) {
+        for (const id of listeners.get(frame.event) ?? []) callbacks.get(id)?.({ ...frame, id });
+        return;
+      }
+      const call = calls.get(frame.id)!;
+      calls.delete(frame.id);
+      if ("error" in frame) call.reject(frame.error);
+      else call.resolve(frame.answer);
+    });
+  });
+}

@@ -4,7 +4,7 @@ use crate::config::Config;
 use crate::tray;
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, Url};
+use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -119,7 +119,7 @@ pub fn set_pending(app: &AppHandle, update: Option<(Update, Vec<u8>)>) -> tauri:
     *pending.0.lock().expect("pending update lock") = update;
     let version = pending.version();
     tray::show_update_ready(app, version.as_deref())?;
-    app.emit("update-ready", version)
+    crate::webapp_server::notify(app, None, "update-ready", version)
 }
 
 /// Windows: the installer closes the IDE and starts it again with `--restore-session` (`installerArgs`). macOS: the
