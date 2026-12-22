@@ -158,9 +158,11 @@ impl Application for WebApplication {
     // ponytail: no MCP server, its port is the desktop app's; the agents' tools in a tab's shells wait for its own.
     fn set_up(self, app: &mut App, _: Arc<mcp_server::Server>) -> Result<(), Box<dyn Error>> {
         app.manage(webapp_server::Sockets::default());
+        // Kept, like the agents' token, so a restart's tabs are still signed in.
+        let token = mcp_server::Token::load(&app.path().app_data_dir()?.join("webapp-token"))?;
         let handle = app.handle().clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = webapp_server::serve(handle, self.commands).await {
+            if let Err(e) = webapp_server::serve(handle, self.commands, &token.0).await {
                 eprintln!("webapp server: {e}");
             }
         });

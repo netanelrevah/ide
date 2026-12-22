@@ -1,8 +1,7 @@
 // The webapp's server, for `ide --headless`: the page's files and a socket per browser tab, on localhost. A tab's socket
 // carries what Tauri's IPC carries for a window: the page's calls, their answers and its channels' output. Its commands
-// run git and shells, so the socket takes only its own page (the Origin) signed in this run (the token's cookie).
+// run git and shells, so the socket takes only its own page (the Origin) signed in once (the token's cookie).
 use crate::ipc::{Answer, Caller, ChannelId, Commands, Reply};
-use crate::mcp_server::hex;
 use crate::tray;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::Full;
@@ -91,15 +90,12 @@ struct Server {
 }
 
 /// Serves on `PORT`, else any free port, until the IDE exits; prints the URL that signs a browser in.
-pub async fn serve(app: AppHandle, commands: Arc<Commands>) -> std::io::Result<()> {
+pub async fn serve(app: AppHandle, commands: Arc<Commands>, token: &str) -> std::io::Result<()> {
     let listener = match TcpListener::bind(("127.0.0.1", PORT)).await {
         Ok(listener) => listener,
         Err(_) => TcpListener::bind(("127.0.0.1", 0)).await?,
     };
     let port = listener.local_addr()?.port();
-    let mut random = [0; 16];
-    getrandom::fill(&mut random).map_err(std::io::Error::other)?;
-    let token = hex(&random);
     println!("IDE: http://127.0.0.1:{port}/?token={token}");
     let csp = app.config().app.security.csp.as_ref().expect("tauri.conf.json's csp");
     let server = Arc::new(Server {
@@ -150,7 +146,8 @@ fn answer(request: Request<Incoming>, server: Arc<Server>) -> Response<Full<Byte
         return reply(StatusCode::SEE_OTHER)
             .header(
                 SET_COOKIE,
-                format!("{}; HttpOnly; SameSite=Strict; Path=/", server.cookie),
+                // A year: the token outlives the browser's session as it does a restart.
+                format!("{}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000", server.cookie),
             )
             .header(LOCATION, path)
             .body(Full::default())
