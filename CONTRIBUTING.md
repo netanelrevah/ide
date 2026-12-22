@@ -8,15 +8,17 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 
 ### Bridge
 
-- Rust `#[tauri::command]` functions live only in `src-tauri/src/ipc/<module>.rs`, thin wrappers over the module's
-  logic, registered in `ipc::handler()` (`src-tauri/src/ipc/mod.rs`).
+- Rust commands live only in `src-tauri/src/ipc/<module>.rs`, thin wrappers over the module's logic: a plain
+  `fn(Caller, Arguments)` (`Arguments` one serde struct, camelCase as the page sends it; `IgnoredAny` for none), its
+  states from `caller.app.state()`. The module's `add` registers each in `ipc::commands::Commands` by name: `add`
+  (spawned), `add_async`, or `add_inline` for one whose order matters (a terminal's keystrokes).
 - They're called only through typed wrappers in `src/ipc/<module>.ts` (the only `invoke` callers). Command names are
   snake_case and identical on both sides, wrappers included.
 - Grant webview permissions in `src-tauri/capabilities/`: least privilege, only what a feature needs.
 - A command that takes a project (`root`, `cwd`) checks it against the calling window's projects first
-  (`tray::Windows::check_project`): the webview names it, Rust decides.
+  (`Caller::check_project`): the webview names it, Rust decides.
 - No command runs an argv from the webview: a program runs only through its own `call_<tool>` command
-  (`ipc/runner.rs` `call_command!`), whose pipeline Rust builds; the webview sends values only.
+  (`ipc/runner.rs` `Run::start`), whose pipeline Rust builds; the webview sends values only.
 
 ### TypeScript (Biome)
 

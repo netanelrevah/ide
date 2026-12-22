@@ -1,91 +1,103 @@
 // Editor commands: pick a file of the project, read it, list a folder, write it; the git-ignored folders searched. `root` must be one of the calling
 // window's projects: the files module keeps paths inside it, this keeps it one of the window's.
-use crate::{dialog, files, tray};
+use super::caller::Caller;
+use super::commands::Commands;
+use crate::{dialog, files};
+use serde::Deserialize;
+use std::convert::Infallible;
 use std::path::Path;
-use tauri::{State, WebviewWindow};
 
-/// Native file picker starting in the project, parented to its window. Cancel gives `None`.
-#[tauri::command]
-pub async fn pick_file(window: WebviewWindow, root: String) -> Option<String> {
-    let file = dialog::pick_path(&window, move |dialog| dialog.set_directory(&root).pick_file()).await?;
-    Some(file.display().to_string())
+pub fn add(commands: Commands) -> Commands {
+    commands
+        .add_async("pick_file", pick_file)
+        .add("read_file", read_file)
+        .add("delete_file", delete_file)
+        .add("missing_files", missing_files)
+        .add("list_dir", list_dir)
+        .add("searched_folders", searched_folders)
+        .add("set_searched", set_searched)
+        .add("write_file", write_file)
 }
 
-#[tauri::command(async)]
-pub fn read_file(
-    window: WebviewWindow,
-    windows: State<tray::Windows>,
+#[derive(Deserialize)]
+struct Root {
     root: String,
-    path: String,
-) -> Result<String, String> {
-    windows.check_project(window.label(), &root)?;
+}
+
+/// A file of project `root`, `path` relative to it.
+#[derive(Deserialize)]
+pub(super) struct File {
+    pub root: String,
+    pub path: String,
+}
+
+/// Native file picker starting in the project, parented to its window. Cancel gives `None`.
+async fn pick_file(caller: Caller, Root { root }: Root) -> Result<Option<String>, Infallible> {
+    let Some(window) = caller.window() else { return Ok(None) };
+    let file = dialog::pick_path(&window, move |dialog| dialog.set_directory(&root).pick_file()).await;
+    Ok(file.map(|file| file.display().to_string()))
+}
+
+fn read_file(caller: Caller, File { root, path }: File) -> Result<String, String> {
+    caller.check_project(&root)?;
     files::read(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))
 }
 
-#[tauri::command(async)]
-pub fn delete_file(
-    window: WebviewWindow,
-    windows: State<tray::Windows>,
-    root: String,
-    path: String,
-) -> Result<(), String> {
-    windows.check_project(window.label(), &root)?;
+fn delete_file(caller: Caller, File { root, path }: File) -> Result<(), String> {
+    caller.check_project(&root)?;
     files::delete(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))
 }
 
-#[tauri::command(async)]
-pub fn missing_files(
-    window: WebviewWindow,
-    windows: State<tray::Windows>,
+#[derive(Deserialize)]
+struct Files {
     root: String,
     paths: Vec<String>,
-) -> Result<Vec<String>, String> {
-    windows.check_project(window.label(), &root)?;
+}
+
+fn missing_files(caller: Caller, Files { root, paths }: Files) -> Result<Vec<String>, String> {
+    caller.check_project(&root)?;
     Ok(files::missing(Path::new(&root), paths))
 }
 
-#[tauri::command(async)]
-pub fn list_dir(
-    window: WebviewWindow,
-    windows: State<tray::Windows>,
-    root: String,
-    path: String,
-) -> Result<Vec<(String, bool, u64)>, String> {
-    windows.check_project(window.label(), &root)?;
+fn list_dir(caller: Caller, File { root, path }: File) -> Result<Vec<(String, bool, u64)>, String> {
+    caller.check_project(&root)?;
     files::list(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))
 }
 
-#[tauri::command(async)]
-pub fn searched_folders(
-    window: WebviewWindow,
-    windows: State<tray::Windows>,
-    root: String,
-) -> Result<Vec<String>, String> {
-    windows.check_project(window.label(), &root)?;
+fn searched_folders(caller: Caller, Root { root }: Root) -> Result<Vec<String>, String> {
+    caller.check_project(&root)?;
     Ok(files::searched(Path::new(&root)))
 }
 
-#[tauri::command(async)]
-pub fn set_searched(
-    window: WebviewWindow,
-    windows: State<tray::Windows>,
+#[derive(Deserialize)]
+struct Searched {
     root: String,
     folder: String,
     searched: bool,
-) -> Result<(), String> {
-    windows.check_project(window.label(), &root)?;
+}
+
+fn set_searched(caller: Caller, Searched { root, folder, searched }: Searched) -> Result<(), String> {
+    caller.check_project(&root)?;
     files::set_searched(Path::new(&root), &folder, searched).map_err(|e| format!("{folder}: {e}"))
 }
 
-#[tauri::command(async)]
-pub fn write_file(
-    window: WebviewWindow,
-    windows: State<tray::Windows>,
+#[derive(Deserialize)]
+struct Write {
     root: String,
     path: String,
     text: String,
     expected: Option<String>,
+}
+
+fn write_file(
+    caller: Caller,
+    Write {
+        root,
+        path,
+        text,
+        expected,
+    }: Write,
 ) -> Result<(), String> {
-    windows.check_project(window.label(), &root)?;
+    caller.check_project(&root)?;
     files::write(Path::new(&root), Path::new(&path), &text, expected.as_deref()).map_err(|e| format!("{path}: {e}"))
 }

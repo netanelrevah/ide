@@ -1,17 +1,39 @@
 // The editor's answer to an agent's tool call that `mcp_server::Relay` sent it as `mcp-request`, and the tools'
 // registration with Claude Code (the tray panel's settings).
+use super::caller::Caller;
+use super::commands::Commands;
 use crate::mcp_server::{Relay, build_agent_lookup, build_agent_registration};
 use crate::runner::{fresh_environment, spawn};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::process::{Child, Stdio};
 use std::sync::Arc;
-use tauri::State;
+use tauri::Manager;
+
+pub fn add(commands: Commands) -> Commands {
+    commands
+        .add_inline("answer_mcp", answer_mcp)
+        .add("agent_registered", agent_registered)
+        .add("register_agent", register_agent)
+}
+
+#[derive(Deserialize)]
+struct AnswerArguments {
+    id: u64,
+    result: Value,
+    error: Option<String>,
+}
 
 /// `error` set: the tool failed, saying so; else `result` is its answer.
-#[tauri::command]
-pub fn answer_mcp(relay: State<Arc<Relay>>, id: u64, result: Value, error: Option<String>) {
-    relay.answer(id, error.map_or(Ok(result), Err));
+fn answer_mcp(caller: Caller, AnswerArguments { id, result, error }: AnswerArguments) -> Result<(), Infallible> {
+    caller
+        .app
+        .state::<Arc<Relay>>()
+        .answer(id, error.map_or(Ok(result), Err));
+    Ok(())
 }
 
 /// Runs `argv` (a `claude` command) as a shell would find it; fails with what it printed.
@@ -31,12 +53,10 @@ fn run_agent_command(argv: &[String]) -> Result<(), String> {
         .ok_or_else(|| printed.trim().into())
 }
 
-#[tauri::command(async)]
-pub fn agent_registered() -> bool {
-    run_agent_command(&build_agent_lookup()).is_ok()
+fn agent_registered(_: Caller, _: IgnoredAny) -> Result<bool, Infallible> {
+    Ok(run_agent_command(&build_agent_lookup()).is_ok())
 }
 
-#[tauri::command(async)]
-pub fn register_agent() -> Result<(), String> {
+fn register_agent(_: Caller, _: IgnoredAny) -> Result<(), String> {
     run_agent_command(&build_agent_registration())
 }

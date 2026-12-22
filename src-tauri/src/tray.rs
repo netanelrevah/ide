@@ -463,12 +463,11 @@ pub fn app_data_file(app: &AppHandle, name: &str) -> tauri::Result<PathBuf> {
 
 /// A recents line: its first project as `open` does, the rest as tabs of the first one's window. A line of several
 /// goes back on top of the recents.
-pub fn open_recent_line(app: &AppHandle, line: &str, into: Option<&WebviewWindow>) -> tauri::Result<()> {
+pub fn open_recent_line(app: &AppHandle, line: &str, into: Option<&str>) -> tauri::Result<()> {
     let mut paths = line.split(WINDOW_PROJECTS_SEPARATOR);
     let label = open(app, Path::new(paths.next().unwrap_or_default()), into)?;
-    let window = app.get_webview_window(&label);
     for path in paths {
-        open(app, Path::new(path), window.as_ref())?;
+        open(app, Path::new(path), Some(&label))?;
     }
     Ok(())
 }
@@ -570,14 +569,14 @@ impl ProjectsByWindow {
 
 /// An open project focuses its window and tab; otherwise it becomes a new tab of `into` (a project window's "+"),
 /// or a new window. Returns the window's label.
-pub fn open(app: &AppHandle, path: &Path, into: Option<&WebviewWindow>) -> tauri::Result<String> {
+pub fn open(app: &AppHandle, path: &Path, into: Option<&str>) -> tauri::Result<String> {
     let path = std::path::absolute(path)?.to_string_lossy().into_owned();
     edit_recent(app, &path, true)?;
     // The lock is held while a new window is built, so two opens of one project don't make two windows.
     let (label, new_window) = app
         .state::<Windows>()
         .edit(app, |windows| -> tauri::Result<(String, bool)> {
-            if let Some(label) = windows.existing_window_to_show(&path, into.map(|w| w.label())) {
+            if let Some(label) = windows.existing_window_to_show(&path, into) {
                 return Ok((label, false));
             }
             let window = build_window(app, &path)?;

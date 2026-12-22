@@ -1,77 +1,117 @@
 // Project commands: open a project, manage the recent projects list (tray panel); detect a project's kind.
+use super::caller::Caller;
+use super::commands::Commands;
+use super::files::File;
 use crate::language_servers::LanguageServers;
 use crate::terminals::Terminals;
 use crate::{dialog, files, project, tray};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::path::Path;
 use std::sync::Arc;
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::Manager;
+
+pub fn add(commands: Commands) -> Commands {
+    commands
+        .add_async("pick_project", pick_project)
+        .add_async("open_project", open_project)
+        .add_async("close_project", close_project)
+        .add_async("move_project", move_project)
+        .add("project_window_at_cursor", project_window_at_cursor)
+        .add("project_windows", project_windows)
+        .add_inline("quit", quit)
+        .add("window_projects", window_projects)
+        .add("recent_projects", recent_projects)
+        .add("forget_project", forget_project)
+        .add("detect_project", detect_project)
+        .add("reveal_path", reveal_path)
+        .add("open_with", open_with)
+}
+
+#[derive(Deserialize)]
+struct Folder {
+    path: String,
+}
 
 /// Native folder picker, parented to the calling window; a project window gets the project as a new tab.
 /// Cancel is not an error.
 // Async: creating a window from a sync command deadlocks on Windows.
-#[tauri::command]
-pub async fn pick_project(app: AppHandle, window: WebviewWindow) -> tauri::Result<()> {
+async fn pick_project(caller: Caller, _: IgnoredAny) -> tauri::Result<()> {
+    let Some(window) = caller.window() else { return Ok(()) };
     match dialog::pick_path(&window, |dialog| dialog.pick_folder()).await {
-        Some(dir) => tray::open(&app, &dir, Some(&window)).map(drop),
+        Some(dir) => tray::open(&caller.app, &dir, Some(&caller.label)).map(drop),
         None => Ok(()),
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Opening {
+    path: String,
+    new_window: bool,
+}
+
 /// From the panel or with `new_window`: a new window; from a project window's "+": a new tab there. `path` is a
 /// recents line, so it may be a window's projects, opened together.
-#[tauri::command]
-pub async fn open_project(app: AppHandle, window: WebviewWindow, path: String, new_window: bool) -> tauri::Result<()> {
-    tray::open_recent_line(&app, &path, Some(&window).filter(|_| !new_window))
+async fn open_project(caller: Caller, Opening { path, new_window }: Opening) -> tauri::Result<()> {
+    tray::open_recent_line(&caller.app, &path, Some(caller.label.as_str()).filter(|_| !new_window))
 }
 
 /// A closed tab: the calling window no longer holds `path`, so opening it again makes a new tab; its shells detach.
-#[tauri::command]
-pub async fn close_project(app: AppHandle, window: WebviewWindow, path: String) -> tauri::Result<()> {
-    forget_tab(&app, &window, &path);
-    app.state::<Arc<Terminals>>().detach(window.label(), Some(&path));
+async fn close_project(caller: Caller, Folder { path }: Folder) -> tauri::Result<()> {
+    forget_tab(&caller, &path);
+    caller.app.state::<Arc<Terminals>>().detach(&caller.label, Some(&path));
     Ok(())
 }
 
-fn forget_tab(app: &AppHandle, window: &WebviewWindow, path: &str) {
+fn forget_tab(Caller { label, app }: &Caller, path: &str) {
     app.state::<tray::Windows>()
-        .edit(app, |windows| windows.close(window.label(), path));
-    app.state::<LanguageServers>().stop_project(window.label(), path);
+        .edit(app, |windows| windows.close(label, path));
+    app.state::<LanguageServers>().stop_project(label, path);
+}
+
+#[derive(Deserialize)]
+struct Moving {
+    path: String,
+    to: Option<String>,
 }
 
 /// Moves a tab to window `to` (a label), or to a new window, with its shells. The page leaves its editor state in
 /// localStorage for the new window first. The shells are let go before the tab shows: a window that lists them while
 /// this one still shows them finds none of its own and starts a fresh one.
-#[tauri::command]
-pub async fn move_project(
-    app: AppHandle,
-    window: WebviewWindow,
-    path: String,
-    to: Option<String>,
-) -> tauri::Result<()> {
-    let target = to.and_then(|label| app.get_webview_window(&label));
-    app.state::<Arc<Terminals>>().detach(window.label(), Some(&path));
-    forget_tab(&app, &window, &path);
-    tray::open(&app, Path::new(&path), target.as_ref()).map(drop)
+async fn move_project(caller: Caller, Moving { path, to }: Moving) -> tauri::Result<()> {
+    let target = to.filter(|label| caller.app.get_webview_window(label).is_some());
+    caller.app.state::<Arc<Terminals>>().detach(&caller.label, Some(&path));
+    forget_tab(&caller, &path);
+    tray::open(&caller.app, Path::new(&path), target.as_deref()).map(drop)
 }
 
 /// The project window on top under the cursor, where a dragged tab drops; None over anything else.
-#[tauri::command(async)]
 #[cfg_attr(not(windows), allow(unused_variables))]
-pub fn project_window_at_cursor(app: AppHandle, windows: State<tray::Windows>) -> tauri::Result<Option<String>> {
+fn project_window_at_cursor(caller: Caller, _: IgnoredAny) -> tauri::Result<Option<String>> {
     #[cfg(not(windows))]
     return Ok(None);
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::POINT;
         use windows_sys::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
+        let app = &caller.app;
         let cursor = app.cursor_position()?;
         let point = POINT {
             x: cursor.x as i32,
             y: cursor.y as i32,
         };
         let on_top = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
-        let labels: Vec<String> = windows.0.lock().expect("windows lock").keys().cloned().collect();
+        let labels: Vec<String> = app
+            .state::<tray::Windows>()
+            .0
+            .lock()
+            .expect("windows lock")
+            .keys()
+            .cloned()
+            .collect();
         Ok(labels.into_iter().find(|label| {
             app.get_webview_window(label)
                 .and_then(|window| window.hwnd().ok())
@@ -81,47 +121,44 @@ pub fn project_window_at_cursor(app: AppHandle, windows: State<tray::Windows>) -
 }
 
 /// Project window label → its projects in tab order.
-#[tauri::command(async)]
-pub fn project_windows(windows: State<tray::Windows>) -> HashMap<String, Vec<String>> {
-    windows.0.lock().expect("windows lock").0.clone()
-}
-
-#[tauri::command]
-pub fn quit(app: AppHandle) {
-    tray::quit(&app)
-}
-
-/// The calling project window's projects, in tab order.
-#[tauri::command(async)]
-pub fn window_projects(window: WebviewWindow, windows: State<tray::Windows>) -> Vec<String> {
-    windows
+fn project_windows(caller: Caller, _: IgnoredAny) -> Result<HashMap<String, Vec<String>>, Infallible> {
+    Ok(caller
+        .app
+        .state::<tray::Windows>()
         .0
         .lock()
         .expect("windows lock")
-        .get(window.label())
-        .cloned()
-        .unwrap_or_default()
+        .0
+        .clone())
 }
 
-#[tauri::command(async)]
-pub fn recent_projects(app: AppHandle) -> tauri::Result<Vec<String>> {
-    tray::recent(&app)
+fn quit(caller: Caller, _: IgnoredAny) -> Result<(), Infallible> {
+    tray::quit(&caller.app);
+    Ok(())
 }
 
-#[tauri::command(async)]
-pub fn forget_project(app: AppHandle, path: String) -> tauri::Result<()> {
-    tray::edit_recent(&app, &path, false)
+/// The calling project window's projects, in tab order.
+fn window_projects(caller: Caller, _: IgnoredAny) -> Result<Vec<String>, Infallible> {
+    let windows = caller.app.state::<tray::Windows>();
+    let projects = windows.0.lock().expect("windows lock").get(&caller.label).cloned();
+    Ok(projects.unwrap_or_default())
 }
 
-#[tauri::command(async)]
-pub fn detect_project(path: String) -> Option<project::Project> {
-    project::detect(Path::new(&path))
+fn recent_projects(caller: Caller, _: IgnoredAny) -> tauri::Result<Vec<String>> {
+    tray::recent(&caller.app)
+}
+
+fn forget_project(caller: Caller, Folder { path }: Folder) -> tauri::Result<()> {
+    tray::edit_recent(&caller.app, &path, false)
+}
+
+fn detect_project(_: Caller, Folder { path }: Folder) -> Result<Option<project::Project>, Infallible> {
+    Ok(project::detect(Path::new(&path)))
 }
 
 /// Explorer (Finder on a Mac) with `path` selected. Explorer exits 1 even on success, so only spawn.
-#[tauri::command(async)]
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
-pub fn reveal_path(path: String) -> tauri::Result<()> {
+fn reveal_path(_: Caller, Folder { path }: Folder) -> tauri::Result<()> {
     #[cfg(windows)]
     std::os::windows::process::CommandExt::raw_arg(
         &mut std::process::Command::new("explorer"),
@@ -133,15 +170,9 @@ pub fn reveal_path(path: String) -> tauri::Result<()> {
     Ok(())
 }
 
-#[tauri::command(async)]
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
-pub fn open_with(
-    window: WebviewWindow,
-    windows: State<tray::Windows>,
-    root: String,
-    path: String,
-) -> Result<(), String> {
-    windows.check_project(window.label(), &root)?;
+fn open_with(caller: Caller, File { root, path }: File) -> Result<(), String> {
+    caller.check_project(&root)?;
     files::inside(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))?;
     let file = Path::new(&root).join(&path);
     #[cfg(windows)]
