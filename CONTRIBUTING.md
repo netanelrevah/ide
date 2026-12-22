@@ -54,7 +54,8 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 ```
 src/                  UI (Preact + TS): a folder per feature; a module several features use stays here
   main.tsx            Entry: renders <App /> once web-tauri.ts is connected
-  web-tauri.ts        Tauri's IPC over the socket, in a browser tab (`ide --headless`) only
+  web-tauri.ts        Tauri's IPC over the socket, in a browser tab (`ide --headless`) only; it answers the window's
+                      commands itself, and its `tab` hides what a tab can't do
   app.tsx             App shell: tray panel, or project window (top bar, editing pane, utility pane)
   index.html          The app's page; design.html: dev-only design system page (design/design.tsx)
   tokens.css          Design tokens (colours, fonts, shapes) + local fonts; linked first

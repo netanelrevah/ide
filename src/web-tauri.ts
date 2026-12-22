@@ -9,8 +9,11 @@ type Frame =
   | { id: number; answer: unknown }
   | { id: number; error: unknown };
 
+/** The page is in a browser tab, not a Tauri window: no minimize, maximize or dragging tabs between windows. */
+export const tab = !("__TAURI_INTERNALS__" in window);
+
 /** Resolved once the tab knows its label (the socket's first frame), which the page reads before it renders. */
-export const connected = "__TAURI_INTERNALS__" in window ? Promise.resolve() : connect();
+export const connected = tab ? connect() : Promise.resolve();
 
 function connect() {
   const socket = new WebSocket(`ws://${location.host}/socket`);
@@ -54,7 +57,17 @@ function connect() {
         }
         case "plugin:event|unlisten":
           return unlisten(args.event as string, args.eventId as number);
+        // The tab is its window; the rest (minimize, maximize) has no meaning in a tab.
+        case "plugin:window|set_title":
+          document.title = args.value as string;
+          return;
+        case "plugin:window|close":
+        case "plugin:window|destroy":
+          return window.close();
+        case "plugin:window|is_maximized":
+          return false;
       }
+      if (command.startsWith("plugin:window|")) return;
       const id = nextId++;
       return new Promise((resolve, reject) => {
         calls.set(id, { resolve, reject });
@@ -62,6 +75,12 @@ function connect() {
       });
     },
   };
+  const hear = (event: string, payload?: unknown) => {
+    for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, payload, id });
+  };
+  // A closing tab is a window's close request: the page saves its editors (onCloseRequested).
+  // ponytail: only the saves sent before the page goes reach Rust; a "leave site?" prompt if one is lost.
+  addEventListener("pagehide", () => hear("tauri://close-requested"));
   return new Promise<void>((resolve, reject) => {
     socket.addEventListener("error", reject);
     socket.addEventListener("message", ({ data }) => {
@@ -77,10 +96,7 @@ function connect() {
         return resolve();
       }
       if ("channel" in frame) return deliver(frame.channel, frame.message);
-      if ("event" in frame) {
-        for (const id of listeners.get(frame.event) ?? []) callbacks.get(id)?.({ ...frame, id });
-        return;
-      }
+      if ("event" in frame) return hear(frame.event, frame.payload);
       const call = calls.get(frame.id)!;
       calls.delete(frame.id);
       if ("error" in frame) call.reject(frame.error);
