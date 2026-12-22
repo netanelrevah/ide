@@ -3,6 +3,7 @@
 // run git and shells, so the socket takes only its own page (the Origin) signed in this run (the token's cookie).
 use crate::ipc::{Answer, Caller, ChannelId, Commands, Reply};
 use crate::mcp_server::hex;
+use crate::tray;
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
@@ -49,6 +50,11 @@ impl Sockets {
             Ok(())
         }))
     }
+}
+
+/// This process is `ide --headless`, whose pages are browser tabs.
+pub fn is_headless(app: &AppHandle) -> bool {
+    app.try_state::<Sockets>().is_some()
 }
 
 /// Rust's event `event` for the pages of `target` (a window's or a tab's label), or for every page: Tauri's emit for
@@ -150,7 +156,12 @@ fn answer(request: Request<Incoming>, server: Arc<Server>) -> Response<Full<Byte
             .body(Full::default())
             .expect("a valid response");
     }
-    let file = if path == "/" { "/index.html" } else { path };
+    // The index is the panel, `/project?project=…` a project window: one page, which reads its URL.
+    let file = if path == "/" || path == "/project" {
+        "/index.html"
+    } else {
+        path
+    };
     match server.app.asset_resolver().get(file.to_owned()) {
         Some(asset) => reply(StatusCode::OK)
             .header(CONTENT_TYPE, asset.mime_type())
@@ -191,12 +202,14 @@ fn upgrade(mut request: Request<Incoming>, server: Arc<Server>) -> Response<Full
         return refuse(StatusCode::BAD_REQUEST);
     };
     let accept = derive_accept_key(key.as_bytes());
+    let projects = projects_of(request.uri().query().unwrap_or_default());
     let upgrading = hyper::upgrade::on(&mut request);
     tokio::spawn(async move {
         if let Ok(upgraded) = upgrading.await {
             talk(
                 WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, None).await,
                 server,
+                projects,
             )
             .await;
         }
@@ -228,10 +241,35 @@ fn answer_call(id: u64, answer: Answer) -> Message {
     )
 }
 
-/// A tab, while its socket is open: a window labelled `web-<n>`, which its first frame `{"label"}` tells it. Calls run
-/// in the order they come, as Tauri's handler runs them, so an inline command still runs before the next.
-async fn talk<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(socket: WebSocketStream<S>, server: Arc<Server>) {
-    let label = format!("web-{}", server.tabs.fetch_add(1, Ordering::Relaxed));
+/// The projects a socket's page shows, in tab order: its URL's `?project=<path>&project=<path>`, which the page passes
+/// on. None: the page is the panel.
+fn projects_of(query: &str) -> Vec<String> {
+    let url = tauri::Url::parse(&format!("http://page/?{query}")).expect("a query in a URL");
+    url.query_pairs()
+        .filter(|(name, _)| name == "project")
+        .map(|(_, path)| path.into_owned())
+        .collect()
+}
+
+/// A tab, while its socket is open: a window labelled `web-<n>` holding `projects`, or a panel labelled `panel-<n>`,
+/// which its first frame `{"label"}` tells it. Calls run in the order they come, as Tauri's handler runs them, so an inline
+/// command still runs before the next.
+// ponytail: a project in two tabs (a reload's new socket before the old one's close) is held by both until then.
+async fn talk<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    socket: WebSocketStream<S>,
+    server: Arc<Server>,
+    projects: Vec<String>,
+) {
+    let tab = server.tabs.fetch_add(1, Ordering::Relaxed);
+    let label = if projects.is_empty() {
+        format!("panel-{tab}")
+    } else {
+        format!("web-{tab}")
+    };
+    if !projects.is_empty() {
+        let windows = server.app.state::<tray::Windows>();
+        windows.edit(&server.app, |windows| windows.insert(label.clone(), projects));
+    }
     let (mut sink, mut stream) = socket.split();
     let (sending, mut outgoing) = unbounded_channel();
     let sockets = server.app.state::<Sockets>();
@@ -295,6 +333,15 @@ mod tests {
         assert!(sends_cookie(&headers, "ide-token-47310=ab12"));
         assert!(!sends_cookie(&headers, "ide-token-47310=ab"));
         assert!(!sends_cookie(&headers, "ide-token-47311=ab12"));
+    }
+
+    #[test]
+    fn reads_the_pages_projects_from_its_query() {
+        assert_eq!(
+            projects_of("project=C%3A%5Cide&project=C%3A%5Cquill&x=1"),
+            ["C:\\ide", "C:\\quill"]
+        );
+        assert!(projects_of("").is_empty());
     }
 
     #[test]

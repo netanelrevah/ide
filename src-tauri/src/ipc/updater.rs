@@ -17,6 +17,12 @@ pub fn add(commands: Commands) -> Commands {
         .add("update_lane", update_lane)
         .add("update_folder", update_folder)
         .add_async("set_update_lane", set_update_lane)
+        .add("plugin:app|version", version)
+}
+
+/// `getVersion()` in a browser tab; a window's goes to Tauri's app plugin, which comes before this registry.
+fn version(caller: Caller, _: IgnoredAny) -> Result<String, Infallible> {
+    Ok(caller.app.package_info().version.to_string())
 }
 
 /// The downloaded update's version, waiting for the restart; None: up to date, or not downloaded yet.

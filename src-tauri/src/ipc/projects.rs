@@ -54,9 +54,13 @@ struct Opening {
 }
 
 /// From the panel or with `new_window`: a new window; from a project window's "+": a new tab there. `path` is a
-/// recents line, so it may be a window's projects, opened together.
+/// recents line, so it may be a window's projects, opened together. A browser tab's new window is a tab it opens.
 async fn open_project(caller: Caller, Opening { path, new_window }: Opening) -> tauri::Result<()> {
-    tray::open_recent_line(&caller.app, &path, Some(caller.label.as_str()).filter(|_| !new_window))
+    let into = Some(caller.label.as_str()).filter(|_| !new_window);
+    if caller.window().is_none() && tray::needs_new_window(&caller.app, &path, into) {
+        return tray::open_page(&caller.app, &caller.label, tray::projects_of_line(&path));
+    }
+    tray::open_recent_line(&caller.app, &path, into)
 }
 
 /// A closed tab: the calling window no longer holds `path`, so opening it again makes a new tab; its shells detach.
@@ -82,10 +86,14 @@ struct Moving {
 /// localStorage for the new window first. The shells are let go before the tab shows: a window that lists them while
 /// this one still shows them finds none of its own and starts a fresh one.
 async fn move_project(caller: Caller, Moving { path, to }: Moving) -> tauri::Result<()> {
-    let target = to.filter(|label| caller.app.get_webview_window(label).is_some());
+    let windows = caller.app.state::<tray::Windows>();
+    let target = to.filter(|label| windows.0.lock().expect("windows lock").contains_key(label));
     caller.app.state::<Arc<Terminals>>().detach(&caller.label, Some(&path));
     forget_tab(&caller, &path);
-    tray::open(&caller.app, Path::new(&path), target.as_deref()).map(drop)
+    match target {
+        None if caller.window().is_none() => tray::open_page(&caller.app, &caller.label, vec![&path]),
+        _ => tray::open(&caller.app, Path::new(&path), target.as_deref()).map(drop),
+    }
 }
 
 /// The project window on top under the cursor, where a dragged tab drops; None over anything else.

@@ -16,7 +16,8 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
   (`webapp_server.rs`), each tab a label as a window is. A channel argument is `ipc::ChannelId` and becomes a channel
   through `caller.channel(id)`; closing anything per window goes in `forget_window`, which both call. Rust's events go
   through `webapp_server::notify`, never `emit` / `emit_to`, so tabs hear them too; in the tab, `src/web-tauri.ts`
-  answers `invoke` and `listen` over the socket.
+  answers `invoke` and `listen` over the socket. A panel is `main` or a tab's `panel-<n>` (`tray::is_panel`); a tab
+  can't build a window, so a new one is `open-page` to the asking tab, which opens `/project?project=…`.
 - They're called only through typed wrappers in `src/ipc/<module>.ts` (the only `invoke` callers). Command names are
   snake_case and identical on both sides, wrappers included.
 - Grant webview permissions in `src-tauri/capabilities/`: least privilege, only what a feature needs.

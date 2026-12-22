@@ -52,7 +52,7 @@ fn set_language_server_settings(
         settings,
     }: Setting,
 ) -> Result<(), String> {
-    if caller.label != "main" {
+    if !crate::tray::is_panel(&caller.label) {
         return Err("language servers are set in the tray panel's settings".into());
     }
     settings.save(&settings_file(&caller.app)?, &project, &language)

@@ -13,6 +13,7 @@ import { missing_files } from "./ipc/files";
 import { open_checkout } from "./ipc/git";
 import { onGitChanged } from "./ipc/watcher";
 import { close_project, detect_project, move_project, window_projects } from "./ipc/projects";
+import { projectPage, tab } from "./web-tauri";
 import type { ProgramStatus } from "./ipc/runner";
 import { KeymapHelp, useBinding } from "./keymap";
 import { Panel } from "./panel/panel";
@@ -362,6 +363,9 @@ function useProjectTabs() {
   });
   // After the closed tabs' editors sent their last saves, which Rust refuses once their project is closed.
   useEffect(() => {
+    if (tab && cwds.length) history.replaceState(null, "", projectPage(cwds));
+  }, [cwds]);
+  useEffect(() => {
     const closed = closing.current.splice(0);
     const last = closedLast.current;
     if (!closed.length && !last) return;
@@ -490,6 +494,8 @@ function ProjectWindow() {
   );
 }
 
+// A browser tab's panel is `panel-<n>`.
 export function App() {
-  return getCurrentWindow().label === "main" ? <Panel tray /> : <ProjectWindow />;
+  const { label } = getCurrentWindow();
+  return label === "main" || label.startsWith("panel-") ? <Panel tray /> : <ProjectWindow />;
 }

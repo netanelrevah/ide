@@ -268,8 +268,9 @@ impl Placements {
         self.saved_last = true;
     }
 
+    /// Not for `ide --headless`'s tabs: the files are the app's, to place and reopen its windows.
     fn save(&self, app: &AppHandle) {
-        if self.saved_last {
+        if self.saved_last || crate::webapp_server::is_headless(app) {
             return;
         }
         let write = |name: &str, text: Result<String, toml::ser::Error>| -> tauri::Result<()> {
@@ -461,10 +462,38 @@ pub fn app_data_file(app: &AppHandle, name: &str) -> tauri::Result<PathBuf> {
     Ok(app.path().app_data_dir()?.join(name))
 }
 
+/// The tray panel's window ("main"), or a browser tab showing the panel (`panel-<n>`).
+pub fn is_panel(label: &str) -> bool {
+    label == "main" || label.starts_with("panel-")
+}
+
+/// Whether opening recents `line` from `into` takes a new window: no window holds its first project, and `into` is no
+/// project window to take it as a tab.
+pub fn needs_new_window(app: &AppHandle, line: &str, into: Option<&str>) -> bool {
+    let windows = app.state::<Windows>();
+    into.is_none_or(is_panel)
+        && windows
+            .0
+            .lock()
+            .expect("windows lock")
+            .window_holding(projects_of_line(line)[0])
+            .is_none()
+}
+
+/// `ide --headless`'s new window: a browser tab of `projects`, which only the calling tab `opener` can open.
+pub fn open_page(app: &AppHandle, opener: &str, projects: Vec<&str>) -> tauri::Result<()> {
+    crate::webapp_server::notify(app, Some(opener), "open-page", projects)
+}
+
+/// A recents line's projects, in tab order.
+pub fn projects_of_line(line: &str) -> Vec<&str> {
+    line.split(WINDOW_PROJECTS_SEPARATOR).collect()
+}
+
 /// A recents line: its first project as `open` does, the rest as tabs of the first one's window. A line of several
 /// goes back on top of the recents.
 pub fn open_recent_line(app: &AppHandle, line: &str, into: Option<&str>) -> tauri::Result<()> {
-    let mut paths = line.split(WINDOW_PROJECTS_SEPARATOR);
+    let mut paths = projects_of_line(line).into_iter();
     let label = open(app, Path::new(paths.next().unwrap_or_default()), into)?;
     for path in paths {
         open(app, Path::new(path), Some(&label))?;
@@ -540,7 +569,7 @@ impl ProjectsByWindow {
         if let Some(label) = self.window_holding(path) {
             return Some(label);
         }
-        let into = into.filter(|label| *label != "main")?;
+        let into = into.filter(|label| !is_panel(label))?;
         self.entry(into.to_owned()).or_default().push(path.to_owned());
         Some(into.to_owned())
     }
@@ -588,7 +617,10 @@ pub fn open(app: &AppHandle, path: &Path, into: Option<&str>) -> tauri::Result<S
         return Ok(label);
     }
     crate::webapp_server::notify(app, Some(&label), "show-project", &path)?;
-    show(&app.get_webview_window(&label).expect("registered window"))?;
+    // A browser tab has no window to bring forward.
+    if let Some(window) = app.get_webview_window(&label) {
+        show(&window)?
+    }
     Ok(label)
 }
 

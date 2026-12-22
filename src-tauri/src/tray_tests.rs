@@ -18,6 +18,7 @@ fn an_open_project_shows_in_its_window_a_new_one_joins_into_or_needs_a_window() 
     );
     assert_eq!(windows.existing_window_to_show("C:\\beta", None), None);
     assert_eq!(windows.existing_window_to_show("C:\\beta", Some("main")), None);
+    assert_eq!(windows.existing_window_to_show("C:\\beta", Some("panel-3")), None);
     assert_eq!(
         windows.existing_window_to_show("C:\\beta", Some("project-0")),
         Some("project-0".into())

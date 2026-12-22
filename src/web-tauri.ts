@@ -15,8 +15,14 @@ export const tab = !("__TAURI_INTERNALS__" in window);
 /** Resolved once the tab knows its label (the socket's first frame), which the page reads before it renders. */
 export const connected = tab ? connect() : Promise.resolve();
 
+/** A project window's page: its projects in tab order, so a reload or a bookmark brings them back. The index (`/`) is
+    the panel. */
+export const projectPage = (projects: string[]) =>
+  `/project?${new URLSearchParams(projects.map((project) => ["project", project]))}`;
+
 function connect() {
-  const socket = new WebSocket(`ws://${location.host}/socket`);
+  // The page's projects go with its socket, for Rust to hold as its window's.
+  const socket = new WebSocket(`ws://${location.host}/socket${location.search}`);
   socket.binaryType = "arraybuffer";
   let nextId = 1;
   const callbacks = new Map<number, Callback>();
@@ -102,6 +108,8 @@ function connect() {
         return resolve();
       }
       if ("channel" in frame) return deliver(frame.channel, frame.message);
+      // Rust's new window: only the tab that asked for it may open a tab.
+      if ("event" in frame && frame.event === "open-page") return void open(projectPage(frame.payload as string[]));
       if ("event" in frame) return hear(frame.event, frame.payload);
       const call = calls.get(frame.id)!;
       calls.delete(frame.id);
