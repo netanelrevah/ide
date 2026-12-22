@@ -93,7 +93,9 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       programs_on_path) shows its install command; Esc keeps the open file
 tests/ui/             Playwright UI tests; mock-tauri.ts answers `invoke` in the page
 src-tauri/            Rust shell
-  src/main.rs         Tauri builder, single instance
+  src/main.rs         Modules, `forget_window`; runs application.rs's `Launch`
+  src/application.rs  The Tauri app both launches build; DesktopApplication (tray, MCP server, single instance) or
+                      WebApplication (`--headless`: the webapp server)
   src/ipc/            Webview commands, one file per module; mod.rs registers them
   src/tray.rs         Tray icon, panel, project windows (`ide <path>`), recent projects
   src/runner.rs       One-shot runs (git, tasks): pipelines, output lines over pipes; a fresh environment per run
