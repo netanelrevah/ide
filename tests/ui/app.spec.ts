@@ -1690,10 +1690,10 @@ for (const [view, width, over] of [
     );
     await page.setViewportSize({ width, height: 1000 });
     const box = async (selector: string) => (await page.locator(`.panes:not([inert]) ${selector}`).boundingBox())!;
-    const [views, editing] = [await box(".views"), await box(".editing")];
     const resizes = () => calls(page, "resize_terminal");
     await expect.poll(async () => (await resizes()).length).toBeGreaterThan(0);
     const resized = await resizes();
+    const [views, editing] = [await box(".views"), await box(".editing")];
     await page.keyboard.press("Control+Alt+KeyF");
     await expect(searchTree(page)).toBeVisible();
     const [tree, bar] = [await box(".search-tree"), await box(".search-bar")];
