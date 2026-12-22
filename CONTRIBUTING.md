@@ -12,7 +12,7 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
   `fn(Caller, Arguments)` (`Arguments` one serde struct, camelCase as the page sends it; `IgnoredAny` for none), its
   states from `caller.app.state()`. The module's `add` registers each in `ipc::commands::Commands` by name: `add`
   (spawned), `add_async`, or `add_inline` for one whose order matters (a terminal's keystrokes).
-- A command never assumes a native window: `ide --headless` serves the same `Commands` to browser tabs over a socket
+- A command never assumes a native window: `ide --server` serves the same `Commands` to browser tabs over a socket
   (`webapp_server.rs`), each tab a label as a window is. A channel argument is `ipc::ChannelId` and becomes a channel
   through `caller.channel(id)`; closing anything per window goes in `forget_window`, which both call. Rust's events go
   through `webapp_server::notify`, never `emit` / `emit_to`, so tabs hear them too; in the tab, `src/web-tauri.ts`
@@ -55,7 +55,7 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 ```
 src/                  UI (Preact + TS): a folder per feature; a module several features use stays here
   main.tsx            Entry: renders <App /> once web-tauri.ts is connected
-  web-tauri.ts        Tauri's IPC over the socket, in a browser tab (`ide --headless`) only; it answers the window's
+  web-tauri.ts        Tauri's IPC over the socket, in a browser tab (`ide --server`) only; it answers the window's
                       commands and the pickers (a typed path) itself, and its `tab` hides what a tab can't do
   app.tsx             App shell: tray panel, or project window (top bar, editing pane, utility pane)
   index.html          The app's page; design.html: dev-only design system page (design/design.tsx)
@@ -97,7 +97,7 @@ tests/ui/             Playwright UI tests; mock-tauri.ts answers `invoke` in the
 src-tauri/            Rust shell
   src/main.rs         Modules, `forget_window`; runs application.rs's `Launch`
   src/application.rs  The Tauri app both launches build; DesktopApplication (tray, MCP server, single instance) or
-                      WebApplication (`--headless`: the webapp server)
+                      WebApplication (`--server`: the webapp server)
   src/ipc/            Webview commands, one file per module; mod.rs registers them
   src/tray.rs         Tray icon, panel, project windows (`ide <path>`), recent projects
   src/runner.rs       One-shot runs (git, tasks): pipelines, output lines over pipes; a fresh environment per run

@@ -1,4 +1,4 @@
-/* Tauri in a browser tab (ide --headless): the tab's socket to Rust stands in for Tauri's IPC, as
+/* Tauri in a browser tab (ide --server): the tab's socket to Rust stands in for Tauri's IPC, as
    tests/ui/mock-tauri.ts's mocks do, so src/ipc/*.ts stays the same. The frames are webapp_server.rs's. In Tauri, or
    with the mock in place, it does nothing. */
 type Callback = (data: unknown) => void;

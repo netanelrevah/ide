@@ -1,4 +1,4 @@
-// The webapp's server, for `ide --headless`: the page's files and a socket per browser tab, on localhost. A tab's socket
+// The webapp's server, for `ide --server`: the page's files and a socket per browser tab, on localhost. A tab's socket
 // carries what Tauri's IPC carries for a window: the page's calls, their answers and its channels' output. Its commands
 // run git and shells, so the socket takes only its own page (the Origin) signed in once (the token's cookie).
 use crate::ipc::{Answer, Caller, ChannelId, Commands, Reply};
@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
-/// The port tried first; a second `ide --headless` takes any free one.
+/// The port tried first; a second `ide --server` takes any free one.
 pub const PORT: u16 = 47_310;
 
 /// Tab label → what its socket sends.
@@ -51,8 +51,8 @@ impl Sockets {
     }
 }
 
-/// This process is `ide --headless`, whose pages are browser tabs.
-pub fn is_headless(app: &AppHandle) -> bool {
+/// This process is `ide --server`, whose pages are browser tabs.
+pub fn is_server(app: &AppHandle) -> bool {
     app.try_state::<Sockets>().is_some()
 }
 

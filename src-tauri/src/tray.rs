@@ -268,9 +268,9 @@ impl Placements {
         self.saved_last = true;
     }
 
-    /// Not for `ide --headless`'s tabs: the files are the app's, to place and reopen its windows.
+    /// Not for `ide --server`'s tabs: the files are the app's, to place and reopen its windows.
     fn save(&self, app: &AppHandle) {
-        if self.saved_last || crate::webapp_server::is_headless(app) {
+        if self.saved_last || crate::webapp_server::is_server(app) {
             return;
         }
         let write = |name: &str, text: Result<String, toml::ser::Error>| -> tauri::Result<()> {
@@ -480,7 +480,7 @@ pub fn needs_new_window(app: &AppHandle, line: &str, into: Option<&str>) -> bool
             .is_none()
 }
 
-/// `ide --headless`'s new window: a browser tab of `projects`, which only the calling tab `opener` can open.
+/// `ide --server`'s new window: a browser tab of `projects`, which only the calling tab `opener` can open.
 pub fn open_page(app: &AppHandle, opener: &str, projects: Vec<&str>) -> tauri::Result<()> {
     crate::webapp_server::notify(app, Some(opener), "open-page", projects)
 }

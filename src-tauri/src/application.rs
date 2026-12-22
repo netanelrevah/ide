@@ -1,4 +1,4 @@
-// What a launch runs: the desktop app (tray, windows) or, with `--headless`, the webapp's server for browser tabs. Both
+// What a launch runs: the desktop app (tray, windows) or, with `--server`, the webapp's server for browser tabs. Both
 // build the same Tauri app, with its states, commands and window events; each adds its own plugins and setup.
 use crate::ipc::{self, Commands};
 use crate::{
@@ -11,19 +11,19 @@ use tauri::{App, Builder, Context, Manager, RunEvent, WindowEvent, Wry};
 
 /// The launch's arguments.
 pub struct Launch {
-    headless: bool,
+    server: bool,
 }
 
 impl Launch {
     pub fn read() -> Self {
         Self {
-            headless: std::env::args().any(|argument| argument == "--headless"),
+            server: std::env::args().any(|argument| argument == "--server"),
         }
     }
 
     pub fn run(self) {
         let commands = Arc::new(ipc::commands());
-        if self.headless {
+        if self.server {
             WebApplication {
                 commands: commands.clone(),
             }
@@ -144,7 +144,7 @@ impl Application for DesktopApplication {
     }
 }
 
-/// `ide --headless`: browser tabs, no windows. A process of its own, beside the desktop app if it runs.
+/// `ide --server`: browser tabs, no windows. A process of its own, beside the desktop app if it runs.
 struct WebApplication {
     commands: Arc<Commands>,
 }
