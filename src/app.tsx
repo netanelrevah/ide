@@ -20,7 +20,7 @@ import { Panel } from "./panel/panel";
 import { useRemembered } from "./remembered";
 import { focusedShellKey, type Shells, Utility, type View } from "./utility/utility";
 import { ProjectList, useWorktrees } from "./window/spaces";
-import { slashed, type SplitView, type Tab, TopBar } from "./window/topbar";
+import { name, slashed, type SplitView, type Tab, TopBar } from "./window/topbar";
 
 /* Through localStorage, the one store both windows share; the shells go through herdr-core. */
 type Handoff = { editor?: EditorSnapshot };
@@ -376,7 +376,7 @@ function useProjectTabs() {
   }, [cwds]);
   useEffect(() => {
     if (!current) return;
-    getCurrentWindow().setTitle(current);
+    getCurrentWindow().setTitle(name(current));
     localStorage.setItem(shownAtKey(current), String(Date.now()));
   }, [current]);
   return { cwds, current, setCurrent, close, move };
