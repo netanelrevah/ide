@@ -7,6 +7,8 @@ const url = `http://localhost:${port}`;
 
 export default defineConfig({
   testDir: "tests/ui",
+  fullyParallel: true,
+  workers: "25%", // the default, half the cores, loads mermaid too slowly for its tests' 5s
   use: { baseURL: url, channel: "msedge", viewport: { width: 1920, height: 1080 } },
   webServer: { command: `npm run dev -- --port ${port}`, url, reuseExistingServer: true },
 });
