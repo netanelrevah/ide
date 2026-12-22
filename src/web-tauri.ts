@@ -31,6 +31,8 @@ function connect() {
   const calls = new Map<number, { resolve: Callback; reject: Callback }>();
   // Events are heard here, not in Rust: the socket gets every event for its tab.
   const listeners = new Map<string, number[]>();
+  // The page is unloading (a closed tab, a reload).
+  let leaving = false;
   const deliver = (channel: number, message: unknown) => {
     const index = indexes.get(channel) ?? 0;
     indexes.set(channel, index + 1);
@@ -68,8 +70,10 @@ function connect() {
           document.title = args.value as string;
           return;
         case "plugin:window|close":
-        case "plugin:window|destroy":
           return window.close();
+        // What onCloseRequested does after its handler: the page is going already, by a reload too, never close it.
+        case "plugin:window|destroy":
+          return leaving || window.close();
         case "plugin:window|is_maximized":
           return false;
       }
@@ -92,7 +96,14 @@ function connect() {
   };
   // A closing tab is a window's close request: the page saves its editors (onCloseRequested).
   // ponytail: only the saves sent before the page goes reach Rust; a "leave site?" prompt if one is lost.
-  addEventListener("pagehide", () => hear("tauri://close-requested"));
+  addEventListener("pagehide", () => {
+    leaving = true;
+    hear("tauri://close-requested");
+  });
+  socket.addEventListener("close", () => {
+    for (const call of calls.values()) call.reject("The IDE server stopped");
+    waitForServer();
+  });
   return new Promise<void>((resolve, reject) => {
     socket.addEventListener("error", reject);
     socket.addEventListener("message", ({ data }) => {
@@ -117,4 +128,21 @@ function connect() {
       else call.resolve(frame.answer);
     });
   });
+}
+
+/* The server stopped: the page can't save or run anything, so a modal says so until the server answers again, then
+   the page reloads, its projects in its URL. */
+function waitForServer() {
+  const notice = document.createElement("dialog");
+  notice.innerHTML = `<div class="question"><h2>The IDE server stopped</h2>
+    <p>This tab reloads, with its projects, once <code>ide --server</code> runs again.</p></div>`;
+  notice.addEventListener("cancel", (event) => event.preventDefault());
+  document.body.append(notice);
+  notice.showModal();
+  const poll = setInterval(async () => {
+    const answer = await fetch("/", { method: "HEAD", cache: "no-store" }).catch(() => undefined);
+    if (!answer?.ok) return;
+    clearInterval(poll);
+    location.reload();
+  }, 1000);
 }

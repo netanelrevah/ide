@@ -83,7 +83,7 @@ struct Server {
     commands: Arc<Commands>,
     /// `<name>=<token>`: the cookie the sign-in sets. Named by the port, so two servers' tabs keep their own.
     cookie: String,
-    /// tauri.conf.json's, which lets the page reach only its own socket.
+    /// tauri.conf.json's, which lets the page reach only its own socket and server (asking whether it's back).
     csp: String,
     port: u16,
     tabs: AtomicU64,
@@ -101,7 +101,7 @@ pub async fn serve(app: AppHandle, commands: Arc<Commands>, token: &str) -> std:
     let server = Arc::new(Server {
         csp: csp
             .to_string()
-            .replace("connect-src ", &format!("connect-src ws://127.0.0.1:{port} ")),
+            .replace("connect-src ", &format!("connect-src 'self' ws://127.0.0.1:{port} ")),
         app,
         commands,
         cookie: format!("ide-token-{port}={token}"),

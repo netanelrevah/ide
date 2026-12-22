@@ -361,10 +361,10 @@ function useProjectTabs() {
     name: "Close the project",
     action: () => close(current),
   });
-  // After the closed tabs' editors sent their last saves, which Rust refuses once their project is closed.
   useEffect(() => {
     if (tab && cwds.length) history.replaceState(null, "", projectPage(cwds));
   }, [cwds]);
+  // After the closed tabs' editors sent their last saves, which Rust refuses once their project is closed.
   useEffect(() => {
     const closed = closing.current.splice(0);
     const last = closedLast.current;
