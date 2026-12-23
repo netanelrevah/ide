@@ -458,8 +458,14 @@ impl Placement {
 const PLACEMENTS_FILE: &str = "window-placements.toml";
 const OPEN_WINDOWS_FILE: &str = "open-windows.toml";
 
+/// `ide --server --data <directory>`: where the app keeps its files, in place of Tauri's app data directory.
+pub struct DataDirectory(pub PathBuf);
+
 pub fn app_data_file(app: &AppHandle, name: &str) -> tauri::Result<PathBuf> {
-    Ok(app.path().app_data_dir()?.join(name))
+    match app.try_state::<DataDirectory>() {
+        Some(directory) => Ok(directory.0.join(name)),
+        None => Ok(app.path().app_data_dir()?.join(name)),
+    }
 }
 
 /// The tray panel's window ("main"), or a browser tab showing the panel (`panel-<n>`).

@@ -142,6 +142,9 @@ npm run check        # Biome: fails on unformatted code or a lint error
 npm run lint         # Biome's lint findings only; add '--' --reporter=summary for counts per rule
 npm test             # src/*.test.ts with Node's built-in runner (pure modules only: no Tauri, no DOM)
 npm run test:ui      # tests/ui: Playwright in Edge on the Vite dev server, Rust mocked (tests/ui/mock-tauri.ts)
+npm run test:server  # tests/server: Playwright on `ide --server --port --data`, the real Rust (shells, git), with its
+                     # own port, app data, herdr-core session and target directory
+npm run server       # `ide --server` from source: browser tabs on http://127.0.0.1:47310
 ```
 
 `npm run app` runs under its own identifier, so it shares nothing with the installed IDE: its own app data (recents,

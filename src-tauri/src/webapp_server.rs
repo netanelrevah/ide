@@ -89,11 +89,12 @@ struct Server {
     tabs: AtomicU64,
 }
 
-/// Serves on `PORT`, else any free port, until the IDE exits; prints the URL that signs a browser in.
-pub async fn serve(app: AppHandle, commands: Arc<Commands>, token: &str) -> std::io::Result<()> {
-    let listener = match TcpListener::bind(("127.0.0.1", PORT)).await {
-        Ok(listener) => listener,
-        Err(_) => TcpListener::bind(("127.0.0.1", 0)).await?,
+/// Serves on `port`, else on `PORT` or any free port, until the IDE exits; prints the URL that signs a browser in.
+pub async fn serve(app: AppHandle, commands: Arc<Commands>, token: &str, port: Option<u16>) -> std::io::Result<()> {
+    let listener = match (TcpListener::bind(("127.0.0.1", port.unwrap_or(PORT))).await, port) {
+        (Ok(listener), _) => listener,
+        (Err(_), None) => TcpListener::bind(("127.0.0.1", 0)).await?,
+        (Err(e), Some(_)) => return Err(e),
     };
     let port = listener.local_addr()?.port();
     println!("IDE: http://127.0.0.1:{port}/?token={token}");
