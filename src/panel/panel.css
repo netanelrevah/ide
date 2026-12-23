@@ -2,7 +2,10 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 100vh;
+  /* The tray window's size (tauri.conf.json); a browser tab shows it so, in the middle. */
+  width: min(100%, 420px);
+  height: min(100vh, 640px);
+  margin: max(0px, (100vh - 640px) / 2) auto;
   box-sizing: border-box;
   border: 1px solid var(--border-control);
   background: var(--bg-utility);
