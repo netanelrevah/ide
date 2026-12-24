@@ -97,9 +97,7 @@ impl Cli {
         match self.command {
             None | Some(Command::Desktop(Desktop::Run | Desktop::OpenProject { .. })) => application::run_desktop(),
             Some(Command::Server(Server::Run { listen, port, data })) => application::run_server(listen, port, data),
-            Some(Command::Itself(Itself::Version)) => {
-                println!("ide {}", application::context().package_info().version)
-            }
+            Some(Command::Itself(Itself::Version)) => println!("ide {}", env!("IDE_VERSION")),
             Some(_) => {
                 let command: Vec<_> = std::env::args()
                     .skip(1)

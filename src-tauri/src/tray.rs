@@ -1,16 +1,51 @@
 // Tray app: the tray icon owns the process. The panel ("main") hides instead of
 // closing, so closing every project window keeps the app alive.
+use crate::app::{App, Pages};
+use crate::ipc::{Body, CHANNEL_PREFIX, Channel, ChannelId};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::error::Error;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::image::Image;
+use tauri::ipc::{InvokeResponseBody, JavaScriptChannelId};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Rect, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
+
+/// The desktop app's pages: its windows, the panel and the project windows.
+pub struct NativeWindows(pub AppHandle);
+
+impl Pages for NativeWindows {
+    fn notify(&self, target: Option<&str>, event: &str, payload: Value) {
+        let _ = match target {
+            Some(label) => self.0.emit_to(label, event, payload),
+            None => self.0.emit(event, payload),
+        };
+    }
+
+    /// Through Tauri's IPC.
+    fn channel(&self, label: &str, id: ChannelId) -> Option<Channel> {
+        let window = self.0.get_webview_window(label)?;
+        let id = JavaScriptChannelId::from_str(&format!("{CHANNEL_PREFIX}{}", id.0)).expect("a channel id");
+        let channel = id.channel_on::<_, InvokeResponseBody>(window.as_ref().clone());
+        Some(Channel::new(move |body| {
+            let _ = channel.send(match body {
+                Body::Json(json) => InvokeResponseBody::Json(json),
+                Body::Raw(bytes) => InvokeResponseBody::Raw(bytes),
+            });
+        }))
+    }
+
+    fn open(&self, _: &str, projects: Vec<&str>) -> Result<(), Box<dyn Error + Send + Sync>> {
+        Ok(open_projects(&self.0, &projects, None)?)
+    }
+}
 
 const TRAY_ICON: &str = "tray";
 
@@ -156,7 +191,7 @@ const RECENT_KEPT: usize = 200;
 
 /// Recent projects, newest first, one line each in the app data dir.
 pub fn recent(app: &AppHandle) -> tauri::Result<Vec<String>> {
-    let text = std::fs::read_to_string(app_data_file(app, RECENT_FILE)?).unwrap_or_default();
+    let text = std::fs::read_to_string(app_data_file(app, RECENT_FILE)).unwrap_or_default();
     Ok(text.lines().map(String::from).collect())
 }
 
@@ -168,7 +203,7 @@ pub fn edit_recent(app: &AppHandle, path: &str, on_top: bool) -> tauri::Result<(
         recent.insert(0, path.to_owned())
     }
     recent.truncate(RECENT_KEPT);
-    let file = app_data_file(app, RECENT_FILE)?;
+    let file = app_data_file(app, RECENT_FILE);
     std::fs::create_dir_all(file.parent().expect("file in app data dir"))?;
     Ok(std::fs::write(file, recent.join("\n"))?)
 }
@@ -182,10 +217,12 @@ fn remember_windows(app: &AppHandle, before: &ProjectsByWindow, after: &Projects
             eprintln!("remember {line:?}: {e}")
         }
     }
-    let placements = app.state::<Mutex<Placements>>();
-    let mut placements = placements.lock().expect("placements lock");
-    placements.projects_changed(after);
-    placements.save(app);
+    // `ide server run`'s tabs have none: the files are the app's, to place and reopen its windows.
+    if let Some(placements) = app.try_state::<Mutex<Placements>>() {
+        let mut placements = placements.lock().expect("placements lock");
+        placements.projects_changed(after);
+        placements.save(app);
+    }
 }
 
 /// The recents edits (line, on top) that `remember_windows` makes: drop each changed window's old line, add its new one.
@@ -258,9 +295,7 @@ struct OpenWindow {
 
 impl Placements {
     pub fn load(app: &AppHandle) -> Mutex<Self> {
-        let text = app_data_file(app, PLACEMENTS_FILE)
-            .and_then(|file| Ok(std::fs::read_to_string(file)?))
-            .unwrap_or_default();
+        let text = std::fs::read_to_string(app_data_file(app, PLACEMENTS_FILE)).unwrap_or_default();
         Mutex::new(toml::from_str(&text).unwrap_or_default())
     }
 
@@ -269,13 +304,12 @@ impl Placements {
         self.saved_last = true;
     }
 
-    /// Not for `ide server run`'s tabs: the files are the app's, to place and reopen its windows.
     fn save(&self, app: &AppHandle) {
-        if self.saved_last || crate::webapp_server::is_server(app) {
+        if self.saved_last {
             return;
         }
         let write = |name: &str, text: Result<String, toml::ser::Error>| -> tauri::Result<()> {
-            let file = app_data_file(app, name)?;
+            let file = app_data_file(app, name);
             std::fs::create_dir_all(file.parent().expect("file in app data dir"))?;
             Ok(std::fs::write(file, text.map_err(|e| tauri::Error::Anyhow(e.into()))?)?)
         };
@@ -424,7 +458,7 @@ pub fn remember_focus(window: &tauri::Window, focused: bool) {
     placements.save(window.app_handle());
     if focused {
         // The webview refreshes on focus; a watcher's dropped overflow may have left the Files lists stale.
-        window.state::<crate::search::FileLists>().forget_all();
+        window.state::<Arc<App>>().file_lists.forget_all();
     }
 }
 
@@ -459,14 +493,8 @@ impl Placement {
 const PLACEMENTS_FILE: &str = "window-placements.toml";
 const OPEN_WINDOWS_FILE: &str = "open-windows.toml";
 
-/// `ide server run --data <directory>`: where the app keeps its files, in place of Tauri's app data directory.
-pub struct DataDirectory(pub PathBuf);
-
-pub fn app_data_file(app: &AppHandle, name: &str) -> tauri::Result<PathBuf> {
-    match app.try_state::<DataDirectory>() {
-        Some(directory) => Ok(directory.0.join(name)),
-        None => Ok(app.path().app_data_dir()?.join(name)),
-    }
+pub fn app_data_file(app: &AppHandle, name: &str) -> PathBuf {
+    app.state::<Arc<App>>().data_file(name)
 }
 
 /// The tray panel's window ("main"), or a browser tab showing the panel (`panel-<n>`).
@@ -474,35 +502,15 @@ pub fn is_panel(label: &str) -> bool {
     label == "main" || label.starts_with("panel-")
 }
 
-/// Whether opening recents `line` from `into` takes a new window: no window holds its first project, and `into` is no
-/// project window to take it as a tab.
-pub fn needs_new_window(app: &AppHandle, line: &str, into: Option<&str>) -> bool {
-    let windows = app.state::<Windows>();
-    into.is_none_or(is_panel)
-        && windows
-            .0
-            .lock()
-            .expect("windows lock")
-            .window_holding(projects_of_line(line)[0])
-            .is_none()
-}
-
-/// `ide server run`'s new window: a browser tab of `projects`, which only the calling tab `opener` can open.
-pub fn open_page(app: &AppHandle, opener: &str, projects: Vec<&str>) -> tauri::Result<()> {
-    crate::webapp_server::notify(app, Some(opener), "open-page", projects)
-}
-
 /// A recents line's projects, in tab order.
 pub fn projects_of_line(line: &str) -> Vec<&str> {
     line.split(WINDOW_PROJECTS_SEPARATOR).collect()
 }
 
-/// A recents line: its first project as `open` does, the rest as tabs of the first one's window. A line of several
-/// goes back on top of the recents.
-pub fn open_recent_line(app: &AppHandle, line: &str, into: Option<&str>) -> tauri::Result<()> {
-    let mut paths = projects_of_line(line).into_iter();
-    let label = open(app, Path::new(paths.next().unwrap_or_default()), into)?;
-    for path in paths {
+/// The first of `projects` as `open` does, the rest as tabs of its window.
+pub fn open_projects(app: &AppHandle, projects: &[&str], into: Option<&str>) -> tauri::Result<()> {
+    let label = open(app, Path::new(projects[0]), into)?;
+    for path in &projects[1..] {
         open(app, Path::new(path), Some(&label))?;
     }
     Ok(())
@@ -528,6 +536,18 @@ impl Windows {
             tauri::ActivationPolicy::Regular
         });
         result
+    }
+
+    /// Whether opening `projects` from `into` takes a new window: no window holds the first, and `into` is no project
+    /// window to take it as a tab.
+    pub fn needs_new_window(&self, projects: &[&str], into: Option<&str>) -> bool {
+        into.is_none_or(is_panel)
+            && self
+                .0
+                .lock()
+                .expect("windows lock")
+                .window_holding(projects[0])
+                .is_none()
     }
 
     pub fn check_project(&self, window: &str, root: &str) -> Result<(), String> {
@@ -609,21 +629,20 @@ pub fn open(app: &AppHandle, path: &Path, into: Option<&str>) -> tauri::Result<S
     let path = std::path::absolute(path)?.to_string_lossy().into_owned();
     edit_recent(app, &path, true)?;
     // The lock is held while a new window is built, so two opens of one project don't make two windows.
-    let (label, new_window) = app
-        .state::<Windows>()
-        .edit(app, |windows| -> tauri::Result<(String, bool)> {
-            if let Some(label) = windows.existing_window_to_show(&path, into) {
-                return Ok((label, false));
-            }
-            let window = build_window(app, &path)?;
-            show(&window)?;
-            windows.insert(window.label().to_owned(), vec![path.clone()]);
-            Ok((window.label().to_owned(), true))
-        })?;
+    let state = app.state::<Arc<App>>();
+    let (label, new_window) = state.windows.edit(app, |windows| -> tauri::Result<(String, bool)> {
+        if let Some(label) = windows.existing_window_to_show(&path, into) {
+            return Ok((label, false));
+        }
+        let window = build_window(app, &path)?;
+        show(&window)?;
+        windows.insert(window.label().to_owned(), vec![path.clone()]);
+        Ok((window.label().to_owned(), true))
+    })?;
     if new_window {
         return Ok(label);
     }
-    crate::webapp_server::notify(app, Some(&label), "show-project", &path)?;
+    state.notify(Some(&label), "show-project", &path);
     // A browser tab has no window to bring forward.
     if let Some(window) = app.get_webview_window(&label) {
         show(&window)?
@@ -694,24 +713,23 @@ fn keep_lone_alt_out_of_system_menu(window: &WebviewWindow) -> tauri::Result<()>
 /// window, so the stack comes back where it was without jumping over what the user works in. Focus comes back only
 /// if a project window held it. Only into an IDE with no project window open: a second run would duplicate them.
 fn restore_session(app: &AppHandle) -> tauri::Result<()> {
-    if !app.state::<Windows>().0.lock().expect("windows lock").is_empty() {
+    let state = app.state::<Arc<App>>();
+    if !state.windows.0.lock().expect("windows lock").is_empty() {
         return Ok(());
     }
     let saved: OpenWindows =
-        toml::from_str(&std::fs::read_to_string(app_data_file(app, OPEN_WINDOWS_FILE)?).unwrap_or_default())
+        toml::from_str(&std::fs::read_to_string(app_data_file(app, OPEN_WINDOWS_FILE)).unwrap_or_default())
             .unwrap_or_default();
     let mut front = None;
     for OpenWindow { projects, minimized } in saved.front_first.into_iter().rev() {
         let Some(first) = projects.first() else {
             continue;
         };
-        let window = app
-            .state::<Windows>()
-            .edit(app, |windows| -> tauri::Result<WebviewWindow> {
-                let window = build_window(app, first)?;
-                windows.insert(window.label().to_owned(), projects.clone());
-                Ok(window)
-            })?;
+        let window = state.windows.edit(app, |windows| -> tauri::Result<WebviewWindow> {
+            let window = build_window(app, first)?;
+            windows.insert(window.label().to_owned(), projects.clone());
+            Ok(window)
+        })?;
         show_without_focus(&window, minimized)?;
         front = Some(window);
     }

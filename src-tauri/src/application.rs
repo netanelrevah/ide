@@ -1,15 +1,13 @@
 // What a launch runs (cli.rs): the desktop app (tray, windows) or `ide server run`, the webapp's server for browser
 // tabs. Both build the same Tauri app, with its states, commands and window events; each adds its own plugins and setup.
+use crate::app::{App, Pages};
 use crate::ipc::{self, Commands};
-use crate::{
-    forget_window, language_servers, mcp_server, notes, runner, search, shell_integration, stop_children, terminals,
-    tray, updater, watcher, webapp_server,
-};
+use crate::{mcp_server, tray, updater, webapp_server};
 use std::error::Error;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{App, Builder, Context, Manager, RunEvent, WindowEvent, Wry};
+use tauri::{AppHandle, Builder, Context, Manager, RunEvent, WindowEvent, Wry};
 
 /// The app's config and assets, built in once; its version is package.json's.
 pub fn context() -> Context<Wry> {
@@ -24,6 +22,7 @@ pub fn run_desktop() {
 pub fn run_server(listen: IpAddr, port: Option<u16>, data: Option<PathBuf>) {
     let commands = Arc::new(ipc::commands());
     WebApplication {
+        sockets: Arc::default(),
         commands: commands.clone(),
         listen,
         port,
@@ -36,8 +35,16 @@ trait Application: Sized + Send + 'static {
     /// Tauri's builder with what this application registers first; it may change the app's `context`.
     fn builder(&self, context: &mut Context<Wry>) -> Builder<Wry>;
 
+    /// Where its pages show.
+    fn pages(&self, app: &AppHandle) -> Arc<dyn Pages>;
+
+    /// Where it keeps its files.
+    fn data_folder(&self) -> Option<PathBuf> {
+        crate::app::data_folder()
+    }
+
     /// Its own setup, after the states both share; `mcp` serves the agents' tools.
-    fn set_up(self, app: &mut App, mcp: Arc<mcp_server::Server>) -> Result<(), Box<dyn Error>>;
+    fn set_up(self, app: &mut tauri::App, mcp: Arc<mcp_server::Server>) -> Result<(), Box<dyn Error>>;
 
     fn run(self, commands: Arc<Commands>) {
         let mut context = context();
@@ -46,36 +53,14 @@ trait Application: Sized + Send + 'static {
             .setup(move |app| {
                 #[cfg(target_os = "macos")]
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-                app.manage(tray::Placements::load(app.handle()));
-                let token = mcp_server::Token::load(&tray::app_data_file(app.handle(), "mcp-token")?)?;
-                let serving = token.0.clone();
-                let handle = app.handle().clone();
-                let relay = Arc::new(mcp_server::Relay::new(move |project, request| {
-                    let windows = handle.state::<tray::Windows>();
-                    let window = windows.0.lock().expect("windows lock").window_holding(project);
-                    let window = window.ok_or_else(|| format!("{project} is open in no IDE window"))?;
-                    webapp_server::notify(&handle, Some(&window), "mcp-request", request).map_err(|e| e.to_string())
-                }));
-                let emitting = app.handle().clone();
-                let notes = Arc::new(notes::Notes::new(
-                    tray::app_data_file(app.handle(), "projects")?,
-                    move |project, list| {
-                        let changed = serde_json::json!({"project": project, "list": list});
-                        let _ = webapp_server::notify(&emitting, None, "notes-changed", changed);
-                    },
-                ));
+                let data_folder = self.data_folder().ok_or("no home folder to keep the app's files in")?;
+                let state = Arc::new(App::new(app.handle(), self.pages(app.handle()), data_folder)?);
                 let mcp = Arc::new(mcp_server::Server {
-                    token: serving,
-                    relay: relay.clone(),
-                    notes: notes.clone(),
+                    token: state.token.0.clone(),
+                    relay: state.relay.clone(),
+                    notes: state.notes.clone(),
                 });
-                app.manage(token);
-                app.manage(relay);
-                app.manage(notes);
-                app.manage(shell_integration::ShellIntegration::install(tray::app_data_file(
-                    app.handle(),
-                    "shell-integration",
-                )?)?);
+                app.manage(state);
                 self.set_up(app, mcp)
             })
             .on_window_event(|window, event| match event {
@@ -88,15 +73,9 @@ trait Application: Sized + Send + 'static {
                 WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() != "main" => {
                     tray::remember_place(window)
                 }
-                WindowEvent::Destroyed => forget_window(window.app_handle(), window.label()),
+                WindowEvent::Destroyed => window.state::<Arc<App>>().forget_window(window.label()),
                 _ => {}
             })
-            .manage(tray::Windows::default())
-            .manage(runner::Runs::default())
-            .manage(search::FileLists::default())
-            .manage(language_servers::LanguageServers::default())
-            .manage(Arc::new(terminals::Terminals::default()))
-            .manage(watcher::Watchers::default())
             .manage(updater::PendingUpdate::default())
             .invoke_handler(move |invoke| commands.dispatch(invoke).is_none())
             .build(context)
@@ -105,7 +84,9 @@ trait Application: Sized + Send + 'static {
             .run(|app, event| {
                 if let RunEvent::Exit = event {
                     tray::save_placements(app);
-                    stop_children(app)
+                    if let Some(state) = app.try_state::<Arc<App>>() {
+                        state.stop_children()
+                    }
                 }
             });
     }
@@ -122,7 +103,12 @@ impl Application for DesktopApplication {
         }))
     }
 
-    fn set_up(self, app: &mut App, mcp: Arc<mcp_server::Server>) -> Result<(), Box<dyn Error>> {
+    fn pages(&self, app: &AppHandle) -> Arc<dyn Pages> {
+        Arc::new(tray::NativeWindows(app.clone()))
+    }
+
+    fn set_up(self, app: &mut tauri::App, mcp: Arc<mcp_server::Server>) -> Result<(), Box<dyn Error>> {
+        app.manage(tray::Placements::load(app.handle()));
         tauri::async_runtime::spawn(async move {
             match tokio::net::TcpListener::bind(("127.0.0.1", mcp_server::PORT)).await {
                 Ok(listener) => mcp_server::serve(listener, mcp).await,
@@ -145,6 +131,7 @@ impl Application for DesktopApplication {
 
 /// `ide server run`: browser tabs, no windows. A process of its own, beside the desktop app if it runs.
 struct WebApplication {
+    sockets: Arc<webapp_server::Sockets>,
     commands: Arc<Commands>,
     listen: IpAddr,
     port: Option<u16>,
@@ -154,21 +141,31 @@ struct WebApplication {
 impl Application for WebApplication {
     fn builder(&self, context: &mut Context<Wry>) -> Builder<Wry> {
         context.config_mut().app.windows.clear();
-        let builder = Builder::default();
-        match &self.data {
-            Some(directory) => builder.manage(tray::DataDirectory(directory.clone())),
-            None => builder,
-        }
+        Builder::default()
+    }
+
+    fn pages(&self, _: &AppHandle) -> Arc<dyn Pages> {
+        self.sockets.clone()
+    }
+
+    fn data_folder(&self) -> Option<PathBuf> {
+        self.data.clone().or_else(crate::app::data_folder)
     }
 
     // ponytail: no MCP server, its port is the desktop app's; the agents' tools in a tab's shells wait for its own.
-    fn set_up(self, app: &mut App, _: Arc<mcp_server::Server>) -> Result<(), Box<dyn Error>> {
-        app.manage(webapp_server::Sockets::default());
+    fn set_up(self, app: &mut tauri::App, _: Arc<mcp_server::Server>) -> Result<(), Box<dyn Error>> {
         // Kept, like the agents' token, so a restart's tabs are still signed in.
-        let token = mcp_server::Token::load(&tray::app_data_file(app.handle(), "webapp-token")?)?;
+        let token = mcp_server::Token::load(&app.state::<Arc<App>>().data_file("webapp-token"))?;
         let handle = app.handle().clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = webapp_server::serve(handle, self.commands, &token.0, self.listen, self.port).await {
+            let Self {
+                sockets,
+                commands,
+                listen,
+                port,
+                ..
+            } = self;
+            if let Err(e) = webapp_server::serve(handle, sockets, commands, &token.0, listen, port).await {
                 eprintln!("webapp server: {e}");
             }
         });

@@ -3,13 +3,13 @@
 // herdr-core keeps the shells through its own restarts: a dropped connection reconnects and reattaches every shown
 // shell, and a shell recovered in place (`restarted`) reattaches too. Only an exit or a kill ends a tab.
 use crate::herdr::{self, Herdr, Sink};
+use crate::ipc::Channel;
 use crate::runner::Event as RunnerEvent;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind, Result};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
-use tauri::ipc::{Channel, InvokeResponseBody, IpcResponse};
 
 /// The label every IDE shell carries: its project. The herdr app's terminals have none.
 const PROJECT: &str = "ide.cwd";
@@ -81,10 +81,6 @@ pub struct ProjectTerminal {
 
 fn not_shown(id: &str) -> Error {
     Error::new(ErrorKind::NotFound, format!("no window shows terminal {id}"))
-}
-
-fn send(events: &Channel, message: impl IpcResponse) {
-    let _ = message.body().and_then(|body| events.send(body));
 }
 
 fn terminals_of(listed: &Value) -> impl Iterator<Item = &Value> {
@@ -159,7 +155,7 @@ impl Terminals {
             .as_str()
             .and_then(|id| self.shown.lock().unwrap().get(id).map(|s| s.events.clone()))
         {
-            send(&shown, json!({"kind": "status", "status": status}));
+            shown.send(&json!({"kind": "status", "status": status}));
         }
     }
 
@@ -173,13 +169,13 @@ impl Terminals {
                 }
                 if delay == Duration::from_secs(4) {
                     for shown in self.shown.lock().unwrap().values() {
-                        let _ = shown.events.send(InvokeResponseBody::Raw(UNREACHABLE.to_vec()));
+                        shown.events.send_raw(UNREACHABLE.to_vec());
                     }
                 }
                 tokio::time::sleep(delay).await;
             }
             for shown in self.shown.lock().unwrap().values() {
-                send(&shown.events, json!({"kind": "unreachable"}));
+                shown.events.send(&json!({"kind": "unreachable"}));
             }
         });
     }
@@ -193,7 +189,7 @@ impl Terminals {
                 && !terminals_of(live).any(|t| t["address"] == id.as_str() && t["state"] == "live")
                 && let Some(gone) = self.shown.lock().unwrap().remove(&id)
             {
-                send(&gone.events, RunnerEvent::Exit { code: None });
+                gone.events.send(&RunnerEvent::Exit { code: None });
             }
         }
     }
@@ -235,14 +231,14 @@ impl Terminals {
                     }
                     None => payload,
                 };
-                let _ = events.send(InvokeResponseBody::Raw(output));
+                events.send_raw(output);
             }
             herdr::CLOSE => {
                 let reason = serde_json::from_slice::<Value>(&payload).unwrap_or_default();
                 if matches!(reason["reason"].as_str(), Some("exited" | "killed")) {
                     Weak::upgrade(&terminals).map(|t| t.shown.lock().unwrap().remove(&id));
                     let code = reason["exit_code"].as_i64().map(|code| code as i32);
-                    send(&events, RunnerEvent::Exit { code });
+                    events.send(&RunnerEvent::Exit { code });
                 }
             }
             _ => {}
@@ -300,10 +296,7 @@ impl Terminals {
         let attached = herdr
             .open("terminal.attach", attach, self.make_stream_sink(id, events.clone()))
             .await?;
-        send(
-            &events,
-            json!({"kind": "status", "status": attached["terminal"]["status"]}),
-        );
+        events.send(&json!({"kind": "status", "status": attached["terminal"]["status"]}));
         let shown = Shown {
             channel: attached["channel"].as_u64().unwrap_or_default() as u32,
             window: window.into(),
@@ -318,7 +311,7 @@ impl Terminals {
         };
         // A reattach replaces its own stream, already closed by the core or gone with the old connection.
         if let Some(replaced) = self.shown.lock().unwrap().insert(id.into(), shown)
-            && replaced.events.id() != events.id()
+            && !replaced.events.is_same_as(&events)
         {
             herdr.close(replaced.channel)?;
         }

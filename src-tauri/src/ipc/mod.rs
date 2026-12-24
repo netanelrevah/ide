@@ -14,7 +14,7 @@ mod search;
 mod updater;
 mod watcher;
 
-pub use caller::{Caller, ChannelId};
+pub use caller::{Body, CHANNEL_PREFIX, Caller, Channel, ChannelId};
 pub use commands::{Answer, Commands, Reply};
 
 /// Every command, for Tauri's invoke handler and the webapp's sockets alike.

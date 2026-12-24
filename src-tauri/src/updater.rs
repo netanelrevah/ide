@@ -1,8 +1,9 @@
 // Updates from GitHub releases: checked at startup, every 6 hours and on a lane change, downloaded silently, installed
 // on the panel's "Restart to update".
+use crate::app::App;
 use crate::config::Config;
 use crate::tray;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -32,15 +33,14 @@ impl Lane {
     }
 
     pub fn load(app: &AppHandle) -> Lane {
-        tray::app_data_file(app, LANE_FILE)
+        std::fs::read_to_string(tray::app_data_file(app, LANE_FILE))
             .ok()
-            .and_then(|file| std::fs::read_to_string(file).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
     }
 
     pub fn save(self, app: &AppHandle) -> tauri::Result<()> {
-        let file = tray::app_data_file(app, LANE_FILE)?;
+        let file = tray::app_data_file(app, LANE_FILE);
         std::fs::create_dir_all(file.parent().expect("file in app data dir"))?;
         Ok(std::fs::write(file, serde_json::to_string(&self)?)?)
     }
@@ -85,7 +85,7 @@ pub async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::E
         .updater_builder()
         .endpoints(vec![Url::parse(Lane::load(app).endpoint())?])?
         // The Windows installer starts with `process::exit`, which skips `RunEvent::Exit`.
-        .on_before_exit(move || crate::stop_children(&handle))
+        .on_before_exit(move || handle.state::<Arc<App>>().stop_children())
         .build()?;
     let from_folder = match Config::load()?.updates.folder {
         Some(folder) => {
@@ -119,7 +119,8 @@ pub fn set_pending(app: &AppHandle, update: Option<(Update, Vec<u8>)>) -> tauri:
     *pending.0.lock().expect("pending update lock") = update;
     let version = pending.version();
     tray::show_update_ready(app, version.as_deref())?;
-    crate::webapp_server::notify(app, None, "update-ready", version)
+    app.state::<Arc<App>>().notify(None, "update-ready", version);
+    Ok(())
 }
 
 /// Windows: the installer closes the IDE and starts it again with `--restore-session` (`installerArgs`). macOS: the

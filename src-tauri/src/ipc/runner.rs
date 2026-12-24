@@ -3,15 +3,13 @@
 use super::caller::{Caller, ChannelId};
 use super::commands::{Commands, Id, Project};
 use crate::files;
-use crate::runner::{Event, Runs, on_path, start};
-use crate::terminals::{Listed, ProjectTerminal, Terminals};
+use crate::runner::{Event, on_path, start};
+use crate::terminals::{Listed, ProjectTerminal};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::Path;
-use std::sync::Arc;
-use tauri::Manager;
 
 pub fn add(commands: Commands) -> Commands {
     commands
@@ -66,16 +64,14 @@ impl<A> Run<A> {
     ) -> Result<Started, String> {
         caller.check_project(&self.cwd)?;
         let (pipeline, input) = build(&self.cwd, self.arguments)?;
-        let events = caller.channel::<Vec<Event>>(self.events)?;
+        let events = caller.channel(self.events)?;
         let id = start(
-            &caller.app.state::<Runs>(),
+            &caller.app.runs,
             &pipeline,
             &self.cwd,
             HashMap::new(),
             input,
-            move |e| {
-                let _ = events.send(e);
-            },
+            move |e: Vec<Event>| events.send(&e),
         )
         .map_err(|e| format!("{pipeline:?}: {e}"))?;
         Ok(Started { id, pipeline })
@@ -109,14 +105,10 @@ async fn open_terminal(caller: Caller, opening: Opening) -> Result<String, Strin
         events,
     } = opening;
     crate::mcp_server::check_shell_key(&shell_key)?;
-    let mut env = caller
-        .app
-        .state::<crate::mcp_server::Token>()
-        .shell_environment(&cwd, &shell_key);
-    let integration = caller.app.state::<crate::shell_integration::ShellIntegration>();
+    let mut env = caller.app.token.shell_environment(&cwd, &shell_key);
     let argv = env
         .as_object_mut()
-        .and_then(|env| integration.command(&default_shell(), env));
+        .and_then(|env| caller.app.shell_integration.command(&default_shell(), env));
     let start_in = match start_in {
         Some(folder) => {
             let folder = Path::new(&checkout).join(folder);
@@ -128,7 +120,7 @@ async fn open_terminal(caller: Caller, opening: Opening) -> Result<String, Strin
     let events = caller.channel(events)?;
     caller
         .app
-        .state::<Arc<Terminals>>()
+        .terminals
         .open(
             &cwd,
             &checkout,
@@ -159,7 +151,7 @@ async fn attach_terminal(caller: Caller, Attaching { id, cols, rows, events }: A
     let events = caller.channel(events)?;
     caller
         .app
-        .state::<Arc<Terminals>>()
+        .terminals
         .attach(&id, cols, rows, &caller.label, events)
         .await
         .map_err(|e| format!("terminal {id}: {e}"))
@@ -167,7 +159,7 @@ async fn attach_terminal(caller: Caller, Attaching { id, cols, rows, events }: A
 
 /// Starts reconnecting to herdr-core again, after the tabs were told it gave up.
 fn reconnect_terminals(caller: Caller, _: IgnoredAny) -> Result<(), Infallible> {
-    caller.app.state::<Arc<Terminals>>().inner().clone().reconnect();
+    caller.app.terminals.clone().reconnect();
     Ok(())
 }
 
@@ -175,7 +167,7 @@ fn reconnect_terminals(caller: Caller, _: IgnoredAny) -> Result<(), Infallible> 
 async fn project_terminals(caller: Caller, Project { cwd }: Project) -> Result<Vec<ProjectTerminal>, String> {
     caller
         .app
-        .state::<Arc<Terminals>>()
+        .terminals
         .of_project(&cwd, &caller.label)
         .await
         .map_err(|e| e.to_string())
@@ -183,12 +175,7 @@ async fn project_terminals(caller: Caller, Project { cwd }: Project) -> Result<V
 
 /// Every live terminal of herdr-core, in start order, for the tray.
 async fn terminals(caller: Caller, _: IgnoredAny) -> Result<Vec<Listed>, String> {
-    caller
-        .app
-        .state::<Arc<Terminals>>()
-        .list()
-        .await
-        .map_err(|e| e.to_string())
+    caller.app.terminals.list().await.map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -221,7 +208,7 @@ struct Input {
 fn write_terminal(caller: Caller, Input { id, data }: Input) -> Result<(), String> {
     caller
         .app
-        .state::<Arc<Terminals>>()
+        .terminals
         .write(&id, data.as_bytes())
         .map_err(|e| e.to_string())
 }
@@ -234,11 +221,7 @@ struct Size {
 }
 
 fn resize_terminal(caller: Caller, Size { id, cols, rows }: Size) -> Result<(), String> {
-    caller
-        .app
-        .state::<Arc<Terminals>>()
-        .resize(&id, cols, rows)
-        .map_err(|e| e.to_string())
+    caller.app.terminals.resize(&id, cols, rows).map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -251,40 +234,25 @@ struct Display {
 fn show_terminal_display(caller: Caller, Display { id, display }: Display) -> Result<(), String> {
     caller
         .app
-        .state::<Arc<Terminals>>()
+        .terminals
         .show_display(&id, display)
         .map_err(|e| e.to_string())
 }
 
 async fn kill_terminal(caller: Caller, Id { id }: Id<String>) -> Result<(), String> {
-    caller
-        .app
-        .state::<Arc<Terminals>>()
-        .kill(&id)
-        .await
-        .map_err(|e| e.to_string())
+    caller.app.terminals.kill(&id).await.map_err(|e| e.to_string())
 }
 
 /// A fresh herdr-core process; the shells keep running and their tabs reattach.
 async fn restart_terminal_core(caller: Caller, _: IgnoredAny) -> Result<(), String> {
-    caller
-        .app
-        .state::<Arc<Terminals>>()
-        .restart_core()
-        .await
-        .map_err(|e| e.to_string())
+    caller.app.terminals.restart_core().await.map_err(|e| e.to_string())
 }
 
 /// `hc update`: what it answered ("herdr-core 0.4.0 is the latest").
 async fn update_terminal_core(caller: Caller, _: IgnoredAny) -> Result<String, String> {
-    caller
-        .app
-        .state::<Arc<Terminals>>()
-        .update_core()
-        .await
-        .map_err(|e| e.to_string())
+    caller.app.terminals.update_core().await.map_err(|e| e.to_string())
 }
 
 fn kill(caller: Caller, Id { id }: Id<u32>) -> Result<(), String> {
-    caller.app.state::<Runs>().kill(id).map_err(|e| e.to_string())
+    caller.app.runs.kill(id).map_err(|e| e.to_string())
 }

@@ -530,7 +530,7 @@ async fn call(
     params: &Value,
 ) -> Result<Value, (i64, String)> {
     let capabilities = json!({"tools": {}, "resources": {}, "extensions": {"io.modelcontextprotocol/skills": {}}});
-    let server_info = json!({"name": AGENT_SERVER_NAME, "version": env!("CARGO_PKG_VERSION")});
+    let server_info = json!({"name": AGENT_SERVER_NAME, "version": env!("IDE_VERSION")});
     match (method.as_str(), endpoint) {
         // Revisions before 2026-07-28 open with it; later ones may ask `server/discover`, or nothing.
         (Some("initialize"), _) => Ok(json!({

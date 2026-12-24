@@ -1,12 +1,8 @@
 use super::caller::{Caller, ChannelId};
 use super::commands::{Commands, Id};
-use crate::language_servers::{Event, LanguageServers, Settings};
-use crate::tray;
+use crate::language_servers::{Event, Settings};
 use serde::Deserialize;
 use std::convert::Infallible;
-use std::path::PathBuf;
-use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager};
 
 const SETTINGS_FILE: &str = "language-servers.json";
 
@@ -20,10 +16,6 @@ pub fn add(commands: Commands) -> Commands {
         .add("stop_language_server", stop_language_server)
 }
 
-fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
-    tray::app_data_file(app, SETTINGS_FILE).map_err(|e| e.to_string())
-}
-
 #[derive(Deserialize)]
 struct Language {
     project: String,
@@ -33,7 +25,7 @@ struct Language {
 /// The project's settings for the language's server, the defaults filled in. The tray's settings page names the project
 /// (any it lists), so no window check; starting a server does check.
 fn language_server_settings(caller: Caller, Language { project, language }: Language) -> Result<Settings, String> {
-    Ok(Settings::load(&settings_file(&caller.app)?, &project, &language)?.with_defaults(&language))
+    Ok(Settings::load(&caller.app.data_file(SETTINGS_FILE), &project, &language)?.with_defaults(&language))
 }
 
 #[derive(Deserialize)]
@@ -55,7 +47,7 @@ fn set_language_server_settings(
     if !crate::tray::is_panel(&caller.label) {
         return Err("language servers are set in the tray panel's settings".into());
     }
-    settings.save(&settings_file(&caller.app)?, &project, &language)
+    settings.save(&caller.app.data_file(SETTINGS_FILE), &project, &language)
 }
 
 #[derive(Deserialize)]
@@ -77,13 +69,13 @@ fn start_language_server(
 ) -> Result<u32, String> {
     caller.check_project(&cwd)?;
     caller.check_project(&checkout)?;
-    let settings = Settings::load(&settings_file(&caller.app)?, &cwd, &language)?;
-    let events: Channel<Event> = caller.channel(events)?;
+    let settings = Settings::load(&caller.app.data_file(SETTINGS_FILE), &cwd, &language)?;
+    let events = caller.channel(events)?;
     caller
         .app
-        .state::<LanguageServers>()
-        .start(&caller.label, &cwd, &checkout, &language, settings, move |e| {
-            let _ = events.send(e);
+        .language_servers
+        .start(&caller.label, &cwd, &checkout, &language, settings, move |e: Event| {
+            events.send(&e)
         })
 }
 
@@ -94,14 +86,14 @@ struct Message {
 }
 
 fn write_language_server(caller: Caller, Message { id, message }: Message) -> Result<(), String> {
-    caller.app.state::<LanguageServers>().write(id, message)
+    caller.app.language_servers.write(id, message)
 }
 
 fn language_server_stderr(caller: Caller, Id { id }: Id<u32>) -> Result<Vec<String>, Infallible> {
-    Ok(caller.app.state::<LanguageServers>().stderr(id))
+    Ok(caller.app.language_servers.stderr(id))
 }
 
 fn stop_language_server(caller: Caller, Id { id }: Id<u32>) -> Result<(), Infallible> {
-    caller.app.state::<LanguageServers>().stop(id);
+    caller.app.language_servers.stop(id);
     Ok(())
 }

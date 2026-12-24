@@ -10,11 +10,9 @@ use crate::git::{
     build_switch_pipeline, build_worktree_add_pipeline, build_worktree_list_pipeline, build_worktree_remove_pipeline,
     read_branch_base, read_head, read_worktree_paths,
 };
-use crate::tray;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::path::Path;
-use tauri::Manager;
 
 pub fn add(commands: Commands) -> Commands {
     commands
@@ -193,6 +191,6 @@ fn open_checkout(caller: Caller, Checkout { cwd, checkout }: Checkout) -> Result
     if !read_worktree_paths(Path::new(&cwd)).contains(&checkout) {
         return Err(format!("{checkout}: not a worktree of {cwd}"));
     }
-    caller.app.state::<tray::Windows>().open_checkout(&cwd, checkout);
+    caller.app.windows.open_checkout(&cwd, checkout);
     Ok(())
 }

@@ -2,15 +2,14 @@
 // folder when outside it (a worktree's main `.git`) and the folders of git's global files (`crate::git_config`), its debounced batches sorted here into events for the webview: `git-changed`
 // (payload: the root), `files-changed` (the folders whose entries changed) and `ignore-changed` (the folders whose
 // ignore rules changed). notify drops a buffer overflow silently, so the webview also refreshes on window focus.
+use crate::app::App;
 use crate::git_config;
-use crate::search::FileLists;
-use crate::webapp_server::notify;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
@@ -67,24 +66,25 @@ impl Watchers {
             let root = cwd.clone();
             let handle = app.clone();
             let mut debouncer = new_debouncer(Duration::from_millis(200), move |batch: DebounceEventResult| {
+                let state = app.state::<Arc<App>>();
                 let emit = |event: &str, folders: Option<Vec<String>>| {
                     let changed = FoldersChanged {
                         cwd: root.clone(),
                         folders,
                     };
-                    let _ = notify(&app, None, event, changed);
+                    state.notify(None, event, changed);
                 };
-                let files = app.state::<FileLists>(); // forgotten on a change: the next Files search lists them again
+                let files = &state.file_lists; // forgotten on a change: the next Files search lists them again
                 let Ok(DebouncedEventBatch::Events(events)) = batch else {
                     files.forget(&root);
                     emit("files-changed", None);
                     emit("ignore-changed", Some(vec!["".into()]));
-                    let _ = notify(&app, None, "git-changed", &root);
+                    state.notify(None, "git-changed", &root);
                     return;
                 };
                 let paths: Vec<_> = events.into_iter().map(|event| event.path).collect();
                 let mut sorted = sort(Path::new(&root), &paths);
-                let watchers = app.state::<Watchers>();
+                let watchers = &state.watchers;
                 if watchers.changed_outside(&root, &paths) && !sorted.ignores.contains(&String::new()) {
                     sorted.ignores.push("".into());
                 }
@@ -101,11 +101,11 @@ impl Watchers {
                     emit("ignore-changed", Some(sorted.ignores));
                 }
                 if sorted.git || watchers.changed_repository_outside(&root, &paths) {
-                    let _ = notify(&app, None, "git-changed", &root);
+                    state.notify(None, "git-changed", &root);
                 }
             })?;
             debouncer.watcher().watch(Path::new(&cwd), RecursiveMode::Recursive)?;
-            handle.state::<FileLists>().forget(&cwd); // a list kept while nothing watched may be stale
+            handle.state::<Arc<App>>().file_lists.forget(&cwd); // a list kept while nothing watched may be stale
             let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
             let outside_repository = crate::git::read_output(Path::new(&cwd), &common)
                 .map(|output| PathBuf::from(output.trim_end()))

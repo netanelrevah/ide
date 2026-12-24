@@ -1,13 +1,12 @@
 // The page a command came from: its window's label, which every check and state is keyed by, and the app. Tauri gives
 // it from the invoking webview; a browser tab's socket builds one of its own.
-use crate::{tray, webapp_server};
-use serde::Deserialize;
-use std::str::FromStr;
-use tauri::ipc::{Channel, JavaScriptChannelId};
-use tauri::{AppHandle, Manager, Webview, WebviewWindow};
+use crate::app::App;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tauri::{Manager, Webview, WebviewWindow};
 
 /// How the page's `Channel` serializes: `__CHANNEL__:<id>`.
-const CHANNEL_PREFIX: &str = "__CHANNEL__:";
+pub const CHANNEL_PREFIX: &str = "__CHANNEL__:";
 
 /// A page's channel, as its arguments name it: output a command sends back while it runs. Our own, since Tauri's
 /// `JavaScriptChannelId` keeps its id from a socket.
@@ -26,38 +25,65 @@ impl TryFrom<String> for ChannelId {
     }
 }
 
+/// What a channel carries: a JSON message, or raw bytes (a terminal's output, an ArrayBuffer in the page).
+pub enum Body {
+    Json(String),
+    Raw(Vec<u8>),
+}
+
+/// A command's output while it runs, to the page that called it; a window's Tauri channel or a tab's socket fills
+/// it in. A page gone drops what's sent.
+#[derive(Clone)]
+pub struct Channel(Arc<dyn Fn(Body) + Send + Sync>);
+
+impl Channel {
+    pub fn new(send: impl Fn(Body) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(send))
+    }
+
+    pub fn send(&self, message: &impl Serialize) {
+        if let Ok(json) = serde_json::to_string(message) {
+            (self.0)(Body::Json(json));
+        }
+    }
+
+    pub fn send_raw(&self, bytes: Vec<u8>) {
+        (self.0)(Body::Raw(bytes));
+    }
+
+    /// The same channel, cloned: a reattach keeps its tab's.
+    pub fn is_same_as(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 pub struct Caller {
     pub label: String,
-    pub app: AppHandle,
+    pub app: Arc<App>,
 }
 
 impl Caller {
     pub fn from_webview(webview: &Webview) -> Self {
         Self {
             label: webview.window().label().to_owned(),
-            app: webview.app_handle().clone(),
+            app: webview.state::<Arc<App>>().inner().clone(),
         }
     }
 
     /// Its native window: None for a browser tab.
     pub fn window(&self) -> Option<WebviewWindow> {
-        self.app.get_webview_window(&self.label)
+        self.app.handle.get_webview_window(&self.label)
     }
 
     /// Fails unless `project` is one of the caller's projects.
     pub fn check_project(&self, project: &str) -> Result<(), String> {
-        self.app.state::<tray::Windows>().check_project(&self.label, project)
+        self.app.windows.check_project(&self.label, project)
     }
 
-    /// A window's channel goes through Tauri's IPC, a tab's through its socket.
-    pub fn channel<T>(&self, id: ChannelId) -> Result<Channel<T>, String> {
-        if let Some(window) = self.window() {
-            let id = JavaScriptChannelId::from_str(&format!("{CHANNEL_PREFIX}{}", id.0)).expect("a channel id");
-            return Ok(id.channel_on(window.as_ref().clone()));
-        }
+    pub fn channel(&self, id: ChannelId) -> Result<Channel, String> {
         self.app
-            .try_state::<webapp_server::Sockets>()
-            .and_then(|sockets| sockets.channel(&self.label, id))
+            .pages
+            .channel(&self.label, id)
             .ok_or_else(|| format!("{}: no such window or tab", self.label))
     }
 }

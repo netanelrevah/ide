@@ -2,8 +2,8 @@
 // `--listen` says otherwise (a container, a machine reached through a forwarded port). A tab's socket
 // carries what Tauri's IPC carries for a window: the page's calls, their answers and its channels' output. Its commands
 // run git and shells, so the socket takes only its own page (the Origin) signed in once (the token's cookie).
-use crate::ipc::{Answer, Caller, ChannelId, Commands, Reply};
-use crate::tray;
+use crate::app::{App, Pages};
+use crate::ipc::{Answer, Body, Caller, Channel, ChannelId, Commands, Reply};
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
@@ -13,14 +13,14 @@ use hyper::header::{
 };
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::error::Error;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::ipc::{Channel, InvokeResponseBody};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -36,57 +36,43 @@ pub const PORT: u16 = 47_310;
 #[derive(Default)]
 pub struct Sockets(Mutex<HashMap<String, UnboundedSender<Message>>>);
 
-impl Sockets {
-    /// Channel `id` of tab `label`: a JSON message goes as a text frame naming the channel, raw bytes (a terminal's
-    /// output) as a binary frame led by the channel's id, big-endian.
-    pub fn channel<T>(&self, label: &str, id: ChannelId) -> Option<Channel<T>> {
-        let socket = self.0.lock().expect("sockets lock").get(label)?.clone();
-        Some(Channel::new(move |body| {
-            let _ = socket.send(match body {
-                InvokeResponseBody::Json(message) => {
-                    Message::text(format!(r#"{{"channel":{},"message":{message}}}"#, id.0))
-                }
-                InvokeResponseBody::Raw(bytes) => Message::binary([&id.0.to_be_bytes()[..], &bytes].concat()),
-            });
-            Ok(())
-        }))
-    }
-}
-
-/// This process is `ide server run`, whose pages are browser tabs.
-pub fn is_server(app: &AppHandle) -> bool {
-    app.try_state::<Sockets>().is_some()
-}
-
-/// Rust's event `event` for the pages of `target` (a window's or a tab's label), or for every page: Tauri's emit for
-/// windows, a text frame `{"event", "payload"}` for tabs.
-pub fn notify<S: Serialize + Clone>(
-    app: &AppHandle,
-    target: Option<&str>,
-    event: &str,
-    payload: S,
-) -> tauri::Result<()> {
-    if let Some(sockets) = app.try_state::<Sockets>() {
-        let frame = Message::text(json!({"event": event, "payload": serde_json::to_value(&payload)?}).to_string());
-        for (label, socket) in sockets.0.lock().expect("sockets lock").iter() {
+/// The tabs are the pages.
+impl Pages for Sockets {
+    /// A text frame `{"event", "payload"}`.
+    fn notify(&self, target: Option<&str>, event: &str, payload: Value) {
+        let frame = Message::text(json!({"event": event, "payload": payload}).to_string());
+        for (label, socket) in self.0.lock().expect("sockets lock").iter() {
             if target.is_none_or(|target| target == label) {
                 let _ = socket.send(frame.clone());
             }
         }
     }
-    match target {
-        Some(label) => app.emit_to(label, event, payload),
-        None => app.emit(event, payload),
+
+    /// A JSON message goes as a text frame naming the channel, raw bytes (a terminal's output) as a binary frame led by
+    /// the channel's id, big-endian.
+    fn channel(&self, label: &str, id: ChannelId) -> Option<Channel> {
+        let socket = self.0.lock().expect("sockets lock").get(label)?.clone();
+        Some(Channel::new(move |body| {
+            let _ = socket.send(match body {
+                Body::Json(message) => Message::text(format!(r#"{{"channel":{},"message":{message}}}"#, id.0)),
+                Body::Raw(bytes) => Message::binary([&id.0.to_be_bytes()[..], &bytes].concat()),
+            });
+        }))
+    }
+
+    /// Only the opener can open a tab: it's told to.
+    fn open(&self, opener: &str, projects: Vec<&str>) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.notify(Some(opener), "open-page", json!(projects));
+        Ok(())
     }
 }
 
 struct Server {
     app: AppHandle,
+    sockets: Arc<Sockets>,
     commands: Arc<Commands>,
     /// `<name>=<token>`: the cookie the sign-in sets. Named by the port, so two servers' tabs keep their own.
     cookie: String,
-    /// tauri.conf.json's, which lets the page reach only its own socket and server (asking whether it's back).
-    csp: String,
     /// The one Host a loopback server answers: the printed URL's. None: any, a server reached from elsewhere (a
     /// container's published port, a forwarded one).
     loopback_host: Option<String>,
@@ -97,6 +83,7 @@ struct Server {
 /// in, on this machine or through a forwarded port.
 pub async fn serve(
     app: AppHandle,
+    sockets: Arc<Sockets>,
     commands: Arc<Commands>,
     token: &str,
     listen: IpAddr,
@@ -109,10 +96,9 @@ pub async fn serve(
     };
     let port = listener.local_addr()?.port();
     println!("IDE: http://127.0.0.1:{port}/?token={token}");
-    let csp = app.config().app.security.csp.as_ref().expect("tauri.conf.json's csp");
     let server = Arc::new(Server {
-        csp: csp.to_string(),
         app,
+        sockets,
         commands,
         cookie: format!("ide-token-{port}={token}"),
         loopback_host: listen.is_loopback().then(|| format!("127.0.0.1:{port}")),
@@ -160,9 +146,6 @@ fn answer(request: Request<Incoming>, server: Arc<Server>) -> Response<Full<Byte
         let own_page = format!("http://{host}");
         return upgrade(request, server, &own_page);
     }
-    if !is_asset_path(path) {
-        return refuse(StatusCode::NOT_FOUND);
-    }
     // The printed URL: its token becomes the cookie, and the address bar loses it.
     let token = server.cookie.split_once('=').map(|(_, token)| token);
     if request.uri().query().and_then(|query| query.strip_prefix("token=")) == token {
@@ -182,24 +165,37 @@ fn answer(request: Request<Incoming>, server: Arc<Server>) -> Response<Full<Byte
     } else {
         path
     };
-    match server.app.asset_resolver().get(file.to_owned()) {
-        Some(asset) => reply(StatusCode::OK)
-            .header(CONTENT_TYPE, asset.mime_type())
+    match PAGE_FILES.iter().find(|(name, _)| *name == file) {
+        Some((_, bytes)) => reply(StatusCode::OK)
+            .header(CONTENT_TYPE, content_type(file))
             .header(
                 CONTENT_SECURITY_POLICY,
-                server
-                    .csp
-                    .replace("connect-src ", &format!("connect-src 'self' ws://{host} ")),
+                CSP.replace("connect-src ", &format!("connect-src 'self' ws://{host} ")),
             )
-            .body(Full::new(asset.bytes.into()))
+            .body(Full::new(Bytes::from_static(bytes)))
             .expect("a valid response"),
         None => refuse(StatusCode::NOT_FOUND),
     }
 }
 
-/// A path the page's files can be read by: a dev build reads them from `dist/` on disk, so no `..` and no drive.
-fn is_asset_path(path: &str) -> bool {
-    path.split('/').all(|part| part != ".." && !part.contains([':', '\\']))
+include!(concat!(env!("OUT_DIR"), "/page_files.rs"));
+
+/// tauri.conf.json's, which lets the page reach only its own socket and server (asking whether it's back).
+const CSP: &str = "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'";
+
+/// By the extensions `dist/` has.
+fn content_type(file: &str) -> &'static str {
+    match file.rsplit_once('.').map_or("", |(_, extension)| extension) {
+        "html" => "text/html",
+        "js" => "text/javascript",
+        "css" => "text/css",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "txt" => "text/plain",
+        _ => "application/octet-stream",
+    }
 }
 
 fn sends_cookie(headers: &HeaderMap, cookie: &str) -> bool {
@@ -290,13 +286,14 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     } else {
         format!("web-{tab}")
     };
+    let app = server.app.state::<Arc<App>>().inner().clone();
     if !projects.is_empty() {
-        let windows = server.app.state::<tray::Windows>();
-        windows.edit(&server.app, |windows| windows.insert(label.clone(), projects));
+        app.windows
+            .edit(&server.app, |windows| windows.insert(label.clone(), projects));
     }
     let (mut sink, mut stream) = socket.split();
     let (sending, mut outgoing) = unbounded_channel();
-    let sockets = server.app.state::<Sockets>();
+    let sockets = &server.sockets;
     sockets
         .0
         .lock()
@@ -318,7 +315,7 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         };
         let caller = Caller {
             label: label.clone(),
-            app: server.app.clone(),
+            app: app.clone(),
         };
         let _ = match server.commands.call(&call.command, caller, call.arguments) {
             None => sending.send(answer_call(call.id, Err(format!("unknown command {}", call.command)))),
@@ -331,7 +328,7 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         };
     }
     sockets.0.lock().expect("sockets lock").remove(&label);
-    crate::forget_window(&server.app, &label);
+    app.forget_window(&label);
     writer.abort();
 }
 
@@ -341,13 +338,14 @@ mod tests {
     use hyper::header::HeaderValue;
 
     #[test]
-    fn reads_no_file_outside_the_pages_folder() {
-        assert!(is_asset_path("/"));
-        assert!(is_asset_path("/assets/index-1a2b.js"));
-        assert!(!is_asset_path("/../secret"));
-        assert!(!is_asset_path("/assets/../../secret"));
-        assert!(!is_asset_path("/C:/Windows/win.ini"));
-        assert!(!is_asset_path("/..\\secret"));
+    fn the_csp_is_tauris() {
+        let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["app"]["security"]["csp"], CSP);
+    }
+
+    #[test]
+    fn embeds_the_page() {
+        assert!(PAGE_FILES.iter().any(|(name, _)| *name == "/index.html"));
     }
 
     #[test]

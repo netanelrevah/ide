@@ -21,18 +21,18 @@ pub fn add(commands: Commands) -> Commands {
 }
 
 /// `getVersion()` in a browser tab; a window's goes to Tauri's app plugin, which comes before this registry.
-fn version(caller: Caller, _: IgnoredAny) -> Result<String, Infallible> {
-    Ok(caller.app.package_info().version.to_string())
+fn version(_: Caller, _: IgnoredAny) -> Result<&'static str, Infallible> {
+    Ok(env!("IDE_VERSION"))
 }
 
 /// The downloaded update's version, waiting for the restart; None: up to date, or not downloaded yet.
 fn pending_update(caller: Caller, _: IgnoredAny) -> Result<Option<String>, Infallible> {
-    Ok(caller.app.state::<PendingUpdate>().version())
+    Ok(caller.app.handle.state::<PendingUpdate>().version())
 }
 
 /// Installs the downloaded update and starts the IDE again with the same windows.
 async fn install_update(caller: Caller, _: IgnoredAny) -> Result<(), Box<dyn std::error::Error>> {
-    updater::install(&caller.app).await
+    updater::install(&caller.app.handle).await
 }
 
 /// Checks now, as the 6-hourly check does: the downloaded update's version, None when up to date. A dev build isn't
@@ -41,12 +41,14 @@ async fn check_for_updates(caller: Caller, _: IgnoredAny) -> Result<Option<Strin
     if cfg!(debug_assertions) {
         return Err("A dev build doesn't update".into());
     }
-    updater::download_newer(&caller.app).await.map_err(|e| e.to_string())?;
-    Ok(caller.app.state::<PendingUpdate>().version())
+    updater::download_newer(&caller.app.handle)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(caller.app.handle.state::<PendingUpdate>().version())
 }
 
 fn update_lane(caller: Caller, _: IgnoredAny) -> Result<Lane, Infallible> {
-    Ok(Lane::load(&caller.app))
+    Ok(Lane::load(&caller.app.handle))
 }
 
 /// config.toml's `[updates] folder`, read next to the lane; None: the lane alone.
@@ -61,8 +63,9 @@ struct LaneArguments {
 
 /// Drops the other lane's downloaded update, then checks the new lane.
 async fn set_update_lane(caller: Caller, LaneArguments { lane }: LaneArguments) -> tauri::Result<()> {
-    lane.save(&caller.app)?;
-    updater::set_pending(&caller.app, None)?;
-    updater::check(&caller.app).await;
+    let app = &caller.app.handle;
+    lane.save(app)?;
+    updater::set_pending(app, None)?;
+    updater::check(app).await;
     Ok(())
 }

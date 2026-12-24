@@ -2,7 +2,7 @@
 // registration with Claude Code (the tray panel's settings).
 use super::caller::Caller;
 use super::commands::Commands;
-use crate::mcp_server::{Relay, build_agent_lookup, build_agent_registration};
+use crate::mcp_server::{build_agent_lookup, build_agent_registration};
 use crate::runner::{fresh_environment, spawn};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -10,8 +10,6 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::process::{Child, Stdio};
-use std::sync::Arc;
-use tauri::Manager;
 
 pub fn add(commands: Commands) -> Commands {
     commands
@@ -29,10 +27,7 @@ struct AnswerArguments {
 
 /// `error` set: the tool failed, saying so; else `result` is its answer.
 fn answer_mcp(caller: Caller, AnswerArguments { id, result, error }: AnswerArguments) -> Result<(), Infallible> {
-    caller
-        .app
-        .state::<Arc<Relay>>()
-        .answer(id, error.map_or(Ok(result), Err));
+    caller.app.relay.answer(id, error.map_or(Ok(result), Err));
     Ok(())
 }
 

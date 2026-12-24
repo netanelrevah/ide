@@ -27,6 +27,8 @@ if (!folder) throw new Error(`${userConfig} has no [updates] folder = '<path>'`)
 const version = `${JSON.parse(readFileSync("package.json", "utf8")).version}-canary.${Math.floor(Date.now() / 1000)}.local`;
 const buildConfig = join(tmpdir(), "ide-local-release.json");
 writeFileSync(buildConfig, JSON.stringify({ version }));
+// Tauri's config takes it for the bundle, build.rs for the binary.
+process.env.IDE_VERSION = version;
 execSync(`npm run release -- --config "${buildConfig}"`, { stdio: "inherit" });
 
 const [platform, bundle, name] = windows

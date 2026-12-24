@@ -1695,6 +1695,7 @@ name = "ide"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "dirs",
  "futures-util",
  "getrandom 0.4.3",
  "http-body-util",

@@ -1,5 +1,6 @@
 use super::*;
 use crate::herdr::tests::remove_core_state;
+use crate::ipc::Body;
 
 /// Runs `test` against its own core (never the user's), then stops that core and removes its state. A short session
 /// name: on macOS the core's socket path holds it twice, within 103 bytes.
@@ -37,7 +38,7 @@ fn a_shell_belongs_to_the_window_showing_it_until_its_project_detaches_then_kill
                 80,
                 24,
                 "w1",
-                Channel::new(|_| Ok(())),
+                Channel::new(|_| {}),
             )
             .await
             .unwrap();
@@ -76,10 +77,9 @@ fn a_program_asking_the_cell_size_gets_the_one_the_window_showed() {
         let output = Arc::new(Mutex::new(Vec::new()));
         let raw = output.clone();
         let events = Channel::new(move |body| {
-            if let InvokeResponseBody::Raw(bytes) = body {
+            if let Body::Raw(bytes) = body {
                 raw.lock().unwrap().extend(bytes);
             }
-            Ok(())
         });
         let id = terminals
             .open(project, project, project, "k1", None, json!({}), 80, 24, "w1", events)
@@ -125,12 +125,9 @@ fn a_core_restart_reattaches_the_shown_shell_without_an_exit() {
     with_core("restart", async |terminals| {
         let (output, messages) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
         let (raw, json) = (output.clone(), messages.clone());
-        let events = Channel::new(move |body| {
-            match body {
-                InvokeResponseBody::Raw(bytes) => raw.lock().unwrap().extend(bytes),
-                InvokeResponseBody::Json(message) => json.lock().unwrap().push(message),
-            }
-            Ok(())
+        let events = Channel::new(move |body| match body {
+            Body::Raw(bytes) => raw.lock().unwrap().extend(bytes),
+            Body::Json(message) => json.lock().unwrap().push(message),
         });
         let id = terminals
             .open(project, project, project, "k1", None, json!({}), 80, 24, "w1", events)

@@ -4,12 +4,10 @@ use super::commands::Commands;
 use super::runner::{Run, Started};
 use crate::runner::read_output;
 use crate::search::{
-    Build, FileLists, SearchValues, build_ast_grep_pipeline, build_fd_fzf_pipeline, build_rg_pipeline,
-    read_search_pipeline,
+    Build, SearchValues, build_ast_grep_pipeline, build_fd_fzf_pipeline, build_rg_pipeline, read_search_pipeline,
 };
 use serde::Deserialize;
 use std::convert::Infallible;
-use tauri::Manager;
 
 pub fn add(commands: Commands) -> Commands {
     commands
@@ -50,7 +48,7 @@ fn call_fd_fzf(caller: Caller, run: Run<FileName>) -> Result<Started, String> {
     let app = caller.app.clone();
     let mut started = run.start_with_input(caller, |cwd, FileName { path, .. }| {
         let files = app
-            .state::<FileLists>()
+            .file_lists
             .get_or_list(cwd, path.as_deref(), || read_output(&pipeline[0], cwd))
             .map_err(|e| format!("{:?}: {e}", pipeline[0]))?;
         Ok((pipeline[1..].to_vec(), Some(files.to_vec())))
