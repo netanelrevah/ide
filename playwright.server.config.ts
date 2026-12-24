@@ -1,4 +1,4 @@
-/* Server tests (tests/server): the real Rust, `ide --server`, in Edge, for what the mocks can't show (shells, git).
+/* Server tests (tests/server): the real Rust, `ide server run`, in Edge, for what the mocks can't show (shells, git).
    Its own port, app data and herdr-core session, so it never touches the user's IDE. The token is written up front,
    so the tests know the sign-in URL. */
 import { defineConfig } from "@playwright/test";

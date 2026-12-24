@@ -1,4 +1,4 @@
-/* A tab of `ide --server` (playwright.server.config.ts): the real Rust, with shells in its own herdr-core. */
+/* A tab of `ide server run` (playwright.server.config.ts): the real Rust, with shells in its own herdr-core. */
 import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

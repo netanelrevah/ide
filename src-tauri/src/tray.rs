@@ -129,15 +129,16 @@ pub fn hide_panel_on_blur(panel: &tauri::Window) {
     let _ = panel.hide();
 }
 
-/// An update's relaunch: the open windows come back as they were.
-pub const RESTORE_SESSION: &str = "--restore-session";
-
-/// `ide <path>` opens a project window; bare `ide` shows the panel. Runs for this
-/// process and, via single-instance, for every later launch. `RESTORE_SESSION` counts anywhere: the Windows installer
-/// relaunches with the IDE's own args, then `installerArgs`.
+/// `ide <path>` (`ide desktop open-project <path>`) opens a project window; bare `ide` (`ide desktop run`) shows the
+/// panel. Runs for this process and, via single-instance, for every later launch, which parsed its `args` already.
+/// `--restore-session`, an update's relaunch, brings back the windows open before.
 pub fn on_launch(app: &AppHandle, args: &[String], cwd: &Path) {
-    let result = match args.get(1).map(String::as_str) {
-        _ if args.iter().any(|arg| arg == RESTORE_SESSION) => restore_session(app),
+    let launch = match <crate::cli::Cli as clap::Parser>::try_parse_from(args) {
+        Ok(launch) => launch,
+        Err(e) => return eprintln!("launch {args:?}: {e}"),
+    };
+    let result = match launch.project() {
+        _ if launch.restore_session => restore_session(app),
         Some(path) => open(app, &cwd.join(path), None).map(drop),
         None => show_panel(&app.get_webview_window("main").expect("panel window"), None),
     };
@@ -268,7 +269,7 @@ impl Placements {
         self.saved_last = true;
     }
 
-    /// Not for `ide --server`'s tabs: the files are the app's, to place and reopen its windows.
+    /// Not for `ide server run`'s tabs: the files are the app's, to place and reopen its windows.
     fn save(&self, app: &AppHandle) {
         if self.saved_last || crate::webapp_server::is_server(app) {
             return;
@@ -458,7 +459,7 @@ impl Placement {
 const PLACEMENTS_FILE: &str = "window-placements.toml";
 const OPEN_WINDOWS_FILE: &str = "open-windows.toml";
 
-/// `ide --server --data <directory>`: where the app keeps its files, in place of Tauri's app data directory.
+/// `ide server run --data <directory>`: where the app keeps its files, in place of Tauri's app data directory.
 pub struct DataDirectory(pub PathBuf);
 
 pub fn app_data_file(app: &AppHandle, name: &str) -> tauri::Result<PathBuf> {
@@ -486,7 +487,7 @@ pub fn needs_new_window(app: &AppHandle, line: &str, into: Option<&str>) -> bool
             .is_none()
 }
 
-/// `ide --server`'s new window: a browser tab of `projects`, which only the calling tab `opener` can open.
+/// `ide server run`'s new window: a browser tab of `projects`, which only the calling tab `opener` can open.
 pub fn open_page(app: &AppHandle, opener: &str, projects: Vec<&str>) -> tauri::Result<()> {
     crate::webapp_server::notify(app, Some(opener), "open-page", projects)
 }

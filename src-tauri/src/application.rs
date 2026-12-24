@@ -1,50 +1,35 @@
-// What a launch runs: the desktop app (tray, windows) or, with `--server`, the webapp's server for browser tabs. Both
-// build the same Tauri app, with its states, commands and window events; each adds its own plugins and setup.
+// What a launch runs (cli.rs): the desktop app (tray, windows) or `ide server run`, the webapp's server for browser
+// tabs. Both build the same Tauri app, with its states, commands and window events; each adds its own plugins and setup.
 use crate::ipc::{self, Commands};
 use crate::{
     forget_window, language_servers, mcp_server, notes, runner, search, shell_integration, stop_children, terminals,
     tray, updater, watcher, webapp_server,
 };
 use std::error::Error;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{App, Builder, Context, Manager, RunEvent, WindowEvent, Wry};
 
-/// The launch's arguments. `--server` takes `--port <port>` and `--data <directory>` too, for a test's server: off
-/// the user's port and app data.
-pub struct Launch {
-    server: bool,
-    port: Option<u16>,
-    data: Option<PathBuf>,
+/// The app's config and assets, built in once; its version is package.json's.
+pub fn context() -> Context<Wry> {
+    tauri::generate_context!()
 }
 
-impl Launch {
-    pub fn read() -> Self {
-        let arguments: Vec<String> = std::env::args().collect();
-        let value_after = |flag: &str| {
-            let at = arguments.iter().position(|argument| argument == flag)?;
-            arguments.get(at + 1).cloned()
-        };
-        Self {
-            server: arguments.iter().any(|argument| argument == "--server"),
-            port: value_after("--port").map(|port| port.parse().expect("--port <number>")),
-            data: value_after("--data").map(PathBuf::from),
-        }
-    }
+pub fn run_desktop() {
+    DesktopApplication.run(Arc::new(ipc::commands()))
+}
 
-    pub fn run(self) {
-        let commands = Arc::new(ipc::commands());
-        if self.server {
-            WebApplication {
-                commands: commands.clone(),
-                port: self.port,
-                data: self.data,
-            }
-            .run(commands)
-        } else {
-            DesktopApplication.run(commands)
-        }
+/// `listen` 127.0.0.1 unless reached from elsewhere; `port` and `data` for a test's server, off the user's.
+pub fn run_server(listen: IpAddr, port: Option<u16>, data: Option<PathBuf>) {
+    let commands = Arc::new(ipc::commands());
+    WebApplication {
+        commands: commands.clone(),
+        listen,
+        port,
+        data,
     }
+    .run(commands)
 }
 
 trait Application: Sized + Send + 'static {
@@ -55,7 +40,7 @@ trait Application: Sized + Send + 'static {
     fn set_up(self, app: &mut App, mcp: Arc<mcp_server::Server>) -> Result<(), Box<dyn Error>>;
 
     fn run(self, commands: Arc<Commands>) {
-        let mut context = tauri::generate_context!();
+        let mut context = context();
         self.builder(&mut context)
             .plugin(tauri_plugin_updater::Builder::new().build())
             .setup(move |app| {
@@ -158,9 +143,10 @@ impl Application for DesktopApplication {
     }
 }
 
-/// `ide --server`: browser tabs, no windows. A process of its own, beside the desktop app if it runs.
+/// `ide server run`: browser tabs, no windows. A process of its own, beside the desktop app if it runs.
 struct WebApplication {
     commands: Arc<Commands>,
+    listen: IpAddr,
     port: Option<u16>,
     data: Option<PathBuf>,
 }
@@ -182,7 +168,7 @@ impl Application for WebApplication {
         let token = mcp_server::Token::load(&tray::app_data_file(app.handle(), "webapp-token")?)?;
         let handle = app.handle().clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = webapp_server::serve(handle, self.commands, &token.0, self.port).await {
+            if let Err(e) = webapp_server::serve(handle, self.commands, &token.0, self.listen, self.port).await {
                 eprintln!("webapp server: {e}");
             }
         });

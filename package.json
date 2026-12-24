@@ -16,7 +16,7 @@
     "test": "node --test src/**/*.test.ts",
     "test:ui": "playwright test",
     "test:server": "playwright test --config playwright.server.config.ts",
-    "server": "cargo run --manifest-path src-tauri/Cargo.toml -- --server",
+    "server": "cargo run --manifest-path src-tauri/Cargo.toml -- server run",
     "audit": "npm audit && npm audit signatures",
     "tauri": "tauri",
     "app": "tauri dev --config src-tauri/tauri.dev.conf.json",

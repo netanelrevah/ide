@@ -1,4 +1,5 @@
-// The webapp's server, for `ide --server`: the page's files and a socket per browser tab, on localhost. A tab's socket
+// The webapp's server, for `ide server run`: the page's files and a socket per browser tab, on localhost unless
+// `--listen` says otherwise (a container, a machine reached through a forwarded port). A tab's socket
 // carries what Tauri's IPC carries for a window: the page's calls, their answers and its channels' output. Its commands
 // run git and shells, so the socket takes only its own page (the Origin) signed in once (the token's cookie).
 use crate::ipc::{Answer, Caller, ChannelId, Commands, Reply};
@@ -7,7 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{
-    CONNECTION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HeaderMap, LOCATION, ORIGIN, SEC_WEBSOCKET_ACCEPT,
+    CONNECTION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, HeaderMap, LOCATION, ORIGIN, SEC_WEBSOCKET_ACCEPT,
     SEC_WEBSOCKET_KEY, SET_COOKIE, UPGRADE,
 };
 use hyper::{Request, Response, StatusCode};
@@ -15,6 +16,7 @@ use hyper_util::rt::TokioIo;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -27,7 +29,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::Role;
 
-/// The port tried first; a second `ide --server` takes any free one.
+/// The port tried first; a second `ide server run` takes any free one.
 pub const PORT: u16 = 47_310;
 
 /// Tab label → what its socket sends.
@@ -51,7 +53,7 @@ impl Sockets {
     }
 }
 
-/// This process is `ide --server`, whose pages are browser tabs.
+/// This process is `ide server run`, whose pages are browser tabs.
 pub fn is_server(app: &AppHandle) -> bool {
     app.try_state::<Sockets>().is_some()
 }
@@ -85,28 +87,35 @@ struct Server {
     cookie: String,
     /// tauri.conf.json's, which lets the page reach only its own socket and server (asking whether it's back).
     csp: String,
-    port: u16,
+    /// The one Host a loopback server answers: the printed URL's. None: any, a server reached from elsewhere (a
+    /// container's published port, a forwarded one).
+    loopback_host: Option<String>,
     tabs: AtomicU64,
 }
 
-/// Serves on `port`, else on `PORT` or any free port, until the IDE exits; prints the URL that signs a browser in.
-pub async fn serve(app: AppHandle, commands: Arc<Commands>, token: &str, port: Option<u16>) -> std::io::Result<()> {
-    let listener = match (TcpListener::bind(("127.0.0.1", port.unwrap_or(PORT))).await, port) {
+/// Serves on `listen`:`port`, else on `PORT` or any free port, until the IDE exits; prints the URL that signs a browser
+/// in, on this machine or through a forwarded port.
+pub async fn serve(
+    app: AppHandle,
+    commands: Arc<Commands>,
+    token: &str,
+    listen: IpAddr,
+    port: Option<u16>,
+) -> std::io::Result<()> {
+    let listener = match (TcpListener::bind((listen, port.unwrap_or(PORT))).await, port) {
         (Ok(listener), _) => listener,
-        (Err(_), None) => TcpListener::bind(("127.0.0.1", 0)).await?,
+        (Err(_), None) => TcpListener::bind((listen, 0)).await?,
         (Err(e), Some(_)) => return Err(e),
     };
     let port = listener.local_addr()?.port();
     println!("IDE: http://127.0.0.1:{port}/?token={token}");
     let csp = app.config().app.security.csp.as_ref().expect("tauri.conf.json's csp");
     let server = Arc::new(Server {
-        csp: csp
-            .to_string()
-            .replace("connect-src ", &format!("connect-src 'self' ws://127.0.0.1:{port} ")),
+        csp: csp.to_string(),
         app,
         commands,
         cookie: format!("ide-token-{port}={token}"),
-        port,
+        loopback_host: listen.is_loopback().then(|| format!("127.0.0.1:{port}")),
         tabs: AtomicU64::default(),
     });
     while let Ok((stream, _)) = listener.accept().await {
@@ -133,10 +142,23 @@ fn refuse(status: StatusCode) -> Response<Full<Bytes>> {
     reply(status).body(Full::default()).expect("a valid response")
 }
 
+/// The address the browser reached the server by, the request's Host: on loopback only the printed URL's, since another
+/// site's page can reach 127.0.0.1 too (DNS rebinding).
+fn page_host<'request>(headers: &'request HeaderMap, loopback_host: Option<&str>) -> Option<&'request str> {
+    let host = headers.get(HOST)?.to_str().ok()?;
+    loopback_host
+        .is_none_or(|loopback_host| host == loopback_host)
+        .then_some(host)
+}
+
 fn answer(request: Request<Incoming>, server: Arc<Server>) -> Response<Full<Bytes>> {
+    let Some(host) = page_host(request.headers(), server.loopback_host.as_deref()) else {
+        return refuse(StatusCode::FORBIDDEN);
+    };
     let path = request.uri().path();
     if path == "/socket" {
-        return upgrade(request, server);
+        let own_page = format!("http://{host}");
+        return upgrade(request, server, &own_page);
     }
     if !is_asset_path(path) {
         return refuse(StatusCode::NOT_FOUND);
@@ -163,7 +185,12 @@ fn answer(request: Request<Incoming>, server: Arc<Server>) -> Response<Full<Byte
     match server.app.asset_resolver().get(file.to_owned()) {
         Some(asset) => reply(StatusCode::OK)
             .header(CONTENT_TYPE, asset.mime_type())
-            .header(CONTENT_SECURITY_POLICY, &server.csp)
+            .header(
+                CONTENT_SECURITY_POLICY,
+                server
+                    .csp
+                    .replace("connect-src ", &format!("connect-src 'self' ws://{host} ")),
+            )
             .body(Full::new(asset.bytes.into()))
             .expect("a valid response"),
         None => refuse(StatusCode::NOT_FOUND),
@@ -183,11 +210,10 @@ fn sends_cookie(headers: &HeaderMap, cookie: &str) -> bool {
         .any(|value| value.split(';').any(|sent| sent.trim() == cookie))
 }
 
-fn upgrade(mut request: Request<Incoming>, server: Arc<Server>) -> Response<Full<Bytes>> {
+/// A socket for `own_page`'s tab: a browser sends the cookie with another site's socket too.
+fn upgrade(mut request: Request<Incoming>, server: Arc<Server>, own_page: &str) -> Response<Full<Bytes>> {
     let headers = request.headers();
-    // Another site's page can reach 127.0.0.1 too (DNS rebinding), and a browser sends the cookie with its socket.
-    let own_page = format!("http://127.0.0.1:{}", server.port);
-    if headers.get(ORIGIN).is_none_or(|origin| origin != own_page.as_str()) {
+    if headers.get(ORIGIN).is_none_or(|origin| origin != own_page) {
         return refuse(StatusCode::FORBIDDEN);
     }
     if !sends_cookie(headers, &server.cookie) {
@@ -331,6 +357,17 @@ mod tests {
         assert!(sends_cookie(&headers, "ide-token-47310=ab12"));
         assert!(!sends_cookie(&headers, "ide-token-47310=ab"));
         assert!(!sends_cookie(&headers, "ide-token-47311=ab12"));
+    }
+
+    #[test]
+    fn answers_a_loopback_server_only_by_its_printed_address() {
+        let mut headers = HeaderMap::new();
+        headers.insert(HOST, HeaderValue::from_static("rebound.example:47310"));
+        assert_eq!(page_host(&headers, Some("127.0.0.1:47310")), None);
+        assert_eq!(page_host(&headers, None), Some("rebound.example:47310"));
+        headers.insert(HOST, HeaderValue::from_static("127.0.0.1:47310"));
+        assert_eq!(page_host(&headers, Some("127.0.0.1:47310")), Some("127.0.0.1:47310"));
+        assert_eq!(page_host(&HeaderMap::new(), None), None);
     }
 
     #[test]

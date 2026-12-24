@@ -11,7 +11,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const LANE_FILE: &str = "update-lane";
 
 /// A lane also gets the newer builds of the lanes above it: CI copies a release's latest.json to every lower lane.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Lane {
     #[default]
@@ -144,10 +144,9 @@ pub async fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     std::process::Command::new("sh")
         .arg("-c")
         .arg(format!(
-            "while kill -0 {} 2>/dev/null; do sleep 0.2; done; open -b {} --args {}",
+            "while kill -0 {} 2>/dev/null; do sleep 0.2; done; open -b {} --args --restore-session",
             std::process::id(),
             app.config().identifier,
-            tray::RESTORE_SESSION
         ))
         .spawn()?;
     app.exit(0);

@@ -1,6 +1,8 @@
-/* Tauri in a browser tab (ide --server): the tab's socket to Rust stands in for Tauri's IPC, as
+/* Tauri in a browser tab (ide server run): the tab's socket to Rust stands in for Tauri's IPC, as
    tests/ui/mock-tauri.ts's mocks do, so src/ipc/*.ts stays the same. The frames are webapp_server.rs's. In Tauri, or
    with the mock in place, it does nothing. */
+import { askText } from "./ask";
+
 type Callback = (data: unknown) => void;
 type Frame =
   | { label: string }
@@ -78,10 +80,10 @@ function connect() {
           return false;
       }
       if (command.startsWith("plugin:window|")) return;
-      // Rust's native dialogs need a window: a tab types the path, Cancel as the dialog's.
-      if (command === "pick_file") return prompt("File to open", args.root as string);
+      // Rust's native dialogs need a window: a tab types the path (askText), Cancel as the dialog's.
+      if (command === "pick_file") return askText("File to open", args.root as string);
       if (command === "pick_project") {
-        const path = prompt("Folder to open");
+        const path = await askText("Folder to open");
         return path ? internals.invoke("open_project", { path, newWindow: false }) : undefined;
       }
       const id = nextId++;
@@ -135,7 +137,7 @@ function connect() {
 function waitForServer() {
   const notice = document.createElement("dialog");
   notice.innerHTML = `<div class="question"><h2>The IDE server stopped</h2>
-    <p>This tab reloads, with its projects, once <code>ide --server</code> runs again.</p></div>`;
+    <p>This tab reloads, with its projects, once <code>ide server run</code> runs again.</p></div>`;
   notice.addEventListener("cancel", (event) => event.preventDefault());
   document.body.append(notice);
   notice.showModal();

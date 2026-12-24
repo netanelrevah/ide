@@ -54,8 +54,21 @@ struct Opening {
 }
 
 /// From the panel or with `new_window`: a new window; from a project window's "+": a new tab there. `path` is a
-/// recents line, so it may be a window's projects, opened together. A browser tab's new window is a tab it opens.
+/// recents line, so it may be a window's projects, opened together. A browser tab's new window is a tab it opens. A
+/// tab's typed path may start with `~`; a path that's no folder is refused (a typo, a deleted project).
 async fn open_project(caller: Caller, Opening { path, new_window }: Opening) -> tauri::Result<()> {
+    let path = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            format!("{}{rest}", caller.app.path().home_dir()?.display())
+        }
+        _ => path,
+    };
+    if let Some(missing) = tray::projects_of_line(&path)
+        .into_iter()
+        .find(|project| !Path::new(project).is_dir())
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{missing} is no folder")).into());
+    }
     let into = Some(caller.label.as_str()).filter(|_| !new_window);
     if caller.window().is_none() && tray::needs_new_window(&caller.app, &path, into) {
         return tray::open_page(&caller.app, &caller.label, tray::projects_of_line(&path));

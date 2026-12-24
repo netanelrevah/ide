@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod application;
+mod cli;
 mod config;
 mod dialog;
 mod files;
@@ -22,6 +23,7 @@ mod updater;
 mod watcher;
 mod webapp_server;
 
+use clap::Parser;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
@@ -46,5 +48,5 @@ fn main() {
         }
         runner::adopt_login_environment();
     }
-    application::Launch::read().run()
+    cli::Cli::parse().run()
 }
