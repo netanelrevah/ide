@@ -16,7 +16,8 @@ use std::time::Duration;
 /// watch, and git's files outside it that decide what's ignored in it, with the folders watched for them.
 struct Watched {
     windows: Vec<String>,
-    debouncer: Debouncer<RecommendedWatcher>,
+    /// None while its thread starts it: inotify watches a tree folder by folder, seconds for a large one.
+    debouncer: Option<Debouncer<RecommendedWatcher>>,
     outside_files: Vec<PathBuf>,
     outside_folders: HashSet<PathBuf>,
     /// The repository's folder when outside the root: a worktree's HEAD, index and refs are in its main checkout's
@@ -26,16 +27,13 @@ struct Watched {
 
 impl Watched {
     fn watch_folders_of(&mut self, files: Vec<PathBuf>) {
+        let Some(debouncer) = &mut self.debouncer else { return };
         for folder in files
             .iter()
             .filter_map(|file| file.parent()?.ancestors().find(|ancestor| ancestor.is_dir()))
         {
             if !self.outside_folders.contains(folder)
-                && self
-                    .debouncer
-                    .watcher()
-                    .watch(folder, RecursiveMode::NonRecursive)
-                    .is_ok()
+                && debouncer.watcher().watch(folder, RecursiveMode::NonRecursive).is_ok()
             {
                 self.outside_folders.insert(folder.to_path_buf());
             }
@@ -55,75 +53,97 @@ struct FoldersChanged {
 }
 
 impl Watchers {
-    pub fn watch(&self, app: &Arc<App>, window: &str, cwd: String) -> notify_debouncer_mini::notify::Result<()> {
-        {
-            let mut watched = self.0.lock().unwrap();
-            if let Some(Watched { windows, .. }) = watched.get_mut(&cwd) {
-                windows.push(window.into());
-                return Ok(());
-            }
-            let root = cwd.clone();
-            // Weak: the app holds this watch.
-            let weak_app = Arc::downgrade(app);
-            let mut debouncer = new_debouncer(Duration::from_millis(200), move |batch: DebounceEventResult| {
-                let Some(state) = weak_app.upgrade() else { return };
-                let emit = |event: &str, folders: Option<Vec<String>>| {
-                    let changed = FoldersChanged {
-                        cwd: root.clone(),
-                        folders,
-                    };
-                    state.notify(None, event, changed);
-                };
-                let files = &state.file_lists; // forgotten on a change: the next Files search lists them again
-                let Ok(DebouncedEventBatch::Events(events)) = batch else {
-                    files.forget(&root);
-                    emit("files-changed", None);
-                    emit("ignore-changed", Some(vec!["".into()]));
-                    state.notify(None, "git-changed", &root);
-                    return;
-                };
-                let paths: Vec<_> = events.into_iter().map(|event| event.path).collect();
-                let mut sorted = sort(Path::new(&root), &paths);
-                let watchers = &state.watchers;
-                if watchers.changed_outside(&root, &paths) && !sorted.ignores.contains(&String::new()) {
-                    sorted.ignores.push("".into());
-                }
-                if sorted.ignores.contains(&String::new()) {
-                    watchers.watch_outside(&root); // a config change may have moved core.excludesFile
-                }
-                if !sorted.folders.is_empty() || !sorted.ignores.is_empty() {
-                    files.forget(&root);
-                }
-                if !sorted.folders.is_empty() {
-                    emit("files-changed", Some(sorted.folders));
-                }
-                if !sorted.ignores.is_empty() {
-                    emit("ignore-changed", Some(sorted.ignores));
-                }
-                if sorted.git || watchers.changed_repository_outside(&root, &paths) {
-                    state.notify(None, "git-changed", &root);
-                }
-            })?;
-            debouncer.watcher().watch(Path::new(&cwd), RecursiveMode::Recursive)?;
-            app.file_lists.forget(&cwd); // a list kept while nothing watched may be stale
-            let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-            let outside_repository = crate::git::read_output(Path::new(&cwd), &common)
-                .map(|output| PathBuf::from(output.trim_end()))
-                .filter(|folder| {
-                    !folder.starts_with(&cwd) && debouncer.watcher().watch(folder, RecursiveMode::Recursive).is_ok()
-                });
-            watched.insert(
-                cwd.clone(),
-                Watched {
-                    windows: vec![window.into()],
-                    debouncer,
-                    outside_files: vec![],
-                    outside_folders: HashSet::new(),
-                    outside_repository,
-                },
-            );
+    /// Counts `window`'s watch of `cwd` now, so an unwatch sent after it finds it, and starts a new root's on a thread
+    /// of its own: a slow start holds neither the caller nor the lock.
+    pub fn watch(&self, app: &Arc<App>, window: &str, cwd: String) {
+        let mut watched = self.0.lock().unwrap();
+        if let Some(Watched { windows, .. }) = watched.get_mut(&cwd) {
+            return windows.push(window.into());
         }
-        self.watch_outside(&cwd);
+        watched.insert(
+            cwd.clone(),
+            Watched {
+                windows: vec![window.into()],
+                debouncer: None,
+                outside_files: vec![],
+                outside_folders: HashSet::new(),
+                outside_repository: None,
+            },
+        );
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = app.watchers.start(&app, &cwd) {
+                eprintln!("watch {cwd}: {e}");
+            }
+        });
+    }
+
+    /// Starts root `cwd`'s watch, kept if it's still watched and not started already (a watch, an unwatch and a
+    /// watch again start two).
+    fn start(&self, app: &Arc<App>, cwd: &str) -> notify_debouncer_mini::notify::Result<()> {
+        let root = cwd.to_owned();
+        // Weak: the app holds this watch.
+        let weak_app = Arc::downgrade(app);
+        let mut debouncer = new_debouncer(Duration::from_millis(200), move |batch: DebounceEventResult| {
+            let Some(state) = weak_app.upgrade() else { return };
+            let emit = |event: &str, folders: Option<Vec<String>>| {
+                let changed = FoldersChanged {
+                    cwd: root.clone(),
+                    folders,
+                };
+                state.notify(None, event, changed);
+            };
+            let files = &state.file_lists; // forgotten on a change: the next Files search lists them again
+            let Ok(DebouncedEventBatch::Events(events)) = batch else {
+                files.forget(&root);
+                emit("files-changed", None);
+                emit("ignore-changed", Some(vec!["".into()]));
+                state.notify(None, "git-changed", &root);
+                return;
+            };
+            let paths: Vec<_> = events.into_iter().map(|event| event.path).collect();
+            let mut sorted = sort(Path::new(&root), &paths);
+            let watchers = &state.watchers;
+            if watchers.changed_outside(&root, &paths) && !sorted.ignores.contains(&String::new()) {
+                sorted.ignores.push("".into());
+            }
+            if sorted.ignores.contains(&String::new()) {
+                watchers.watch_outside(&root); // a config change may have moved core.excludesFile
+            }
+            if !sorted.folders.is_empty() || !sorted.ignores.is_empty() {
+                files.forget(&root);
+            }
+            if !sorted.folders.is_empty() {
+                emit("files-changed", Some(sorted.folders));
+            }
+            if !sorted.ignores.is_empty() {
+                emit("ignore-changed", Some(sorted.ignores));
+            }
+            if sorted.git || watchers.changed_repository_outside(&root, &paths) {
+                state.notify(None, "git-changed", &root);
+            }
+        })?;
+        debouncer.watcher().watch(Path::new(cwd), RecursiveMode::Recursive)?;
+        app.file_lists.forget(cwd); // a list kept while nothing watched may be stale
+        let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let outside_repository = crate::git::read_output(Path::new(cwd), &common)
+            .map(|output| PathBuf::from(output.trim_end()))
+            .filter(|folder| {
+                !folder.starts_with(cwd) && debouncer.watcher().watch(folder, RecursiveMode::Recursive).is_ok()
+            });
+        // Dropped outside the lock, when not kept: the debouncer's thread takes it too.
+        let _unkept = {
+            let mut watched = self.0.lock().unwrap();
+            match watched.get_mut(cwd) {
+                Some(entry) if entry.debouncer.is_none() => {
+                    entry.debouncer = Some(debouncer);
+                    entry.outside_repository = outside_repository;
+                    None
+                }
+                _ => Some(debouncer),
+            }
+        };
+        self.watch_outside(cwd);
         Ok(())
     }
 

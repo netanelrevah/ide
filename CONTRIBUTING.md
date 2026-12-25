@@ -153,8 +153,9 @@ npm run check        # Biome: fails on unformatted code or a lint error
 npm run lint         # Biome's lint findings only; add '--' --reporter=summary for counts per rule
 npm test             # src/*.test.ts with Node's built-in runner (pure modules only: no Tauri, no DOM)
 npm run test:ui      # tests/ui: Playwright in Edge on the Vite dev server, Rust mocked (tests/ui/mock-tauri.ts)
-npm run test:server  # tests/server: Playwright on `ide server run --port --data`, the real Rust (shells, git), with its
-                     # own port, app data, herdr-core session and target directory
+npm run test:server  # tests/server: Playwright on `ide server run --port --data`, the real Rust (shells, git, the
+                     # watcher), with its own port, app data, herdr-core session and target directory; CI runs it on
+                     # each OS and in a bare ubuntu:22.04 (no GTK, WebKit or Xvfb). Linux-only tests skip elsewhere.
 npm run server       # `ide server run` from source: browser tabs on http://127.0.0.1:47310
 ```
 

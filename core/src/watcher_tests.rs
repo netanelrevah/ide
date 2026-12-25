@@ -44,7 +44,7 @@ fn a_global_file_in_a_missing_folder_watches_the_nearest_existing_folder_and_its
     let file = existing.join("missing").join("deeper").join("ignore");
     let mut watched = Watched {
         windows: vec![],
-        debouncer: new_debouncer(Duration::from_millis(200), |_: DebounceEventResult| {}).unwrap(),
+        debouncer: Some(new_debouncer(Duration::from_millis(200), |_: DebounceEventResult| {}).unwrap()),
         outside_files: vec![],
         outside_folders: HashSet::new(),
         outside_repository: None,
