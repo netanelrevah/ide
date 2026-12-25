@@ -86,6 +86,8 @@ function connect() {
         const path = await askText("Folder to open");
         return path ? internals.invoke("open_project", { path, newWindow: false }) : undefined;
       }
+      // The updater is the desktop app's: the server is never updated in place.
+      if (command === "pending_update") return null;
       const id = nextId++;
       return new Promise((resolve, reject) => {
         calls.set(id, { resolve, reject });

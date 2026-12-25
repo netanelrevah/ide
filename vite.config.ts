@@ -14,7 +14,7 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
-    watch: { ignored: ["**/src-tauri/**"] },
+    watch: { ignored: ["**/core/**", "**/cli/**", "**/desktop/**", "**/target/**"] },
   },
   build: {
     outDir: "../dist",

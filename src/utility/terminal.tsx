@@ -179,7 +179,7 @@ const savedCommandsKey = (shell: string) => `commands:${shell}`;
 const commandsKept = 200;
 export const forgetCommands = (shell: string) => localStorage.removeItem(savedCommandsKey(shell));
 
-/* The shell's commands, from its prompt's marks (src-tauri/shell-integration loads them into the shell: OSC 133
+/* The shell's commands, from its prompt's marks (core/shell-integration loads them into the shell: OSC 133
    shell integration, OSC 7 the folder). A command is what was typed after the prompt (B) when the next one comes
    (D, its exit code): PSReadLine's prediction is gone from the line by then. A screen cleared since takes its command
    with it. Each one gets a pass or fail mark on the scrollbar, and Ctrl+↑/↓ (⌘ on a Mac) scrolls between them. They're

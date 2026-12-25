@@ -1,4 +1,4 @@
-/* Typed wrappers for src-tauri/src/ipc/runner.rs, same names as the Rust commands. */
+/* Typed wrappers for core/src/ipc/runner.rs, same names as the Rust commands. */
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** Mirrors `runner::Event`; `exit` comes last, `code` is null when killed. */

@@ -34,7 +34,7 @@ execSync(`npm run release -- --config "${buildConfig}"`, { stdio: "inherit" });
 const [platform, bundle, name] = windows
   ? ["windows-x86_64", `nsis/ide_${version}_x64-setup.exe`, "ide-setup.exe"]
   : ["darwin-aarch64", "macos/ide.app.tar.gz", "ide.app.tar.gz"];
-const built = join("src-tauri", "target", "release", "bundle", bundle);
+const built = join("target", "release", "bundle", bundle);
 mkdirSync(folder, { recursive: true });
 copyFileSync(built, join(folder, name));
 const url = pathToFileURL(join(folder, name)).href,

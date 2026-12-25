@@ -59,7 +59,6 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
@@ -71,12 +70,13 @@ jobs:
         run: Invoke-RestMethod https://releases.herdr.dev/core/install.ps1 | Invoke-Expression
       # generate_context! needs frontendDist to exist; the UI itself isn't built here.
       - run: mkdir dist
-      - working-directory: src-tauri
-        run: cargo fmt --check
-      - working-directory: src-tauri
-        run: cargo clippy --locked --all-targets -- --deny warnings
-      - working-directory: src-tauri
-        run: cargo test --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- --deny warnings
+      - run: cargo test --locked --workspace
+      # The CLI runs where no desktop does (a container, a server): nothing of Tauri's, on any OS.
+      - run: |
+          cargo tree --locked --package ide-cli --edges normal --target all --prefix none > ide-cli-tree.txt
+          ! grep --extended-regexp '^(tauri|gtk|webkit2gtk)' ide-cli-tree.txt
 
   # Keep the required check name stable.
   ci-ok:

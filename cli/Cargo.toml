@@ -1,0 +1,13 @@
+[package]
+name = "ide-cli"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "ide"
+path = "src/main.rs"
+
+[dependencies]
+ide-core = { path = "../core" }
+clap = { version = "=4.6.10", default-features = false }

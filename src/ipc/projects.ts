@@ -1,4 +1,5 @@
-/* Typed wrappers for src-tauri/src/ipc/projects.rs, same names as the Rust commands. */
+/* Typed wrappers for core/src/ipc/projects.rs (the pickers and the cursor's window: desktop/src/commands.rs),
+   same names as the Rust commands. */
 import { invoke } from "@tauri-apps/api/core";
 
 export const pick_project = () => invoke<void>("pick_project");

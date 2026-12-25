@@ -8,7 +8,7 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 
 ### Bridge
 
-- Rust commands live only in `src-tauri/src/ipc/<module>.rs`, thin wrappers over the module's logic: a plain
+- Rust commands live only in `core/src/ipc/<module>.rs` (a desktop-only one in `desktop/src/commands.rs`), thin wrappers over the module's logic: a plain
   `fn(Caller, Arguments)` (`Arguments` one serde struct, camelCase as the page sends it; `IgnoredAny` for none), its
   states from `caller.app.state()`. The module's `add` registers each in `ipc::commands::Commands` by name: `add`
   (spawned), `add_async`, or `add_inline` for one whose order matters (a terminal's keystrokes).
@@ -16,11 +16,11 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
   (`webapp_server.rs`), each tab a label as a window is. A channel argument is `ipc::ChannelId` and becomes a channel
   through `caller.channel(id)`; closing anything per window goes in `forget_window`, which both call. Rust's events go
   through `webapp_server::notify`, never `emit` / `emit_to`, so tabs hear them too; in the tab, `src/web-tauri.ts`
-  answers `invoke` and `listen` over the socket. A panel is `main` or a tab's `panel-<n>` (`tray::is_panel`); a tab
+  answers `invoke` and `listen` over the socket. A panel is `main` or a tab's `panel-<n>` (`windows::is_panel`); a tab
   can't build a window, so a new one is `open-page` to the asking tab, which opens `/project?project=…`.
 - They're called only through typed wrappers in `src/ipc/<module>.ts` (the only `invoke` callers). Command names are
   snake_case and identical on both sides, wrappers included.
-- Grant webview permissions in `src-tauri/capabilities/`: least privilege, only what a feature needs.
+- Grant webview permissions in `desktop/capabilities/`: least privilege, only what a feature needs.
 - A command that takes a project (`root`, `cwd`) checks it against the calling window's projects first
   (`Caller::check_project`): the webview names it, Rust decides.
 - No command runs an argv from the webview: a program runs only through its own `call_<tool>` command
@@ -36,7 +36,9 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 
 ### Rust (rustfmt)
 
-- Formatting is rustfmt's (`src-tauri/rustfmt.toml`, 120 columns): run `cargo fmt --manifest-path src-tauri/Cargo.toml`.
+- Formatting is rustfmt's (`rustfmt.toml`, 120 columns): run `cargo fmt --all`.
+- Three crates in one workspace. Only `ide-desktop` may depend on Tauri (or GTK, WebKit): `ide-core` and `ide-cli` run
+  where no desktop does, and CI fails if `cargo tree --package ide-cli` shows any of them.
 
 ### CSS
 
@@ -63,7 +65,7 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
   ask.tsx             ask(): a Yes / No question in a modal <dialog>, styled like the IDE
   remembered.ts       useRemembered: a project's state in localStorage, shared by the windows
   shell-icon.tsx      A shell's tab icon (Devicon plain, Simple Icons, drawn cmd, ">_"), a tech's icon
-  ipc/                Typed `invoke` wrappers, one file per src-tauri/src/ipc module
+  ipc/                Typed `invoke` wrappers, one file per core/src/ipc module
   panel/              Tray panel: Projects (recents, search, open) | Terminals (every IDE shell: Show, Kill; restart, update the core);
                       settings.tsx: its Settings page (update lane and folder, Claude Code registration);
                       language-server-settings.tsx: its per-project language servers (on / off, command, environment, JSON)
@@ -94,13 +96,14 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       writes it into the shown shell. A tool whose programs aren't on PATH (ipc/runner.ts
                       programs_on_path) shows its install command; Esc keeps the open file
 tests/ui/             Playwright UI tests; mock-tauri.ts answers `invoke` in the page
-src-tauri/            Rust shell
-  src/main.rs         Modules, `forget_window`; runs cli.rs's command
+Cargo.toml            The workspace: core, cli, desktop; Cargo.lock, deny.toml, rustfmt.toml beside it
+core/                 ide-core: the IDE's Rust without Tauri (a library); build.rs embeds dist/ for the webapp server
+  src/app.rs          App: the states every command reads, over `Pages` (native windows or browser tabs)
   src/cli.rs          The `ide` command tree (clap): `desktop`, `server`, `self`, `config`, `ide <path>`
-  src/application.rs  The Tauri app both launches build; DesktopApplication (tray, MCP server, single instance) or
-                      WebApplication (`server run`: the webapp server)
-  src/ipc/            Webview commands, one file per module; mod.rs registers them
-  src/tray.rs         Tray icon, panel, project windows (`ide <path>`), recent projects
+  src/windows.rs      Which projects each window shows, recent projects, `open` (`ide <path>`)
+  src/webapp_server.rs  `ide server run`: the page and `Commands` over a socket to browser tabs
+  src/ipc/            Webview commands, one file per module; mod.rs registers them in `Commands`
+  shell-integration/  Loaded into each shell: OSC 133 prompt marks, OSC 7 folder
   src/runner.rs       One-shot runs (git, tasks): pipelines, output lines over pipes; a fresh environment per run
                       (the registry's over the IDE's, as new terminals get), so installs show without a restart
   src/language_servers.rs  Language servers (ty, rust-analyzer, gopls): spawned per checkout and language,
@@ -113,7 +116,6 @@ src-tauri/            Rust shell
   src/git.rs          Git's runs, one per operation the IDE uses, built here: paths after `--`, no optional locks
   src/herdr.rs        herdr-core's wire over an `hc connect` child: JSON-RPC calls and framed streams
   src/terminals.rs    The shells in herdr-core, labelled with their project, and which window shows each
-  src/dialog.rs       Native file dialogs, on the main thread (rfd's async one, on its own thread, crashed the IDE)
   src/files.rs        Reads, writes and lists project files; refuses paths outside the project
   src/watcher.rs      One recursive watch per project root (notify, 200 ms debounce): `git-changed` / `files-changed`
                       events; notify drops an overflow silently, so the webview also refreshes on focus
@@ -122,6 +124,14 @@ src-tauri/            Rust shell
   src/notes.rs        A project's notes in the app data folder (`projects/<hex>.json`): snippets, bookmarks and each
                       Claude shell's tasks, edited item by item by id under the file's lock; `notes-changed` after each
   src/project.rs      Project detection: the kind (Tauri app, Rust crate, Go service or workspace, Python CLI) from the manifests
+cli/                  ide-cli: the `ide` binary without Tauri, for a machine with no desktop (`ide server run`)
+desktop/              ide-desktop: the Tauri app on ide-core (bundled as `ide`, `mainBinaryName`)
+  src/main.rs         Runs cli.rs's command; `desktop` launches application.rs
+  src/application.rs  The Tauri app: tray, MCP server, single instance, updater, window events
+  src/commands.rs     The desktop-only commands (pickers, updater), added to core's `Commands`; `dispatch`
+  src/tray.rs         Tray icon, panel, project windows (`NativeWindows`, core's `Pages`), placements
+  src/dialog.rs       Native file dialogs, on the main thread (rfd's async one, on its own thread, crashed the IDE)
+  src/updater.rs      Checks, downloads and installs updates from the lane
   tauri.conf.json     Window, CSP, bundle config
   capabilities/       Webview permissions
   icons/              Generated by `npm run tauri icon <1024px.png>`
@@ -158,7 +168,7 @@ case to `tests/ui/mock-tauri.ts` when a test needs one. The Rust side (window re
 
 ## Install / update
 
-The installed IDE updates itself from GitHub releases (`src-tauri/src/updater.rs`), in the lane picked on the tray's
+The installed IDE updates itself from GitHub releases (`desktop/src/updater.rs`), in the lane picked on the tray's
 Settings page. `.github/workflows/release.yml` publishes them:
 
 - **canary**: every master push, `<package.json version>-canary.<unix time>`; only the newest is kept.
@@ -209,14 +219,14 @@ the herdr app's terminals too. Rust tests run their own core (`HC_SESSION=ide-te
 
 ```
 npm install --before=<today-14d> <pkg>@<range>          # 14-day cooldown, exact pin
-cargo update --manifest-path src-tauri/Cargo.toml -p <crate> --precise <x.y.z>
+cargo update -p <crate> --precise <x.y.z>
 ```
 
 Then audit:
 
 ```
 npm run audit                                     # npm audit + npm audit signatures
-cargo audit --file src-tauri/Cargo.lock           # RustSec; also query OSV.dev with the lockfile (adds GHSA)
+cargo audit                                       # RustSec; also query OSV.dev with the lockfile (adds GHSA)
 ```
 
 Known, accepted advisories (all fixed only by upstream bumps):
@@ -230,7 +240,7 @@ Known, accepted advisories (all fixed only by upstream bumps):
 
 Licenses: `npm run build` ends with `npm run notices` (`scripts/third-party-notices.ts`), which copies the license
 files of every shipped npm package and linked crate into `dist/third-party-notices.txt`; the app embeds it and Settings
-shows it. A crate under a license missing from `src-tauri/deny.toml`'s allow list fails the audit; one with copyleft
+shows it. A crate under a license missing from `deny.toml`'s allow list fails the audit; one with copyleft
 terms (mermaid's elkjs is EPL-2.0) needs a look before it ships.
 
 ## Design system
@@ -243,14 +253,14 @@ it to `src/design/design.tsx`.
 
 ## Before pushing
 
-1. `npm run check`, `npm run build`, `npm test`, `npm run test:ui`, `cargo fmt --check`,
-   `cargo clippy --locked --all-targets -- --deny warnings` and `cargo test --locked` (in `src-tauri/`) are green.
+1. `npm run check`, `npm run build`, `npm test`, `npm run test:ui`, `cargo fmt --all --check`,
+   `cargo clippy --locked --workspace --all-targets -- --deny warnings` and `cargo test --locked --workspace` are green.
 2. `npm run audit` is clean; Cargo advisories reviewed.
 3. No throwaway scripts or `.md` notes in the repo (use `.scratch/`).
 
 CI (`.github/workflows/ci.yml`) runs step 1 on every master push and PR, the Rust half on Linux, Windows and macOS
 (macOS skips PRs while the repo is private); `ci-ok` is the check to require. `audit.yml` runs `npm run audit` and
-`cargo deny check advisories sources licenses` (`src-tauri/deny.toml`) on changes and weekly. Actions are pinned to
+`cargo deny check advisories sources licenses` (`deny.toml`) on changes and weekly. Actions are pinned to
 commits; Dependabot (`.github/dependabot.yml`) bumps them and the packages, 14 days after a release.
 
 ## Releasing

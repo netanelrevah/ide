@@ -1,4 +1,4 @@
-/* Typed wrappers for src-tauri/src/ipc/git.rs, same names as the Rust commands: one git operation each. */
+/* Typed wrappers for core/src/ipc/git.rs, same names as the Rust commands: one git operation each. */
 import { invoke } from "@tauri-apps/api/core";
 import { call } from "./runner";
 

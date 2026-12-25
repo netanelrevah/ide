@@ -19,7 +19,7 @@ export default defineConfig({
     command: `npm run build && npm run server -- --port ${port} --data "${data}"`,
     url: `${url}/?token=test`,
     // Its own target directory too: a running dev build locks target/debug/ide.exe.
-    env: { HC_SESSION: `ide-test-${port}`, CARGO_TARGET_DIR: "src-tauri/target/server-test" },
+    env: { HC_SESSION: `ide-test-${port}`, CARGO_TARGET_DIR: "target/server-test" },
     reuseExistingServer: true,
     timeout: 600_000,
   },

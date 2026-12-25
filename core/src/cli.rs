@@ -1,0 +1,133 @@
+// The `ide` command line, `ide <group> <command>` as uv's. A launch parses it before Tauri starts; the running desktop
+// app parses a second launch's arguments with it too (tray::on_launch), which that launch parsed first, so they parse.
+use crate::update_lane::Lane;
+use crate::webapp_server;
+use clap::{Parser, Subcommand};
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
+
+/// The IDE: desktop windows, or a server for browser tabs. `ide <path>` opens a project.
+#[derive(Parser, Debug)]
+#[command(name = "ide", args_conflicts_with_subcommands = true)]
+pub struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+    /// A project folder to open, as `ide desktop open-project <path>`.
+    path: Option<PathBuf>,
+    /// An update's relaunch, the windows open before coming back. Global: an installer appends it to any arguments.
+    #[arg(long, global = true, hide = true)]
+    pub restore_session: bool,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// The desktop app: its tray, panel and project windows.
+    #[command(subcommand)]
+    Desktop(Desktop),
+    /// The IDE in browser tabs.
+    #[command(subcommand)]
+    Server(Server),
+    /// This installation of the IDE.
+    #[command(subcommand, name = "self")]
+    Itself(Itself),
+    /// The IDE's settings.
+    #[command(subcommand)]
+    Config(Config),
+}
+
+#[derive(Subcommand, Debug)]
+enum Desktop {
+    /// Starts the app, or shows the running one's panel.
+    Run,
+    /// Opens a project folder in a window.
+    OpenProject { path: PathBuf },
+    /// Opens a file, `<path>[:line[:column]]`.
+    OpenFile {
+        path: String,
+        /// Returns once the file is closed.
+        #[arg(long)]
+        wait: bool,
+    },
+    /// Adds the IDE to the desktop's launcher (Linux), the `ide` command to PATH (macOS).
+    InstallLauncher,
+}
+
+#[derive(Subcommand, Debug)]
+enum Server {
+    /// Serves the IDE to browser tabs, printing their sign-in URL.
+    Run {
+        /// The address to listen on: 0.0.0.0 for other machines (reach it over SSH port forwarding).
+        #[arg(long, default_value_t = IpAddr::V4(Ipv4Addr::LOCALHOST))]
+        listen: IpAddr,
+        /// The port, 47310 by default; another free one if that's taken.
+        #[arg(long)]
+        port: Option<u16>,
+        /// Where the server keeps its files, in place of the app's data folder.
+        #[arg(long)]
+        data: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum Itself {
+    /// Updates the IDE from its lane.
+    Update {
+        /// The lane to update from, and to keep; the saved one by default.
+        #[arg(long, value_enum)]
+        lane: Option<Lane>,
+    },
+    /// Prints the IDE's version.
+    Version,
+    /// Removes the IDE (the Linux install; Windows and macOS uninstall their own way).
+    Uninstall,
+}
+
+#[derive(Subcommand, Debug)]
+enum Config {
+    /// Prints a setting's value.
+    Get { key: String },
+    /// Sets a setting.
+    Set { key: String, value: String },
+    /// Prints every setting.
+    List,
+}
+
+impl Cli {
+    /// `run_desktop`: the desktop app's launch, in its own process or (the `ide` command) not yet.
+    pub fn run(self, run_desktop: impl FnOnce()) {
+        match self.command {
+            None | Some(Command::Desktop(Desktop::Run | Desktop::OpenProject { .. })) => run_desktop(),
+            Some(Command::Server(Server::Run { listen, port, data })) => {
+                if let Err(e) = webapp_server::run(listen, port, data) {
+                    eprintln!("ide server run: {e}");
+                    std::process::exit(1)
+                }
+            }
+            Some(Command::Itself(Itself::Version)) => println!("ide {}", crate::VERSION),
+            Some(_) => not_implemented_yet(),
+        }
+    }
+
+    /// The project a desktop launch opens: `ide <path>`, `ide desktop open-project <path>`.
+    pub fn project(&self) -> Option<&Path> {
+        match &self.command {
+            Some(Command::Desktop(Desktop::OpenProject { path })) => Some(path),
+            _ => self.path.as_deref(),
+        }
+    }
+}
+
+/// Exits 2, naming the command: the first two words of the arguments (a bare `ide <path>`'s path too).
+pub fn not_implemented_yet() -> ! {
+    let command: Vec<_> = std::env::args()
+        .skip(1)
+        .filter(|argument| !argument.starts_with('-'))
+        .take(2)
+        .collect();
+    eprintln!("ide {}: not implemented yet", command.join(" "));
+    std::process::exit(2)
+}
+
+#[cfg(test)]
+#[path = "cli_tests.rs"]
+mod tests;

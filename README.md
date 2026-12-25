@@ -40,7 +40,7 @@ Prerequisites: [Node.js](https://nodejs.org) 24, [Rust](https://rustup.rs), Taur
 ```sh
 npm ci
 npm run app       # a dev window
-npm run release   # installers under src-tauri/target/release/bundle
+npm run release   # installers under target/release/bundle
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the layout, conventions and checks.

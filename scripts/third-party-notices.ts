@@ -40,7 +40,7 @@ function readCrates(): Package[] {
   const host = execSync("rustc --print host-tuple", { encoding: "utf8" }).trim();
   const metadata: Metadata = JSON.parse(
     execSync(
-      `cargo metadata --format-version 1 --locked --manifest-path src-tauri/Cargo.toml --filter-platform ${host}`,
+      `cargo metadata --format-version 1 --locked --manifest-path desktop/Cargo.toml --filter-platform ${host}`,
       {
         encoding: "utf8",
         maxBuffer: 256 * 1024 * 1024,

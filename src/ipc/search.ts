@@ -1,4 +1,4 @@
-/* Typed wrappers for src-tauri/src/ipc/search.rs, same names as the Rust commands. */
+/* Typed wrappers for core/src/ipc/search.rs, same names as the Rust commands. */
 import { invoke } from "@tauri-apps/api/core";
 import { call, type Event, type Started } from "./runner";
 

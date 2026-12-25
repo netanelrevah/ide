@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ide",
+  "mainBinaryName": "ide",
+  "version": "../package.json",
+  "identifier": "com.netanelrevah.ide",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "title": "IDE", "width": 420, "height": 640, "visible": false, "skipTaskbar": true, "resizable": false, "decorations": false }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'",
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "windows": { "nsis": { "installMode": "currentUser" } },
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc3MDgyNDNCRkZDQTBCRjEKUldUeEM4ci9PeVFJZHl5K1Vrc0RqTTg3aXdOM2QzS0VEWUtEMXNJeVc1YjU5UFg5cFpEcHE0VXIK",
+      "windows": { "installMode": "quiet", "installerArgs": ["--restore-session"] }
+    }
+  }
+}
