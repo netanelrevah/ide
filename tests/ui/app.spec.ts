@@ -359,6 +359,12 @@ test("the scrollbar and its marks stand 8 px past the 80th column, at the card's
   await expect.poll(gaps).toEqual([8, 0]);
 });
 
+test("an emoji takes two cells, as programs count it: a redraw after one lands in place", async ({ page }) => {
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  await page.evaluate(() => window.printTerminal("t7", "\x1b[2J\x1b[H🤖 Opus 5.5\x1b[1;11H6"));
+  await expect(page.locator(".panes:not([inert]) .xterm-rows > div").first()).toHaveText(/^🤖 Opus 5\.6\s*$/);
+});
+
 test.describe("on Windows", () => {
   test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
   test("more rows add blank ones under the screen, as ConPTY does: no line comes back from scrollback", async ({

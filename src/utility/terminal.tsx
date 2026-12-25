@@ -1,6 +1,7 @@
 /* Terminal: xterm.js on a herdr-core shell; it outlives the view. */
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { type IMarker, Terminal as XTerm } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
@@ -51,7 +52,7 @@ export function openXterm(host: HTMLElement) {
     cursorWidth: 2,
     // Under a program reading the mouse (Claude Code), a Mac's ⌥ drag selects, as Shift does elsewhere.
     macOptionClickForcesSelection: true,
-    // The commands' pass and fail marks (recordCommands), under the scrollbar; decorations are a proposed API.
+    // The commands' pass and fail marks (recordCommands), under the scrollbar; they and `unicode` are proposed APIs.
     allowProposedApi: true,
     overviewRuler: { width: 14 },
     // A program's link (OSC 8, as Claude Code prints them): in the default browser once. xterm's own opens a blank
@@ -78,6 +79,9 @@ export function openXterm(host: HTMLElement) {
   });
   const fitAddon = new FitAddon();
   term.loadAddon(fitAddon);
+  // xterm's own widths are Unicode 6's: an emoji is one cell there, two to the programs, whose redraws then land off.
+  term.loadAddon(new Unicode11Addon());
+  term.unicode.activeVersion = "11";
   term.open(host);
   // Shift+Enter sends ESC CR (Alt+Enter), Claude Code's newline: xterm sends a plain CR for it.
   // Ctrl+V (and Ctrl+Shift+V) is the browser's paste, which xterm handles, not a ^V for the shell.
