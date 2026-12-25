@@ -93,7 +93,7 @@ enum Config {
 }
 
 impl Cli {
-    /// `run_desktop`: the desktop app's launch, in its own process or (the `ide` command) not yet.
+    /// `run_desktop`: the desktop app's launch, in its own process or (the `ide` command) by starting it.
     pub fn run(self, run_desktop: impl FnOnce()) {
         match self.command {
             None | Some(Command::Desktop(Desktop::Run | Desktop::OpenProject { .. })) => run_desktop(),
