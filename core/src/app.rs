@@ -1,5 +1,6 @@
 // The app's states, one of each per process, which every command reaches through its caller. The desktop app and
 // `ide server run` build the same one, each with its own pages.
+use crate::file_to_open::FileToOpen;
 use crate::ipc::{Channel, ChannelId};
 use crate::language_servers::LanguageServers;
 use crate::mcp_server::{Relay, Token};
@@ -12,9 +13,10 @@ use crate::watcher::Watchers;
 use crate::windows::{ProjectsByWindow, Windows};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 pub type BoxError = Box<dyn Error + Send + Sync>;
 
@@ -40,6 +42,7 @@ pub trait Pages: Send + Sync {
 pub struct App {
     pub pages: Arc<dyn Pages>,
     pub windows: Arc<Windows>,
+    pub files_to_open: Mutex<HashMap<String, FileToOpen>>,
     pub runs: Runs,
     pub file_lists: FileLists,
     pub language_servers: LanguageServers,
@@ -50,7 +53,7 @@ pub struct App {
     pub relay: Arc<Relay>,
     pub notes: Arc<Notes>,
     pub shell_integration: ShellIntegration,
-    data_folder: PathBuf,
+    pub data_folder: PathBuf,
 }
 
 /// The app's data folder as Tauri's `app_data_dir`, so the desktop app and `ide server run` share it: the OS's data
@@ -91,6 +94,7 @@ impl App {
         Ok(Self {
             pages,
             windows,
+            files_to_open: Mutex::default(),
             runs: Runs::default(),
             file_lists: FileLists::default(),
             language_servers: LanguageServers::default(),

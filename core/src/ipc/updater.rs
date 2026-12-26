@@ -21,7 +21,7 @@ fn version(_: Caller, _: IgnoredAny) -> Result<&'static str, Infallible> {
 }
 
 fn update_lane(caller: Caller, _: IgnoredAny) -> Result<Lane, Infallible> {
-    Ok(Lane::load(&caller.app))
+    Ok(Lane::load(&caller.app.data_folder))
 }
 
 /// config.toml's `[updates] folder`, read next to the lane; None: the lane alone.

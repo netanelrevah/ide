@@ -1427,6 +1427,31 @@ test("a worktree's click makes it the editor's checkout, Git there; the project'
   expect(await page.evaluate((key) => localStorage.getItem(key), `checkout:${alpha}`)).toBe(alpha);
 });
 
+test("`ide desktop open-file`: a new window's page opens the file asked for before it was there, at its place; a later one switches tabs and takes the editor back from a worktree", async ({
+  page,
+}) => {
+  const other = `${beta}/src/other.ts`;
+  await launch(
+    page,
+    {
+      projects: [alpha, beta],
+      files: { [file]: "one\ntwo\n", [other]: "three\n" },
+      filesToOpen: { [alpha]: { pathInProject: "src/main.ts", place: { line: 2, column: 3 } } },
+      stdout: { call_git_worktree_list: worktreeList },
+    },
+    { [`checkout:${alpha}`]: feature, [`checkout:${beta}`]: feature },
+  );
+  const text = page.locator(".panes:not([inert]) .cm-content");
+  await expect(text).toHaveText("onetwo");
+  await expect.poll(async () => (await caretEntries(page)).at(-1)).toMatchObject({ path: file, line: 2, column: 3 });
+  await page.evaluate((project) => {
+    window.openFileFromCommandLine(project, { pathInProject: "src/other.ts", place: null });
+  }, beta);
+  await expect(page.locator(".project-tab[aria-current=page] .name")).toHaveText("beta");
+  await expect(text).toHaveText("three");
+  expect(await page.evaluate((key) => localStorage.getItem(key), `checkout:${beta}`)).toBe(beta);
+});
+
 test("every checkout's shells show under it at once, any one a click away; a worktree with shells stays, without ×, marked gone once git drops it", async ({
   page,
 }) => {

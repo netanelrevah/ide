@@ -12,7 +12,14 @@ import { Header, liveEditors, saveAllEditors, type Caret, type EditorSnapshot } 
 import { missing_files } from "./ipc/files";
 import { open_checkout } from "./ipc/git";
 import { onGitChanged } from "./ipc/watcher";
-import { close_project, detect_project, move_project, window_projects } from "./ipc/projects";
+import {
+  close_project,
+  detect_project,
+  type FileToOpen,
+  move_project,
+  take_file_to_open,
+  window_projects,
+} from "./ipc/projects";
 import { projectPage, tab } from "./web-tauri";
 import type { ProgramStatus } from "./ipc/runner";
 import { KeymapHelp, useBinding } from "./keymap";
@@ -163,12 +170,13 @@ function useCaretHistory(root: string, file: OpenFile, active: boolean) {
   return { history, missing, boxShown: box !== undefined, goFromBox, record, edited };
 }
 
-/** A config chip's file: a click toggles its quick look, a double-click opens it in the editor. */
-type ConfigFileRequest = { path: string; inEditor?: boolean };
+/** A config chip's file: a click toggles its quick look, a double-click opens it in the editor, as `ide desktop
+    open-file` does, at its place. */
+type FileRequest = { path: string; inEditor?: boolean; place?: { line: number; column: number } };
 
 /* A config chip toggles its file: one on screen closes, another opens in the quick look tab; a file the editor opens
    leaves quick look. */
-function useUtilityPane(cwd: string, file: OpenFile, configFileRequest?: ConfigFileRequest) {
+function useUtilityPane(cwd: string, file: OpenFile, fileRequest?: FileRequest) {
   // A shell's id doesn't outlive its window, so a remembered shell view becomes the first shell.
   const [view, setView] = useRemembered<View>(`utility-view:${cwd}`, 0, (remembered) =>
     typeof remembered === "number" ? 0 : remembered,
@@ -177,15 +185,15 @@ function useUtilityPane(cwd: string, file: OpenFile, configFileRequest?: ConfigF
   const [look, setLook] = useRemembered<string | null>(`utility-look:${cwd}`, null);
   const editorFile = slashed(file.path);
   useEffect(() => {
-    if (!configFileRequest) return;
-    if (configFileRequest.inEditor) file.open(configFileRequest.path);
-    else if (configFileRequest.path === editorFile) file.open("");
-    else if (view === "look" && look === configFileRequest.path) setLook(null);
+    if (!fileRequest) return;
+    if (fileRequest.inEditor) file.open(fileRequest.path, fileRequest.place);
+    else if (fileRequest.path === editorFile) file.open("");
+    else if (view === "look" && look === fileRequest.path) setLook(null);
     else {
-      setLook(configFileRequest.path);
+      setLook(fileRequest.path);
       setView("look");
     }
-  }, [configFileRequest]);
+  }, [fileRequest]);
   useEffect(() => {
     if (look === editorFile) setLook(null);
   }, [editorFile]);
@@ -204,7 +212,7 @@ type ProjectProps = {
   current: boolean;
   /** The window has room for the editor's minimap (project.css). */
   minimap: boolean;
-  configFileRequest?: ConfigFileRequest;
+  fileRequest?: FileRequest;
   onShowing: (paths: string[]) => void;
   /** The sidebar's project list, its shells under their checkouts, when the window is wide enough for the sidebar. */
   projects?: false | ((shells: Shells) => ComponentChildren);
@@ -212,11 +220,11 @@ type ProjectProps = {
 };
 
 /* A hidden project stays mounted (inert, invisible), so its shells and editor live on. */
-function Project({ cwd, root, current, minimap, configFileRequest, onShowing, projects, onStatus }: ProjectProps) {
+function Project({ cwd, root, current, minimap, fileRequest, onShowing, projects, onStatus }: ProjectProps) {
   const handoff = useHandoff(cwd, root);
   const file = useOpenFile(root);
   const carets = useCaretHistory(root, file, current);
-  const utility = useUtilityPane(cwd, file, configFileRequest);
+  const utility = useUtilityPane(cwd, file, fileRequest);
   const [newShell, setNewShell] = useState<{ checkout: string; startIn: string }>();
   const context = useContextPages({
     cwd: root,
@@ -429,16 +437,34 @@ function useViews() {
   return { view: full ? "side" : splitView, full, wide, minimap, setSplitView, shown };
 }
 
+function useFilesToOpen(cwds: string[], onFile: (cwd: string, file: FileToOpen) => void) {
+  const [event, setEvent] = useState<object>();
+  useEffect(() => {
+    const unlisten = getCurrentWindow().listen("file-to-open", setEvent);
+    return () => void unlisten.then((stopListening) => stopListening());
+  }, []);
+  useEffect(() => {
+    for (const cwd of cwds) take_file_to_open(cwd).then((file) => file && onFile(cwd, file));
+  }, [cwds.join("\n"), event]);
+}
+
 function ProjectWindow() {
   const { cwds, current, setCurrent, close, move } = useProjectTabs();
   const tabs = useDetectedTabs(cwds);
   // Its project's only: another tab becoming current mustn't take it.
-  const [configFileRequest, setConfigFileRequest] = useState<ConfigFileRequest & { cwd: string }>();
+  const [fileRequest, setFileRequest] = useState<FileRequest & { cwd: string }>();
   const [showing, setShowing] = useState<string[]>([]);
   const { view, full, wide, minimap, setSplitView, shown } = useViews();
   const [statuses, setStatuses] = useState<Record<string, ProgramStatus | null>>({});
   const worktrees = useWorktrees(cwds);
   const { checkouts, choose } = useCheckouts(cwds);
+  useFilesToOpen(
+    cwds.filter((cwd) => cwd in checkouts),
+    async (cwd, { pathInProject, place }) => {
+      await choose(cwd, cwd);
+      setFileRequest({ cwd, path: `${cwd}/${pathInProject}`, inEditor: true, place: place ?? undefined });
+    },
+  );
   return (
     <div class="project" data-view={view} data-shown={shown}>
       <KeymapHelp />
@@ -452,8 +478,8 @@ function ProjectWindow() {
         onSelect={setCurrent}
         onClose={close}
         onMove={move}
-        onQuickLook={(path) => setConfigFileRequest({ cwd: current, path })}
-        onOpenInEditor={(path) => setConfigFileRequest({ cwd: current, path, inEditor: true })}
+        onQuickLook={(path) => setFileRequest({ cwd: current, path })}
+        onOpenInEditor={(path) => setFileRequest({ cwd: current, path, inEditor: true })}
         showing={showing}
       />
       <div class="projects">
@@ -466,7 +492,7 @@ function ProjectWindow() {
               root={checkouts[tab.cwd]!}
               current={tab.cwd === current}
               minimap={minimap}
-              configFileRequest={configFileRequest?.cwd === tab.cwd ? configFileRequest : undefined}
+              fileRequest={fileRequest?.cwd === tab.cwd ? fileRequest : undefined}
               onShowing={setShowing}
               projects={
                 wide &&

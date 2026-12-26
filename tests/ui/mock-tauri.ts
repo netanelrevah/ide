@@ -7,7 +7,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { uriOf } from "../../src/editor/file-uri";
 import type { LanguageServerEvent, LanguageServerSettings } from "../../src/ipc/language-servers";
 import type { Note, NoteEdit } from "../../src/ipc/notes";
-import type { Project } from "../../src/ipc/projects";
+import type { FileToOpen, Project } from "../../src/ipc/projects";
 import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
 
 /** `projects`: this window's tabs; `files`: path → text for read_file, and the folders list_dir sees; `recent`: the "+" list's projects;
@@ -22,7 +22,8 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     it answers initialize and publishes one error on every opened file's first word; `exitsFirst`: the first server
     started exits with 2 before it answers; `languageServerSettings`: "project:language" → what Rust holds for it
     (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset); `notes`: a list's
-    name → its items, in every project. */
+    name → its items, in every project; `filesToOpen`: project → the file `ide desktop open-file` asked for before the
+    page was there. */
 export type Scenario = {
   languageServer?: {
     stderr?: string[];
@@ -45,6 +46,7 @@ export type Scenario = {
   notOnPath?: string[];
   updateFolder?: string;
   notes?: Record<string, Note[]>;
+  filesToOpen?: Record<string, FileToOpen>;
 };
 export type Call = { cmd: string; args: Record<string, unknown> };
 declare global {
@@ -62,6 +64,7 @@ declare global {
     reportStatus: (id: string, app: string | null) => void;
     /** An agent edits project `project`'s list `list`, as through the MCP server. */
     agentEditsNotes: (project: string, list: string, edit: NoteEdit) => Note[];
+    openFileFromCommandLine: (project: string, file: FileToOpen) => void;
   }
 }
 
@@ -83,7 +86,13 @@ const {
   languageServerSettings = {},
   updateFolder,
   notes = {},
+  filesToOpen = {},
 } = window.scenario;
+window.openFileFromCommandLine = (project, file) => {
+  filesToOpen[project] = file;
+  emit("show-project", project);
+  emit("file-to-open");
+};
 window.calls = [];
 window.emit = emit;
 let nextTerminal = 1;
@@ -213,6 +222,11 @@ mockIPC(
         return;
       case "window_projects":
         return projects;
+      case "take_file_to_open": {
+        const file = filesToOpen[args.path];
+        delete filesToOpen[args.path];
+        return file ?? null;
+      }
       case "project_windows":
         return { "project-1": projects };
       case "terminals":

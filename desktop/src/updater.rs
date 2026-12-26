@@ -46,12 +46,14 @@ pub async fn check(app: &AppHandle) {
 /// a file URL.
 pub async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     if cfg!(target_os = "linux") {
-        return Err("On Linux, run install.sh again to update".into());
+        return Err("On Linux, run `ide self update`".into());
     }
     let handle = app.clone();
     let updater = app
         .updater_builder()
-        .endpoints(vec![Url::parse(Lane::load(&app.state::<Arc<App>>()).endpoint())?])?
+        .endpoints(vec![Url::parse(
+            Lane::load(&app.state::<Arc<App>>().data_folder).endpoint(),
+        )?])?
         // The Windows installer starts with `process::exit`, which skips `RunEvent::Exit`.
         .on_before_exit(move || handle.state::<Arc<App>>().stop_children())
         .build()?;
@@ -79,6 +81,21 @@ pub async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::E
     };
     update.verify(&bytes)?;
     Ok(set_pending(app, Some((update, bytes)))?)
+}
+
+pub async fn update_now(app: &AppHandle, lane: Option<Lane>) -> Result<(), Box<dyn std::error::Error>> {
+    if cfg!(debug_assertions) {
+        return Err("A dev build doesn't update".into());
+    }
+    if let Some(lane) = lane {
+        lane.save(&app.state::<Arc<App>>().data_folder)?;
+        set_pending(app, None)?;
+    }
+    download_newer(app).await?;
+    if app.state::<PendingUpdate>().version().is_some() {
+        return install(app).await;
+    }
+    Ok(tray::open_panel(app)?)
 }
 
 /// The tray icon's dot and the panel's "Restart to update" follow it; None: a lane change drops the other lane's.

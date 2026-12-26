@@ -3,6 +3,7 @@
 pub mod app;
 pub mod cli;
 pub mod config;
+pub mod file_to_open;
 pub mod files;
 pub mod git;
 pub mod git_config;
@@ -11,6 +12,8 @@ pub mod ipc;
 pub mod language_servers;
 #[cfg(target_os = "linux")]
 mod linux_install;
+#[cfg(target_os = "linux")]
+mod linux_update;
 pub mod mcp_server;
 pub mod notes;
 pub mod project;
@@ -22,6 +25,8 @@ pub mod update_lane;
 pub mod watcher;
 pub mod webapp_server;
 pub mod windows;
+#[cfg(windows)]
+mod windows_path;
 
 /// package.json's, or `IDE_VERSION` as the build was given it.
 pub const VERSION: &str = env!("IDE_VERSION");

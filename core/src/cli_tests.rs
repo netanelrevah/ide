@@ -27,6 +27,16 @@ fn a_path_and_open_project_open_that_project() {
 }
 
 #[test]
+fn open_file_opens_that_file_at_its_place() {
+    assert_eq!(
+        parse(&["desktop", "open-file", "a.rs:3:4"]).file(),
+        Some(("a.rs", Some(Place { line: 3, column: 4 })))
+    );
+    assert_eq!(parse(&["desktop", "open-file", "a.rs"]).file(), Some(("a.rs", None)));
+    assert_eq!(parse(&["a.rs"]).file(), None);
+}
+
+#[test]
 fn restore_session_is_taken_after_anything() {
     assert!(parse(&["--restore-session"]).restore_session);
     let relaunch = parse(&["C:\\proj", "--restore-session"]);
@@ -50,6 +60,18 @@ fn server_run_listens_on_localhost_unless_told() {
         (listen, port, data),
         (IpAddr::V4(Ipv4Addr::UNSPECIFIED), Some(47330), Some(PathBuf::from("d")))
     );
+}
+
+#[test]
+fn self_update_takes_the_lane_given() {
+    let update = parse(&["self", "update", "--lane", "canary"]);
+    assert_eq!(
+        (update.is_self_update(), update.update_lane()),
+        (true, Some(Lane::Canary))
+    );
+    let update = parse(&["self", "update"]);
+    assert_eq!((update.is_self_update(), update.update_lane()), (true, None));
+    assert!(!parse(&["self", "version"]).is_self_update());
 }
 
 #[test]

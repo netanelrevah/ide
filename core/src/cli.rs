@@ -1,5 +1,6 @@
 // The `ide` command line, `ide <group> <command>` as uv's. A launch parses it before Tauri starts; the running desktop
 // app parses a second launch's arguments with it too (tray::on_launch), which that launch parsed first, so they parse.
+use crate::file_to_open::{Place, split_place};
 use crate::update_lane::Lane;
 use crate::webapp_server;
 use clap::{Parser, Subcommand};
@@ -80,6 +81,14 @@ enum Itself {
     Version,
     /// Removes the IDE (the Linux install; Windows and macOS uninstall their own way).
     Uninstall,
+    /// The Windows installer's: puts this command's folder on the user's PATH.
+    #[cfg(windows)]
+    #[command(hide = true)]
+    AddToPath,
+    /// The Windows uninstaller's: takes this command's folder off the user's PATH.
+    #[cfg(windows)]
+    #[command(hide = true)]
+    RemoveFromPath,
 }
 
 #[derive(Subcommand, Debug)]
@@ -97,6 +106,10 @@ impl Cli {
     pub fn run(self, run_desktop: impl FnOnce()) {
         match self.command {
             None | Some(Command::Desktop(Desktop::Run | Desktop::OpenProject { .. })) => run_desktop(),
+            Some(Command::Desktop(Desktop::OpenFile { path, wait: false })) => {
+                exit_on_error("desktop open-file", check_is_file(split_place(&path).0));
+                run_desktop()
+            }
             Some(Command::Server(Server::Run { listen, port, data })) => {
                 exit_on_error("server run", webapp_server::run(listen, port, data))
             }
@@ -109,6 +122,23 @@ impl Cli {
             Some(Command::Itself(Itself::Uninstall)) => {
                 exit_on_error("self uninstall", crate::linux_install::uninstall())
             }
+            #[cfg(target_os = "linux")]
+            Some(Command::Itself(Itself::Update { lane })) => {
+                exit_on_error("self update", crate::linux_update::update(lane))
+            }
+            #[cfg(windows)]
+            Some(Command::Itself(Itself::AddToPath)) => {
+                exit_on_error("self add-to-path", crate::windows_path::add_command_folder())
+            }
+            #[cfg(windows)]
+            Some(Command::Itself(Itself::RemoveFromPath)) => {
+                exit_on_error("self remove-from-path", crate::windows_path::remove_command_folder())
+            }
+            #[cfg(not(target_os = "linux"))]
+            Some(Command::Itself(Itself::Update { .. })) => {
+                println!("The desktop app checks its lane, and restarts if there's a newer IDE");
+                run_desktop()
+            }
             Some(_) => not_implemented_yet(),
         }
     }
@@ -119,6 +149,31 @@ impl Cli {
             Some(Command::Desktop(Desktop::OpenProject { path })) => Some(path),
             _ => self.path.as_deref(),
         }
+    }
+
+    pub fn file(&self) -> Option<(&str, Option<Place>)> {
+        match &self.command {
+            Some(Command::Desktop(Desktop::OpenFile { path, .. })) => Some(split_place(path)),
+            _ => None,
+        }
+    }
+
+    pub fn is_self_update(&self) -> bool {
+        matches!(self.command, Some(Command::Itself(Itself::Update { .. })))
+    }
+
+    pub fn update_lane(&self) -> Option<Lane> {
+        match self.command {
+            Some(Command::Itself(Itself::Update { lane })) => lane,
+            _ => None,
+        }
+    }
+}
+
+fn check_is_file(path: &str) -> Result<(), String> {
+    match Path::new(path).is_file() {
+        true => Ok(()),
+        false => Err(format!("{path}: no such file")),
     }
 }
 

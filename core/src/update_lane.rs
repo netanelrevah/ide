@@ -1,5 +1,5 @@
 // The lane the desktop app updates from, kept in the app data dir: the panel's settings and `ide self update` set it.
-use crate::app::App;
+use std::path::Path;
 
 const LANE_FILE: &str = "update-lane";
 
@@ -24,16 +24,15 @@ impl Lane {
         }
     }
 
-    pub fn load(app: &App) -> Lane {
-        std::fs::read_to_string(app.data_file(LANE_FILE))
+    pub fn load(data_folder: &Path) -> Lane {
+        std::fs::read_to_string(data_folder.join(LANE_FILE))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
     }
 
-    pub fn save(self, app: &App) -> std::io::Result<()> {
-        let file = app.data_file(LANE_FILE);
-        std::fs::create_dir_all(file.parent().expect("file in app data dir"))?;
-        std::fs::write(file, serde_json::to_string(&self)?)
+    pub fn save(self, data_folder: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(data_folder)?;
+        std::fs::write(data_folder.join(LANE_FILE), serde_json::to_string(&self)?)
     }
 }

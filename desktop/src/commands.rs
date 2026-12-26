@@ -146,7 +146,7 @@ struct LaneArguments {
 
 /// Drops the other lane's downloaded update, then checks the new lane.
 async fn set_update_lane(caller: Caller, LaneArguments { lane }: LaneArguments) -> tauri::Result<()> {
-    lane.save(&caller.app)?;
+    lane.save(&caller.app.data_folder)?;
     updater::set_pending(handle(), None)?;
     updater::check(handle()).await;
     Ok(())

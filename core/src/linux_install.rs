@@ -36,7 +36,7 @@ pub fn uninstall() -> Result<(), Box<dyn Error>> {
 }
 
 /// The `ide.app` this binary is in, links resolved: any other folder (a dev build's `target`) isn't ours to remove.
-fn find_installation() -> Result<PathBuf, Box<dyn Error>> {
+pub fn find_installation() -> Result<PathBuf, Box<dyn Error>> {
     let binary = std::env::current_exe()?.canonicalize()?;
     let folder = binary.ancestors().nth(2).filter(|folder| folder.ends_with("ide.app"));
     Ok(folder

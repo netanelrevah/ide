@@ -1,5 +1,6 @@
 // Tray app: the tray icon owns the process. The panel ("main") hides instead of
 // closing, so closing every project window keeps the app alive.
+use crate::updater;
 use ide_core::app::{App, BoxError, Pages};
 use ide_core::ipc::{Body, CHANNEL_PREFIX, Channel, ChannelId};
 use ide_core::windows::ProjectsByWindow;
@@ -205,14 +206,30 @@ pub fn on_launch(app: &AppHandle, args: &[String], cwd: &Path) {
         Ok(launch) => launch,
         Err(e) => return eprintln!("launch {args:?}: {e}"),
     };
-    let result: Result<(), BoxError> = match launch.project() {
+    if launch.is_self_update() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = updater::update_now(&app, launch.update_lane()).await {
+                eprintln!("self update: {e}");
+                let _ = open_panel(&app);
+            }
+        });
+        return;
+    }
+    let state = app.state::<Arc<App>>();
+    let result: Result<(), BoxError> = match (launch.project(), launch.file()) {
         _ if launch.restore_session => restore_session(app).map_err(Into::into),
-        Some(path) => app.state::<Arc<App>>().open(&cwd.join(path), None).map(drop),
-        None => show_panel(&app.get_webview_window("main").expect("panel window"), None).map_err(Into::into),
+        (Some(path), _) => state.open(&cwd.join(path), None).map(drop),
+        (None, Some((path, place))) => state.open_file(&cwd.join(path), place),
+        (None, None) => open_panel(app).map_err(Into::into),
     };
     if let Err(e) = result {
         eprintln!("launch {args:?}: {e}")
     }
+}
+
+pub fn open_panel(app: &AppHandle) -> tauri::Result<()> {
+    show_panel(&app.get_webview_window("main").expect("panel window"), None)
 }
 
 /// A window's place: outer position and inner size, physical pixels; the size it had before it was maximized.
