@@ -16,6 +16,7 @@ mod watcher;
 
 pub use caller::{Body, CHANNEL_PREFIX, Caller, Channel, ChannelId};
 pub use commands::{Answer, Commands, Reply};
+pub use notes::open_url;
 
 /// Every command both front ends have, for Tauri's invoke handler and the webapp's sockets alike; the desktop app adds
 /// its own.

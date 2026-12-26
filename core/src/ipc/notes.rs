@@ -9,7 +9,7 @@ pub fn add(commands: Commands) -> Commands {
         .add("read_notes", read_notes)
         .add("edit_notes", edit_notes)
         .add("forget_notes", forget_notes)
-        .add("open_url", open_url)
+        .add("open_url", |_: Caller, Url { url }: Url| open_url(&url))
 }
 
 /// The notes list `list` (a shell's tasks, the project's bookmarks…) of `project`.
@@ -55,11 +55,11 @@ struct Url {
     url: String,
 }
 
-fn open_url(_: Caller, Url { url }: Url) -> Result<(), String> {
-    check_url(&url)?;
+pub fn open_url(url: &str) -> Result<(), String> {
+    check_url(url)?;
     std::process::Command::new(OPEN_URL[0])
         .args(&OPEN_URL[1..])
-        .arg(&url)
+        .arg(url)
         .spawn()
         .map(drop)
         .map_err(|e| format!("{url}: {e}"))

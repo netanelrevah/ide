@@ -2,7 +2,7 @@
 // closing, so closing every project window keeps the app alive.
 use crate::updater;
 use ide_core::app::{App, BoxError, Pages};
-use ide_core::ipc::{Body, CHANNEL_PREFIX, Channel, ChannelId};
+use ide_core::ipc::{Body, CHANNEL_PREFIX, Channel, ChannelId, open_url};
 use ide_core::windows::ProjectsByWindow;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -488,6 +488,21 @@ pub fn app_data_file(app: &AppHandle, name: &str) -> PathBuf {
     app.state::<Arc<App>>().data_file(name)
 }
 
+/// Keeps the window on the app's own page: a link elsewhere (a language server's hover, say) opens in the browser.
+fn stay_on_page(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
+    let dev = app.config().build.dev_url.clone().filter(|_| tauri::is_dev());
+    move |url| {
+        let own = match &dev {
+            Some(dev) => url.origin() == dev.origin(),
+            None => url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"),
+        };
+        if !own {
+            let _ = open_url(url.as_str());
+        }
+        own
+    }
+}
+
 /// A new project window titled `path`, built hidden at the project's last place, for the caller to show.
 fn build_window(app: &AppHandle, path: &str) -> tauri::Result<WebviewWindow> {
     static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(0);
@@ -497,7 +512,12 @@ fn build_window(app: &AppHandle, path: &str) -> tauri::Result<WebviewWindow> {
         .inner_size(1200.0, 800.0)
         .visible(false) // shown once placed
         .accept_first_mouse(true) // macOS: else the click that focuses the window is dropped, not sent to the page
-        .focused(false); // WebView2 would take focus on creation, over what the user works in on a session restore
+        .focused(false) // WebView2 would take focus on creation, over what the user works in on a session restore
+        .on_navigation(stay_on_page(app))
+        .on_new_window(|url, _| {
+            let _ = open_url(url.as_str());
+            tauri::webview::NewWindowResponse::Deny
+        });
     // The top bar draws the window's buttons; a Mac's traffic lights stay, over it.
     #[cfg(target_os = "macos")]
     let builder = builder
