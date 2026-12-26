@@ -8,6 +8,7 @@ import { mac, platformKeys } from "../keymap";
 import { badge, icon, logo, Panel, techOf } from "../panel/panel";
 import { techOfFile, TechIcon } from "../shell-icon";
 import { StatusDot } from "../utility/program-status";
+import { tab } from "../web-tauri";
 
 /** Each project's most urgent program status (cwd → status). */
 export type Statuses = Record<string, ProgramStatus | null>;
@@ -23,9 +24,9 @@ export type MoveProject = (cwd: string, to?: string) => void;
 
 /** A project dragged out like a browser tab: dropped on another project window it moves there, on anything but a
     project window to a new one, back on its own window it stays. The page keeps the pointer events while the button is
-    held, outside the window too. */
+    held, outside the window too. A browser tab can't see the windows under the pointer: no dragging there. */
 export function dragProject(down: PointerEvent, cwd: string, onMove: MoveProject) {
-  if (down.button !== 0) return;
+  if (down.button !== 0 || tab) return;
   const dragged = down.currentTarget as HTMLElement;
   const follow = (move: PointerEvent) =>
     Math.hypot(move.screenX - down.screenX, move.screenY - down.screenY) > 8 && dragged.classList.add("dragged");
@@ -318,7 +319,7 @@ export function TopBar({
           ))}
         </div>
       )}
-      {!mac && (
+      {!mac && !tab && (
         <div class="window-buttons">
           {windowButtons(maximized).map(([label, path, action]) => (
             <button key={label} aria-label={label} title={label} onClick={action}>

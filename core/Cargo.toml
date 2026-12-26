@@ -1,0 +1,49 @@
+[package]
+name = "ide-core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Exact pins (supply-chain): bump deliberately, only to releases at least 14 days old.
+[build-dependencies]
+# Already in the tree (Tauri's): package.json's version.
+serde_json = "=1.0.157"
+
+[dependencies]
+# The `ide` command line (cli.rs), as uv's; no colours, so no terminal-styling crates.
+clap = { version = "=4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+portable-pty = { version = "=0.9.0", default-features = false }
+toml = "=1.2.0"
+notify-debouncer-mini = "=0.8.0"
+# Already in the tree (Tauri's); pinned at the locked versions for herdr-core's connection.
+serde_json = "=1.0.157"
+tokio = { version = "=1.54.1", features = ["io-util", "net", "process", "rt", "rt-multi-thread", "sync", "time"] }
+# Already in the tree (Tauri's); pinned at the locked versions for the agents' MCP server.
+hyper = { version = "=1.13.0", features = ["server", "http1"] }
+hyper-util = { version = "=0.1.21", features = ["tokio"] }
+http-body-util = "=0.1.5"
+getrandom = "=0.4.3"
+sha2 = "=0.11.3"
+# The webapp's socket, over hyper's upgrade: the handshake's accept key only, no client, no TLS.
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
+futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
+# Already in the tree (url's, Tauri's): a tab's query.
+form_urlencoded = "=1.2.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already in the tree (the updater plugin's): `ide self update` checks a tarball as the plugin checks a bundle.
+base64 = "=0.23.1"
+minisign-verify = "=0.3.2"
+semver = "=1.0.28"
+
+[target.'cfg(windows)'.dependencies]
+# Already in the tree (hyper-util's): the user's PATH, which the installer adds `ide` to.
+windows-registry = "=0.6.1"
+# Already in the tree (Tauri's): the login environment spawns get.
+windows-sys = { version = "=0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Environment",
+  "Win32_System_Threading",
+] }

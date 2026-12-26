@@ -163,7 +163,7 @@ const gitCallbacks = { onOpen: noop, onInit: noop, onGit: succeed, onStash: succ
 
 const sampleProject: Project = {
   kind: "Tauri app",
-  manifests: ["package.json", "src-tauri/Cargo.toml"],
+  manifests: ["package.json", "desktop/Cargo.toml"],
   configs: ["tsconfig.json", "biome.json"],
 };
 

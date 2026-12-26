@@ -1,5 +1,5 @@
-/* src-tauri/src/mcp_server.rs's `mcp-request` event (an agent's tool call the editor answers) and the
-   src-tauri/src/ipc/mcp.rs commands: the one that answers it, the tools' registration with Claude Code. */
+/* core/src/mcp_server.rs's `mcp-request` event (an agent's tool call the editor answers) and the
+   core/src/ipc/mcp.rs commands: the one that answers it, the tools' registration with Claude Code. */
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 

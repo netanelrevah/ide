@@ -359,23 +359,63 @@ test("the scrollbar and its marks stand 8 px past the 80th column, at the card's
   await expect.poll(gaps).toEqual([8, 0]);
 });
 
-test.describe("on Windows", () => {
-  test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
-  test("more rows add blank ones under the screen, as ConPTY does: no line comes back from scrollback", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1600, height: 700 });
-    await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
-    await page.evaluate(() =>
-      window.printTerminal("t7", Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\r\n")),
-    );
-    await expect(page.locator(".panes:not([inert]) .xterm-rows")).toContainText("line 99");
-    const top = page.locator(".panes:not([inert]) .xterm-rows > div").first();
-    const before = await top.textContent();
-    const rows = await page.locator(".panes:not([inert]) .xterm-rows > div").count();
-    await page.setViewportSize({ width: 1600, height: 1100 });
-    await expect.poll(() => page.locator(".panes:not([inert]) .xterm-rows > div").count()).toBeGreaterThan(rows);
-    await expect(top).toHaveText(before!);
+test("an emoji takes two cells, as programs count it: a redraw after one lands in place", async ({ page }) => {
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  await page.evaluate(() => window.printTerminal("t7", "\x1b[2J\x1b[H🤖 Opus 5.5\x1b[1;11H6"));
+  await expect(page.locator(".panes:not([inert]) .xterm-rows > div").first()).toHaveText(/^🤖 Opus 5\.6\s*$/);
+});
+
+/* A shell scrolled past its screen, its window then made taller: its top row, and that row's text before. */
+async function growTerminal(page: Page) {
+  await page.setViewportSize({ width: 1600, height: 700 });
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  await page.evaluate(() =>
+    window.printTerminal("t7", Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\r\n")),
+  );
+  const rows = page.locator(".panes:not([inert]) .xterm-rows > div");
+  await expect(rows.filter({ hasText: "line 99" })).toBeVisible();
+  const top = rows.first();
+  const [before, count] = [(await top.textContent())!, await rows.count()];
+  await page.setViewportSize({ width: 1600, height: 1100 });
+  await expect.poll(() => rows.count()).toBeGreaterThan(count);
+  return { top, before };
+}
+
+test("on Windows more rows add blank ones under the screen, as ConPTY does: no line comes back from scrollback", async ({
+  page,
+}) => {
+  const { top, before } = await growTerminal(page);
+  await expect(top).toHaveText(before);
+});
+
+test.describe("on Linux", () => {
+  test.use({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)" });
+  test("more rows bring lines back from scrollback", async ({ page }) => {
+    const { top, before } = await growTerminal(page);
+    await expect(top).not.toHaveText(before);
+  });
+  test("Files hints apt's packages for the programs not on PATH", async ({ page }) => {
+    await launch(page, { projects: [alpha], notOnPath: ["fd", "fzf"] });
+    await expect(page.locator(".search-pane .install code")).toHaveText([
+      "sudo apt install fd-find",
+      "sudo apt install fzf",
+    ]);
+  });
+  test("a row's absolute path keeps its slashes, and nothing opens on the desktop", async ({ page }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await launch(page, { projects: ["/work/alpha"], files: { "/work/alpha/README.md": "# alpha\n" } });
+    await searchRows(page).filter({ hasText: "README.md" }).click({ button: "right" });
+    const items = page.getByRole("menu", { name: "Row actions" }).getByRole("menuitem");
+    await expect(items).toHaveText([
+      "Copy name",
+      "Copy path",
+      "Copy absolute path",
+      "Open terminal here",
+      "File history",
+      "Delete…",
+    ]);
+    await items.filter({ hasText: "Copy absolute path" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("/work/alpha/README.md");
   });
 });
 
@@ -1382,6 +1422,31 @@ test("a worktree's click makes it the editor's checkout, Git there; the project'
   await project.click();
   await expect(project).toHaveAttribute("aria-current", "page");
   expect(await page.evaluate((key) => localStorage.getItem(key), `checkout:${alpha}`)).toBe(alpha);
+});
+
+test("`ide desktop open-file`: a new window's page opens the file asked for before it was there, at its place; a later one switches tabs and takes the editor back from a worktree", async ({
+  page,
+}) => {
+  const other = `${beta}/src/other.ts`;
+  await launch(
+    page,
+    {
+      projects: [alpha, beta],
+      files: { [file]: "one\ntwo\n", [other]: "three\n" },
+      filesToOpen: { [alpha]: { pathInProject: "src/main.ts", place: { line: 2, column: 3 } } },
+      stdout: { call_git_worktree_list: worktreeList },
+    },
+    { [`checkout:${alpha}`]: feature, [`checkout:${beta}`]: feature },
+  );
+  const text = page.locator(".panes:not([inert]) .cm-content");
+  await expect(text).toHaveText("onetwo");
+  await expect.poll(async () => (await caretEntries(page)).at(-1)).toMatchObject({ path: file, line: 2, column: 3 });
+  await page.evaluate((project) => {
+    window.openFileFromCommandLine(project, { pathInProject: "src/other.ts", place: null });
+  }, beta);
+  await expect(page.locator(".project-tab[aria-current=page] .name")).toHaveText("beta");
+  await expect(text).toHaveText("three");
+  expect(await page.evaluate((key) => localStorage.getItem(key), `checkout:${beta}`)).toBe(beta);
 });
 
 test("every checkout's shells show under it at once, any one a click away; a worktree with shells stays, without ×, marked gone once git drops it", async ({
@@ -2734,7 +2799,8 @@ test("Files: fd | fzf's matches as a tree in fzf's order, the first selected; em
   await launch(page, {
     projects: [alpha],
     files: { [file]: "one\n" },
-    stdout: { "call_fd_fzf main": ["main.rs", "src/main.ts"] },
+    // An older fd's `./` too.
+    stdout: { "call_fd_fzf main": ["main.rs", "./src/main.ts"] },
   });
   const rows = searchRows(page);
   await expect(rows).toHaveText(["▸src"]);

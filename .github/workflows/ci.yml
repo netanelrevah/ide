@@ -1,5 +1,5 @@
-# Every master push and PR: the UI's checks and tests, and the Rust half's on each OS.
-# macOS minutes count x10 on a private repo: PRs skip it until the repo is public.
+# Every master push and PR: the UI's checks and tests, the Rust half's and the real server's on each OS, and the
+# server again in a bare container.
 name: ci
 
 on:
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
+        runner: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     defaults:
@@ -59,30 +59,84 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+        run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev fd-find fzf
+      - if: runner.os == 'macOS'
+        run: brew install fd fzf
+      - if: runner.os == 'Windows'
+        run: choco install fd fzf --yes --no-progress
       # The herdr and terminals tests run shells in a real core; the installer checks the download's sha256.
       - if: runner.os != 'Windows'
         run: curl --fail --silent --show-error --location https://releases.herdr.dev/core/install.sh | sh
       - if: runner.os == 'Windows'
         shell: pwsh
         run: Invoke-RestMethod https://releases.herdr.dev/core/install.ps1 | Invoke-Expression
-      # generate_context! needs frontendDist to exist; the UI itself isn't built here.
-      - run: mkdir dist
-      - working-directory: src-tauri
-        run: cargo fmt --check
-      - working-directory: src-tauri
-        run: cargo clippy --locked --all-targets -- --deny warnings
-      - working-directory: src-tauri
-        run: cargo test --locked
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # The Rust half embeds the built page (core/build.rs, generate_context!).
+      - run: npm run build
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- --deny warnings
+      - run: cargo test --locked --workspace
+      # The CLI runs where no desktop does (a container, a server): nothing of Tauri's, on any OS.
+      - run: |
+          cargo tree --locked --package ide-cli --edges normal --target all --prefix none > ide-cli-tree.txt
+          ! grep --extended-regexp '^(tauri|gtk|webkit2gtk)' ide-cli-tree.txt
+      # tests/server: `ide server run` in the runner's own Edge.
+      - run: npm run test:server
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-${{ matrix.runner }}
+          path: test-results
+
+  # tests/server where no desktop is: a bare Ubuntu, no GTK, WebKit or Xvfb; only Edge, from Microsoft's repository.
+  server-container:
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 30
+    steps:
+      - run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes curl build-essential pkg-config git ca-certificates gnupg fd-find fzf
+          curl --fail --silent --show-error https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /usr/share/keyrings/microsoft.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/edge stable main" > /etc/apt/sources.list.d/edge.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes microsoft-edge-stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: curl --fail --silent --show-error --location https://releases.herdr.dev/core/install.sh | sh
+      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: npm ci
+      - run: npm run test:server
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-container
+          path: test-results
 
   # Keep the required check name stable.
   ci-ok:
-    needs: [frontend, rust]
+    needs: [frontend, rust, server-container]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: '[ "${{ needs.frontend.result }}" = success ] && [ "${{ needs.rust.result }}" = success ]'
+      - run: >-
+          [ "${{ needs.frontend.result }}" = success ] && [ "${{ needs.rust.result }}" = success ]
+          && [ "${{ needs.server-container.result }}" = success ]

@@ -1,4 +1,5 @@
-/* Typed wrappers for src-tauri/src/ipc/projects.rs, same names as the Rust commands. */
+/* Typed wrappers for core/src/ipc/projects.rs (the pickers and the cursor's window: desktop/src/commands.rs),
+   same names as the Rust commands. */
 import { invoke } from "@tauri-apps/api/core";
 
 export const pick_project = () => invoke<void>("pick_project");
@@ -19,6 +20,8 @@ export const reveal_path = (path: string) => invoke<void>("reveal_path", { path 
 export const open_with = (root: string, path: string) => invoke<void>("open_with", { root, path });
 /** This project window's projects, in tab order. */
 export const window_projects = () => invoke<string[]>("window_projects");
+export type FileToOpen = { pathInProject: string; place: { line: number; column: number } | null };
+export const take_file_to_open = (path: string) => invoke<FileToOpen | null>("take_file_to_open", { path });
 /** A closed tab: this window no longer holds the project. */
 export const close_project = (path: string) => invoke<void>("close_project", { path });
 

@@ -1,4 +1,4 @@
-/* Typed wrappers for src-tauri/src/ipc/files.rs, same names as the Rust commands. */
+/* Typed wrappers for core/src/ipc/files.rs (pick_file: desktop/src/commands.rs), same names as the Rust commands. */
 import { invoke } from "@tauri-apps/api/core";
 
 /** Native picker starting in `root`; null when cancelled. */

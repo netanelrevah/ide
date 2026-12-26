@@ -51,7 +51,7 @@ type Latest = {
   endTour: () => void;
 };
 
-/* The agents' editor tools (src-tauri/src/mcp_server.rs lists them) on project `project`'s pane. */
+/* The agents' editor tools (core/src/mcp_server.rs lists them) on project `project`'s pane. */
 function useAgentTools(project: string, latest: { current: Latest }) {
   useEffect(
     () =>

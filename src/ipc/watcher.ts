@@ -1,4 +1,4 @@
-/* Typed wrappers for src-tauri/src/ipc/watcher.rs, same names as the Rust commands, and src-tauri/src/watcher.rs's
+/* Typed wrappers for core/src/ipc/watcher.rs, same names as the Rust commands, and core/src/watcher.rs's
    events. */
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";

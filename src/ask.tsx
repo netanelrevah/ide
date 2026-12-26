@@ -21,16 +21,37 @@ export function answerYesOnEnter(e: KeyboardEvent & { currentTarget: HTMLInputEl
   e.currentTarget.form!.querySelector<HTMLButtonElement>(".primary")!.click();
 }
 
-/* True on Yes. */
-export const ask = (title: string, message: ComponentChildren) =>
-  new Promise<boolean>((resolve) => {
+/* `form` in a modal; its answer is `read` from the closed dialog, whose returnValue is the button pressed. */
+const showQuestion = <Answer,>(form: ComponentChildren, read: (dialog: HTMLDialogElement) => Answer) =>
+  new Promise<Answer>((resolve) => {
     const dialog = document.body.appendChild(document.createElement("dialog"));
     dialog.setAttribute("closedby", "any");
     dialog.addEventListener("close", () => {
-      resolve(dialog.returnValue === "yes");
+      resolve(read(dialog));
       render(null, dialog);
       dialog.remove();
     });
-    render(<Question title={title}>{message}</Question>, dialog);
+    render(form, dialog);
     dialog.showModal();
   });
+
+/* True on Yes. */
+export const ask = (title: string, message: ComponentChildren) =>
+  showQuestion(<Question title={title}>{message}</Question>, (dialog) => dialog.returnValue === "yes");
+
+/* A typed answer, as prompt() takes one, null on Cancel. Unlike prompt()'s, its Open is a click: a tab it opens
+   isn't a blocked pop-up (a browser allows one only for a few seconds after a click, and typing outlasts them). */
+export const askText = (title: string, value = "") =>
+  showQuestion(
+    <form method="dialog" class="question">
+      <h2>{title}</h2>
+      <input type="text" value={value} autofocus onKeyDown={answerYesOnEnter} />
+      <footer>
+        <button value="no">Cancel</button>
+        <button value="yes" class="primary">
+          Open
+        </button>
+      </footer>
+    </form>,
+    (dialog) => (dialog.returnValue === "yes" ? dialog.querySelector("input")!.value : null),
+  );

@@ -77,8 +77,46 @@ jobs:
           releaseDraft: false
           prerelease: ${{ contains(env.VERSION, '-') }}
 
+  # The oldest glibc supported. The tarballs reach the release in `lanes`: tauri-action creates it, and writes its
+  # latest.json, in `build`.
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.94.0
+      - run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm ci
+      - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - run: npm run build
+      - run: sh scripts/pack-linux.sh
+      - run: npm run tauri signer sign -- --app-version "$VERSION" "$PWD"/target/release/bundle/linux/ide-*.tar.gz
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.runner }}
+          path: target/release/bundle/linux/ide-*.tar.gz*
+          if-no-files-found: error
+
   lanes:
-    needs: [version, build]
+    needs: [version, build, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -88,9 +126,22 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       LANES: ${{ needs.version.outputs.lanes }}
     steps:
-      - name: Copy latest.json to the lanes
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          merge-multiple: true
+      - name: Add the Linux tarballs to the release
         run: |
           gh release download "v$VERSION" --pattern latest.json
+          for arch in x86_64 aarch64; do
+            tarball=ide-$VERSION-linux-$arch.tar.gz
+            jq --arg platform "linux-$arch" --rawfile signature "$tarball.sig" \
+              --arg url "https://github.com/$GH_REPO/releases/download/v$VERSION/$tarball" \
+              '.platforms[$platform] = {$signature, $url}' latest.json > merged.json
+            mv merged.json latest.json
+          done
+          gh release upload "v$VERSION" ide-*.tar.gz latest.json --clobber
+      - name: Copy latest.json to the lanes
+        run: |
           for lane in $LANES; do
             gh release view "$lane" > /dev/null 2>&1 ||
               gh release create "$lane" --prerelease --title "$lane lane" --notes "The IDE updater's $lane lane: latest.json only."

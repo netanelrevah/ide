@@ -1,6 +1,7 @@
 import { render } from "preact";
 import { App } from "./app";
 import { Keymap, mac } from "./keymap";
+import { connected } from "./web-tauri";
 
 // No WebView menu (Back, Refresh, Print…); our own menus open from their elements' onContextMenu.
 addEventListener("contextmenu", (e) => e.preventDefault());
@@ -42,4 +43,5 @@ addEventListener(
   },
   { passive: false },
 );
+await connected;
 render(<App />, document.getElementById("app")!);

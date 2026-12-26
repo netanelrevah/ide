@@ -14,5 +14,5 @@ dist/
 /playwright-report/
 
 # Tauri / Cargo
-/src-tauri/target/
-/src-tauri/gen/
+/target/
+/desktop/gen/

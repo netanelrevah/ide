@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=IDE
+Comment=An IDE where the code never moves
+Exec=ide desktop run
+Icon=ide
+Categories=Development;IDE;
+Terminal=false

@@ -1,4 +1,4 @@
-/* Typed wrappers for src-tauri/src/ipc/notes.rs, same names as the Rust commands, and notes.rs's `notes-changed`. A
+/* Typed wrappers for core/src/ipc/notes.rs, same names as the Rust commands, and notes.rs's `notes-changed`. A
    list is `snippets`, `bookmarks` or `tasks/<shell key>`. */
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";

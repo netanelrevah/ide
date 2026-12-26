@@ -13,16 +13,17 @@ import { folderStatuses } from "../git/git";
 import { delete_file, searched_folders, set_searched } from "../ipc/files";
 import { kill, programs_on_path, write_terminal } from "../ipc/runner";
 import { type Options, read_search_command_line, searches } from "../ipc/search";
-import { commandKey, mac, platformKeys, useBinding } from "../keymap";
+import { commandKey, platformKeys, useBinding } from "../keymap";
 import { useRemembered } from "../remembered";
+import { hostOs } from "../web-tauri";
 import { Folder, LineRow, Matches, matchedTree, type Result, rowSelection, type Selection, selectionOf } from "./tree";
 import { TreeMenu } from "./tree-menu";
 
 /** `command`: Rust's search for it, which builds the pipeline; `install`: each program the pipeline runs → the command
-    that installs it; `result`: an output line's row. */
+    that installs it, per OS; `result`: an output line's row. */
 export type Tool = {
   command: keyof typeof searches;
-  install: Record<string, string>;
+  install: Record<string, ReturnType<typeof install>>;
   result: (line: string) => Result | undefined;
 };
 
@@ -68,13 +69,21 @@ function astGrepResult(line: string): Result {
   return { path: file.replaceAll("\\", "/"), line: start.line + 1, column: start.column + 1, text, marks };
 }
 
-/** The platform's install command: winget's package, Homebrew's formula on a Mac. */
-const install = (winget: string, brew: string) => (mac ? `brew install ${brew}` : `winget install ${winget}`);
+/** A program's install command per OS: winget's package, Homebrew's formula, and Linux's whole command. */
+const install = (winget: string, brew: string, linux = `sudo apt install ${brew}`) => ({
+  windows: `winget install ${winget}`,
+  macos: `brew install ${brew}`,
+  linux,
+});
 
 const filesTool: Tool = {
   command: "call_fd_fzf",
-  install: { fd: install("sharkdp.fd", "fd"), fzf: install("junegunn.fzf", "fzf") },
-  result: (line) => ({ path: line }),
+  install: {
+    fd: install("sharkdp.fd", "fd", "sudo apt install fd-find"),
+    fzf: install("junegunn.fzf", "fzf"),
+  },
+  // Ubuntu 22.04's fd (8.3) starts each path with `./`.
+  result: (line) => ({ path: line.replace(/^\.\//, "") }),
 };
 
 /** `tool`: what runs the search, none for In file's own; `options`: the toggles it takes. */
@@ -103,7 +112,7 @@ export const modes: Mode[] = [
     options: [],
     tool: {
       command: "call_ast_grep",
-      install: { "ast-grep": install("ast-grep.ast-grep", "ast-grep") },
+      install: { "ast-grep": install("ast-grep.ast-grep", "ast-grep", "npm install --global @ast-grep/cli") },
       result: astGrepResult,
     },
   },
@@ -151,7 +160,7 @@ function Install({ tool, missing }: { tool: Tool; missing: string[] }) {
     <div class="install">
       Not on PATH: {missing.join(", ")}. To install:
       {missing.map((program) => (
-        <code key={program}>{tool.install[program]}</code>
+        <code key={program}>{tool.install[program]![hostOs]}</code>
       ))}
     </div>
   );

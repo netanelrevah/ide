@@ -27,12 +27,14 @@ if (!folder) throw new Error(`${userConfig} has no [updates] folder = '<path>'`)
 const version = `${JSON.parse(readFileSync("package.json", "utf8")).version}-canary.${Math.floor(Date.now() / 1000)}.local`;
 const buildConfig = join(tmpdir(), "ide-local-release.json");
 writeFileSync(buildConfig, JSON.stringify({ version }));
+// Tauri's config takes it for the bundle, build.rs for the binary.
+process.env.IDE_VERSION = version;
 execSync(`npm run release -- --config "${buildConfig}"`, { stdio: "inherit" });
 
 const [platform, bundle, name] = windows
   ? ["windows-x86_64", `nsis/ide_${version}_x64-setup.exe`, "ide-setup.exe"]
   : ["darwin-aarch64", "macos/ide.app.tar.gz", "ide.app.tar.gz"];
-const built = join("src-tauri", "target", "release", "bundle", bundle);
+const built = join("target", "release", "bundle", bundle);
 mkdirSync(folder, { recursive: true });
 copyFileSync(built, join(folder, name));
 const url = pathToFileURL(join(folder, name)).href,

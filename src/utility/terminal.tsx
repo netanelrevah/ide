@@ -1,6 +1,7 @@
 /* Terminal: xterm.js on a herdr-core shell; it outlives the view. */
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { type IMarker, Terminal as XTerm } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
@@ -14,7 +15,9 @@ import {
   type TerminalMessage,
   write_terminal,
 } from "../ipc/runner";
+import { open_url } from "../ipc/notes";
 import { mac } from "../keymap";
+import { hostOs, tab } from "../web-tauri";
 
 /* An xterm in `host`, 80 columns (views.md), rows fitted to it, drawn with tokens.css and the host's font: xterm draws
    its own text, so it reads them. Columns are fixed: the fit addon would take 14px off them for the overlay scrollbar,
@@ -49,12 +52,15 @@ export function openXterm(host: HTMLElement) {
     cursorWidth: 2,
     // Under a program reading the mouse (Claude Code), a Mac's ⌥ drag selects, as Shift does elsewhere.
     macOptionClickForcesSelection: true,
-    // The commands' pass and fail marks (recordCommands), under the scrollbar; decorations are a proposed API.
+    // The commands' pass and fail marks (recordCommands), under the scrollbar; they and `unicode` are proposed APIs.
     allowProposedApi: true,
     overviewRuler: { width: 14 },
+    // A program's link (OSC 8, as Claude Code prints them): in the default browser once. xterm's own opens a blank
+    // popup first, which a Tauri window hands to the browser as well.
+    linkHandler: { activate: (_, uri) => (tab ? void open(uri) : void open_url(uri)) },
     // ConPTY keeps a line in scrollback once there: more rows add blank ones under the screen, never pull lines back
     // down. xterm otherwise would, and the shell's cursor moves would land that many rows up.
-    windowsPty: navigator.userAgent.includes("Windows") ? { backend: "conpty" } : {},
+    windowsPty: hostOs === "windows" ? { backend: "conpty" } : {},
     theme: {
       background: token("--bg-editor"),
       foreground: token("--text"),
@@ -73,6 +79,9 @@ export function openXterm(host: HTMLElement) {
   });
   const fitAddon = new FitAddon();
   term.loadAddon(fitAddon);
+  // xterm's own widths are Unicode 6's: an emoji is one cell there, two to the programs, whose redraws then land off.
+  term.loadAddon(new Unicode11Addon());
+  term.unicode.activeVersion = "11";
   term.open(host);
   // Shift+Enter sends ESC CR (Alt+Enter), Claude Code's newline: xterm sends a plain CR for it.
   // Ctrl+V (and Ctrl+Shift+V) is the browser's paste, which xterm handles, not a ^V for the shell.
@@ -174,7 +183,7 @@ const savedCommandsKey = (shell: string) => `commands:${shell}`;
 const commandsKept = 200;
 export const forgetCommands = (shell: string) => localStorage.removeItem(savedCommandsKey(shell));
 
-/* The shell's commands, from its prompt's marks (src-tauri/shell-integration loads them into the shell: OSC 133
+/* The shell's commands, from its prompt's marks (core/shell-integration loads them into the shell: OSC 133
    shell integration, OSC 7 the folder). A command is what was typed after the prompt (B) when the next one comes
    (D, its exit code): PSReadLine's prediction is gone from the line by then. A screen cleared since takes its command
    with it. Each one gets a pass or fail mark on the scrollbar, and Ctrl+↑/↓ (⌘ on a Mac) scrolls between them. They're

@@ -1,6 +1,6 @@
 import type { RefObject } from "preact";
-import { mac } from "../keymap";
 import { open_with, reveal_path } from "../ipc/projects";
+import { hostOs, tab } from "../web-tauri";
 import type { Selection } from "./tree";
 
 type TreeMenuProps = {
@@ -15,18 +15,20 @@ type TreeMenuProps = {
 
 type Item = [label: string, action: () => unknown];
 
-const windows = navigator.userAgent.includes("Windows");
 const copy = (text: string) => navigator.clipboard.writeText(text);
 
 export function TreeMenu({ popover, cwd, row, onSearchFolder, onHistory, onTerminal, onDelete }: TreeMenuProps) {
   const absolute = (path: string) => {
     const joined = path ? `${cwd}/${path}` : cwd;
-    return windows ? joined.replaceAll("/", "\\") : joined;
+    return hostOs === "windows" ? joined.replaceAll("/", "\\") : joined;
   };
   const item = (label: string, action: () => unknown): Item => [label, action];
   const items: (Item | "-")[] = [];
   if (row?.at) items.push(item("Copy path", () => copy(`${row.path}:${row.at!.line}`)));
   else if (row) {
+    const mac = hostOs === "macos";
+    // Rust does these two on its own desktop: a tab's is the server's, and on Linux they do nothing.
+    const onDesktop = !tab && hostOs !== "linux";
     const folder = row.folder ? row.path : row.path.split("/").slice(0, -1).join("/");
     items.push(
       item("Copy name", () => copy(row.path.split("/").at(-1)!)),
@@ -34,10 +36,10 @@ export function TreeMenu({ popover, cwd, row, onSearchFolder, onHistory, onTermi
       item("Copy absolute path", () => copy(absolute(row.path))),
       "-",
       item("Open terminal here", () => onTerminal(folder)),
-      item(mac ? "Show in Finder" : "Show in Explorer", () => reveal_path(absolute(row.path))),
     );
+    if (onDesktop) items.push(item(mac ? "Show in Finder" : "Show in Explorer", () => reveal_path(absolute(row.path))));
     if (row.folder) items.push(item("Search in this folder", () => onSearchFolder(row.path)));
-    else if (mac || windows) items.push(item(mac ? "Quick Look" : "Open with…", () => open_with(cwd, row.path)));
+    else if (onDesktop) items.push(item(mac ? "Quick Look" : "Open with…", () => open_with(cwd, row.path)));
     items.push(item("File history", () => onHistory(row.path)));
     if (!row.folder)
       items.push(

@@ -1,4 +1,5 @@
-/* Typed wrappers for src-tauri/src/ipc/updater.rs, same names as the Rust commands. */
+/* Typed wrappers for core/src/ipc/updater.rs and the updater's commands in desktop/src/commands.rs,
+   same names as the Rust commands. */
 import { invoke } from "@tauri-apps/api/core";
 
 export const lanes = ["stable", "beta", "canary"] as const;

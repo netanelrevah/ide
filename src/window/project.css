@@ -96,11 +96,16 @@ body:has(.project) {
     height: auto;
     min-height: 0;
   }
-  /* The utility pane is two cards: the sidebar and the terminal. */
+  .sidebar {
+    flex: 1;
+  }
+  /* The utility pane is the sidebar's cards and the terminal: Spaces over Context, the gap between them the line to
+     drag; stacked, one showing either. */
   .editing,
   .original,
   .minimap,
-  .sidebar,
+  [data-view="stacked"] .sidebar,
+  .project:not([data-view="stacked"]) :is(.spaces, .sidebar-context),
   .notes,
   .views {
     border: 1px solid var(--border-pane);
@@ -108,8 +113,19 @@ body:has(.project) {
     background: var(--bg-utility);
     overflow: hidden;
   }
-  :is(.editing, .original, .sidebar, .notes, .views):focus-within {
+  :is(
+    .editing,
+    .original,
+    [data-view="stacked"] .sidebar,
+    .project:not([data-view="stacked"]) :is(.spaces, .sidebar-context),
+    .notes,
+    .views
+  ):focus-within {
     border-color: var(--border-control);
+  }
+  .project:not([data-view="stacked"]) .sidebar-split {
+    height: var(--pane-gap);
+    border: 0;
   }
   .editing {
     grid-area: 2 / 1;
@@ -123,9 +139,6 @@ body:has(.project) {
   }
   .tabbed {
     gap: var(--pane-gap);
-  }
-  .sidebar {
-    flex: 1;
   }
   .tabbed > .views {
     flex: 0 0 calc(80ch + 34px);
@@ -632,6 +645,7 @@ body:has(.project) {
   padding: 6px;
   overflow: auto;
 }
+.sidebar-context,
 .sidebar-half:not(.spaces) {
   flex: 1;
   display: flex;
@@ -656,6 +670,9 @@ body:has(.project) {
 [data-view="stacked"] .sidebar {
   .sidebar-halves {
     display: flex;
+  }
+  .sidebar-context {
+    display: contents;
   }
   .sidebar-split,
   .sidebar-pages,
