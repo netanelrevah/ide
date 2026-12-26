@@ -298,6 +298,7 @@ export function EditingPane({
         statuses={statuses}
         onOpen={onOpen}
         onNewShell={onNewShell}
+        onModulesChanged={languageServers.markModulesChanged}
       >
         {file && (
           <>

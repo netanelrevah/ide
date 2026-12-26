@@ -3,6 +3,7 @@
 pub mod app;
 pub mod cli;
 pub mod config;
+pub mod excludes;
 pub mod file_to_open;
 pub mod files;
 pub mod git;
@@ -15,6 +16,7 @@ mod linux_install;
 #[cfg(target_os = "linux")]
 mod linux_update;
 pub mod mcp_server;
+pub mod modules;
 pub mod notes;
 pub mod project;
 pub mod runner;

@@ -38,6 +38,8 @@ export class LanguageServer {
   readonly language: string;
   state: ServerState = { kind: "starting" };
   id?: number;
+  /** The active modules changed since it started: it has them once restarted, which is the user's to do. */
+  modulesChanged = false;
   private readonly project: string;
   private readonly checkout: string;
   private readonly onChange: () => void;
@@ -77,10 +79,11 @@ export class LanguageServer {
   }
 
   start() {
+    this.modulesChanged = false;
     this.show({ kind: "starting" });
     const handlers = new Set<(message: string) => void>();
     let started: number | undefined;
-    language_server_settings(this.project, this.language)
+    language_server_settings(this.project, this.language, this.checkout)
       .then(({ disabled, options }) => {
         this.config.initializationOptions = options;
         if (disabled) return undefined;
@@ -120,6 +123,11 @@ export class LanguageServer {
   restart() {
     this.stop();
     this.start();
+  }
+
+  markModulesChanged() {
+    this.modulesChanged = true;
+    this.onChange();
   }
 
   stderr() {
@@ -162,7 +170,8 @@ export function useLanguageServers(project: string, checkout: string, onOpen: On
     displaying.current.show(view);
     displaying.current = undefined;
   };
-  return { serverFor, extensionFor, viewShown };
+  const markModulesChanged = (language: string) => servers.current.get(language)?.markModulesChanged();
+  return { serverFor, extensionFor, viewShown, markModulesChanged };
 }
 
 export function useLanguageServerKeys(
@@ -217,6 +226,7 @@ const describeState = (state: ServerState) => {
 
 export function LanguageServerStatus({ server }: { server: LanguageServer }) {
   const popover = useRef<HTMLDivElement>(null);
+  const isRunning = server.state.kind === "starting" || server.state.kind === "ready";
   const [lines, setLines] = useState<string[]>([]);
   const toggle = () =>
     server.stderr().then((stderr) => {
@@ -228,9 +238,10 @@ export function LanguageServerStatus({ server }: { server: LanguageServer }) {
       <button class={`language-server ${server.state.kind}`} onClick={toggle} title="Language server's output">
         {server.language} server: {describeState(server.state)}
       </button>
-      {(server.state.kind === "failed" || server.state.kind === "exited" || server.state.kind === "off") && (
+      {isRunning && server.modulesChanged && <span role="status">active modules changed</span>}
+      {(!isRunning || server.modulesChanged) && (
         <button class="language-server-restart" onClick={() => server.restart()}>
-          Restart
+          {isRunning ? "Restart now" : "Restart"}
         </button>
       )}
       <div class="menu language-server-output" popover="auto" ref={popover} role="dialog" aria-label="Language server">

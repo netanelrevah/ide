@@ -1,4 +1,6 @@
 import type { RefObject } from "preact";
+import { useEffect, useState } from "preact/hooks";
+import { type Exclude, excludes, set_excluded } from "../ipc/modules";
 import { open_with, reveal_path } from "../ipc/projects";
 import { hostOs, tab } from "../web-tauri";
 import type { Selection } from "./tree";
@@ -22,6 +24,15 @@ export function TreeMenu({ popover, cwd, row, onSearchFolder, onHistory, onTermi
     const joined = path ? `${cwd}/${path}` : cwd;
     return hostOs === "windows" ? joined.replaceAll("/", "\\") : joined;
   };
+  const [lists, setLists] = useState<Exclude[]>([]);
+  useEffect(() => {
+    let replaced = false;
+    setLists([]);
+    if (row && !row.at) void excludes(cwd, row.path).then((read) => replaced || setLists(read));
+    return () => {
+      replaced = true;
+    };
+  }, [cwd, row]);
   const item = (label: string, action: () => unknown): Item => [label, action];
   const items: (Item | "-")[] = [];
   if (row?.at) items.push(item("Copy path", () => copy(`${row.path}:${row.at!.line}`)));
@@ -46,6 +57,13 @@ export function TreeMenu({ popover, cwd, row, onSearchFolder, onHistory, onTermi
         "-",
         item("Delete…", () => onDelete(row.path)),
       );
+    // Last: they arrive after the menu shows, and nothing moves under the mouse.
+    if (lists.length > 0) items.push("-");
+    for (const { list, file, excluded } of lists) {
+      const name = { gitignore: file, ignore: file, ty: `ty's excludes (${file})`, ruff: `Ruff's excludes (${file})` };
+      const label = `${excluded ? "Remove from" : "Add to"} ${name[list]}`;
+      items.push(item(label, () => set_excluded(cwd, row.path, list, !excluded)));
+    }
   }
   return (
     <div class="menu tree-menu" popover="auto" ref={popover} role="menu" aria-label="Row actions">

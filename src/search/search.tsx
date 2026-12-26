@@ -11,11 +11,13 @@ import { toggled } from "../context/section";
 import { type At, Preview, setSearchMatches } from "../editor/editor";
 import { folderStatuses } from "../git/git";
 import { delete_file, searched_folders, set_searched } from "../ipc/files";
+import type { Kind, Workspace } from "../ipc/modules";
 import { kill, programs_on_path, write_terminal } from "../ipc/runner";
 import { type Options, read_search_command_line, searches } from "../ipc/search";
 import { commandKey, platformKeys, useBinding } from "../keymap";
 import { useRemembered } from "../remembered";
 import { hostOs } from "../web-tauri";
+import { useWorkspaces, WorkspaceLines } from "./modules";
 import { Folder, LineRow, Matches, matchedTree, type Result, rowSelection, type Selection, selectionOf } from "./tree";
 import { TreeMenu } from "./tree-menu";
 
@@ -88,28 +90,28 @@ const filesTool: Tool = {
 
 /** `tool`: what runs the search, none for In file's own; `options`: the toggles it takes. */
 export type Mode = { name: string; keys: string; placeholder: string; options: (keyof Options)[]; tool?: Tool };
-const allOptions: (keyof Options)[] = ["matchCase", "wholeWord", "regex"];
+const textOptions: (keyof Options)[] = ["matchCase", "wholeWord", "regex"];
 export const modes: Mode[] = [
-  { name: "In file", keys: "Ctrl+F", placeholder: "Search the file", options: allOptions },
+  { name: "In file", keys: "Ctrl+F", placeholder: "Search the file", options: textOptions },
   {
     name: "Files",
     keys: "Shift Shift, Ctrl+Alt+F",
     placeholder: "Find a file",
-    options: ["matchCase"],
+    options: ["matchCase", "allModules"],
     tool: filesTool,
   },
   {
     name: "In files",
     keys: "Shift Shift Tab, Ctrl+Shift+F",
     placeholder: "Search the text",
-    options: allOptions,
+    options: [...textOptions, "allModules"],
     tool: { command: "call_rg", install: { rg: install("BurntSushi.ripgrep.MSVC", "ripgrep") }, result: rgResult },
   },
   {
     name: "Structure",
     keys: "Shift Shift Tab Tab",
     placeholder: "Search the code's structure",
-    options: [],
+    options: ["allModules"],
     tool: {
       command: "call_ast_grep",
       install: { "ast-grep": install("ast-grep.ast-grep", "ast-grep", "npm install --global @ast-grep/cli") },
@@ -128,6 +130,7 @@ const optionButtons: [keyof Options, string, string, string][] = [
   ["matchCase", "Aa", "Match case", "C"],
   ["wholeWord", "W", "Whole word", "W"],
   ["regex", ".*", "Regex", "R"],
+  ["allModules", "All modules", "Search the inactive modules too", "M"],
 ];
 
 // PowerShell's quoting, the default shell: single quotes, a quote inside doubled.
@@ -168,8 +171,8 @@ function Install({ tool, missing }: { tool: Tool; missing: string[] }) {
 
 /* `tool`'s search for `query`: the pipeline Rust runs for it, the results and error lines, with the output lines the
    tool can't read; a new search kills the previous run, and so does the RESULTS_KEPT-th result. The pipeline stays
-   shown until the next one starts. */
-function useRun(cwd: string, tool: Tool, options: Options, folder: string, query?: string) {
+   shown until the next one starts. A change of `workspaces` searches again: Rust leaves their inactive modules out. */
+function useRun(cwd: string, tool: Tool, options: Options, folder: string, workspaces: Workspace[], query?: string) {
   const [pipeline, setPipeline] = useState<string[][]>();
   const [results, setResults] = useState<Result[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
@@ -216,7 +219,7 @@ function useRun(cwd: string, tool: Tool, options: Options, folder: string, query
       replaced = true;
       stop();
     };
-  }, [cwd, tool, options, folder, query]);
+  }, [cwd, tool, options, folder, workspaces, query]);
   return { pipeline, results, errors };
 }
 
@@ -254,6 +257,8 @@ type BarProps = {
   onPath?: string[];
   query: string;
   options: Options;
+  /** Some module is inactive: the toggle that searches them too shows. */
+  hasInactive: boolean;
   /** The project-relative folder the tools search in; "" for the whole project. */
   folder?: string;
   /** In file's "3 / 12". */
@@ -276,7 +281,22 @@ type BarProps = {
 
 /* The query field and the command line keep the focus and the keys: the buttons don't take it. */
 export function Bar(props: BarProps) {
-  const { mode, hasFile, onPath, query, options, folder, count, open, command, unsupported, input, ...on } = props;
+  const {
+    mode,
+    hasFile,
+    onPath,
+    query,
+    options,
+    hasInactive,
+    folder,
+    count,
+    open,
+    command,
+    unsupported,
+    input,
+    ...on
+  } = props;
+  const shownOptions = optionButtons.filter(([option]) => option !== "allModules" || (hasInactive && mode.tool));
   const keepFocus = (event: MouseEvent) => event.preventDefault();
   // Focus moving between the two fields keeps the bar open.
   const onBlur = (event: FocusEvent) =>
@@ -316,7 +336,7 @@ export function Bar(props: BarProps) {
           onBlur={onBlur}
         />
         {count && <span class="count">{count}</span>}
-        {optionButtons.map(([option, label, name, key]) => (
+        {shownOptions.map(([option, label, name, key]) => (
           <button
             key={option}
             class="option"
@@ -371,20 +391,30 @@ type SearchProps = {
   onOpen: (path: string, at?: At) => void;
   /** A new shell in the project, starting in this project-relative folder ("" for the project's). */
   onNewShell: (folder: string) => void;
+  /** The active modules changed for this language's server. */
+  onModulesChanged: (language: Kind) => void;
   /** The editor. */
   children: ComponentChildren;
 };
 
 /* Double Shift and Ctrl+Alt+F search Files, Ctrl+Shift+F In files, from anywhere in the window; Ctrl+F In file, from
    the editing pane. A selection fills the query. With no file open it searches Files, and Esc clears the query. */
-export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen, onNewShell, children }: SearchProps) {
+export function Search(props: SearchProps) {
+  const { cwd, active, path, goTo, view, error, statuses, onOpen, onNewShell, onModulesChanged, children } = props;
+  const modules = useWorkspaces(cwd, onModulesChanged);
+  const hasInactive = modules.workspaces.some(({ inactive }) => inactive.length > 0);
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState("");
   const [menuRow, setMenuRow] = useState<Selection>();
   const [modeIndex, setModeIndex] = useRemembered(`search-mode:${cwd}`, FILES, (index) =>
     modes[index] ? index : FILES,
   );
-  const [options, setOptions] = useState<Options>({ matchCase: false, wholeWord: false, regex: false });
+  const [options, setOptions] = useState<Options>({
+    matchCase: false,
+    wholeWord: false,
+    regex: false,
+    allModules: false,
+  });
   const [searching, setSearching] = useState(false);
   const [focused, setFocused] = useState(false);
   const [selected, setSelected] = useState<Selection>();
@@ -403,7 +433,8 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
   const inFile = shown && mode === modes[IN_FILE];
   const missing = missingPrograms(mode.tool, onPath);
   const ready = shown && query !== "" && onPath !== undefined && missing.length === 0 && !edited?.unsupported;
-  const run = useRun(cwd, mode.tool ?? filesTool, options, folder, ready && mode.tool ? query : undefined);
+  const toolQuery = ready && mode.tool ? query : undefined;
+  const run = useRun(cwd, mode.tool ?? filesTool, options, folder, modules.workspaces, toolQuery);
   const command = edited?.line ?? (run.pipeline && commandLine(run.pipeline));
   const relative = (absolute: string) => absolute.slice(cwd.length + 1).replaceAll("\\", "/");
   // The open file's text, so In file's matches follow an edit made under the bar (a reload from disk).
@@ -555,7 +586,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
   const editCommand = (line: string) => {
     editing.current = line;
     setEdited((before) => ({ line, unsupported: before?.unsupported ?? false }));
-    void read_search_command_line(mode.tool!.command, splitCommandLine(line), folder).then((values) => {
+    void read_search_command_line(cwd, mode.tool!.command, splitCommandLine(line), folder).then((values) => {
       if (editing.current !== line) return;
       setEdited({ line, unsupported: !values });
       if (!values) return;
@@ -605,7 +636,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
       if (selected.folder) toggle(selected.path);
       else openRow(selected);
     } else if (foldingFrom && foldingFrom === folderOpen && !query) toggle(selected!.path);
-    else if (option && mode.options.includes(option)) toggleOption(option);
+    else if (option && mode.options.includes(option) && (option !== "allModules" || hasInactive)) toggleOption(option);
     else return;
     event.preventDefault();
   };
@@ -621,6 +652,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
     onOpen: openRow,
     searched,
     toggleSearched,
+    modules,
     statuses,
     folderStatuses: useMemo(() => folderStatuses(statuses), [statuses]),
     openMenu,
@@ -656,7 +688,10 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
                 <LineRow key={`${result.line}:${result.column}`} result={result} depth={0} tree={tree} />
               ))
             ) : !query ? (
-              <Folder path="" depth={0} tree={tree} ignored={false} />
+              <>
+                <WorkspaceLines {...modules} />
+                <Folder path="" depth={0} tree={tree} ignored={false} />
+              </>
             ) : (
               <Matches folder={matchedTree(results)} path="" depth={0} tree={tree} />
             )}
@@ -691,6 +726,7 @@ export function Search({ cwd, active, path, goTo, view, error, statuses, onOpen,
           onPath={onPath}
           query={query}
           options={options}
+          hasInactive={hasInactive}
           folder={folder}
           count={
             inFile && query

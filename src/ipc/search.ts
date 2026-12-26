@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { call, type Event, type Started } from "./runner";
 
 /** The search bar's toggles; each tool takes the ones it can use. */
-export type Options = { matchCase: boolean; wholeWord: boolean; regex: boolean };
+export type Options = { matchCase: boolean; wholeWord: boolean; regex: boolean; allModules: boolean };
 
 /** `path`: the project-relative folder to search in; "" for the whole project. */
 export type Search = (
@@ -15,13 +15,24 @@ export type Search = (
 ) => Promise<Started>;
 
 export const searches = {
-  call_fd_fzf: (cwd, query, { matchCase }, path, onEvent) =>
-    call("call_fd_fzf", { query, matchCase, path: path || null })(cwd, onEvent),
+  call_fd_fzf: (cwd, query, { matchCase, allModules }, path, onEvent) =>
+    call("call_fd_fzf", { query, matchCase, allModules, path: path || null })(cwd, onEvent),
   call_rg: (cwd, query, options, path, onEvent) =>
     call("call_rg", { query, ...options, path: path || null })(cwd, onEvent),
-  call_ast_grep: (cwd, query, _, path, onEvent) => call("call_ast_grep", { query, path: path || null })(cwd, onEvent),
+  call_ast_grep: (cwd, query, { allModules }, path, onEvent) =>
+    call("call_ast_grep", { query, allModules, path: path || null })(cwd, onEvent),
 } satisfies Record<string, Search>;
 /** The query and options `command` takes to run `pipeline` in folder `path`, its flags in any order; null when it
     doesn't build it. */
-export const read_search_command_line = (command: keyof typeof searches, pipeline: string[][], path: string) =>
-  invoke<(Options & { query: string }) | null>("read_search_command_line", { command, pipeline, path: path || null });
+export const read_search_command_line = (
+  cwd: string,
+  command: keyof typeof searches,
+  pipeline: string[][],
+  path: string,
+) =>
+  invoke<(Options & { query: string }) | null>("read_search_command_line", {
+    cwd,
+    command,
+    pipeline,
+    path: path || null,
+  });

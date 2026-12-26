@@ -12,6 +12,7 @@ import type { Project } from "../ipc/projects";
 import type { Terminal } from "../ipc/runner";
 import { PanelTabs, TerminalList } from "../panel/panel";
 import { Settings } from "../panel/settings";
+import { type Modules, ModuleToggle, moduleToggles, WorkspaceLines } from "../search/modules";
 import { Bar, modes } from "../search/search";
 import { ShellIcon } from "../shell-icon";
 import { openXterm, ReconnectBar } from "../utility/terminal";
@@ -172,6 +173,13 @@ const sampleTerminals: Terminal[] = [
   { id: "t9", cwd: "C:/data/ferrite", shell: "C:/Program Files/Git/bin/bash.exe", window: null, started: 1 },
 ];
 
+const sampleModules: Modules = {
+  workspaces: [
+    { kind: "go", active: ["services/orders"], inactive: ["libs/money", "services/billing"], required: ["libs/money"] },
+    { kind: "python", active: ["tools/report"], inactive: [], required: [] },
+  ],
+  setActive: noop,
+};
 const sampleBars = [
   { mode: 0, query: "parse_expr", count: "2 / 5", open: false, unsupported: false },
   {
@@ -507,7 +515,8 @@ function Design() {
               mode={modes[mode]!}
               hasFile
               onPath={["fd", "fzf", "rg"]}
-              options={{ matchCase: false, wholeWord: index === 0, regex: false }}
+              options={{ matchCase: false, wholeWord: index === 0, regex: false, allModules: false }}
+              hasInactive
               onQuery={noop}
               onCommand={noop}
               onKeyDown={noop}
@@ -518,6 +527,26 @@ function Design() {
             />
           </div>
         ))}
+      </div>
+
+      <h3>Workspace modules</h3>
+      <p>
+        Above the file tree, a line for each workspace (go.work, uv); in it, a toggle at the end of each module's row,
+        dim when inactive. Inactive modules are left out of searches at once ("All modules" in the bar brings them back)
+        and of the language server once it restarts: the status line says so, with "Restart now".
+      </p>
+      <div style={{ width: "480px" }}>
+        <WorkspaceLines {...sampleModules} />
+        {sampleModules.workspaces.flatMap(({ active, inactive }) =>
+          [...active, ...inactive].map((folder) => (
+            <div key={folder} class="module-folder">
+              <span class="section-row">{folder}</span>
+              {moduleToggles(sampleModules, folder).map((toggle) => (
+                <ModuleToggle key={toggle.kind} folder={folder} {...toggle} />
+              ))}
+            </div>
+          )),
+        )}
       </div>
 
       <h3>Question</h3>

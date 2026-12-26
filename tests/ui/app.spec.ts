@@ -2028,6 +2028,78 @@ test("an ignored folder's toggle has the search look into it: it and what it hol
   await expect(searchBar(page)).toBeFocused();
 });
 
+test("a module's toggle leaves it out of the searches at once, and of its language server once the user restarts it", async ({
+  page,
+}) => {
+  const [orders, billing] = ["services/orders", "services/billing"] as const;
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [`${alpha}/${orders}/main.go`]: "package main\n", [`${alpha}/${billing}/main.go`]: "package main\n" },
+      workspaces: [{ kind: "go", active: [billing, orders], inactive: [], required: [] }],
+      languageServer: {},
+    },
+    { [`last-file:${alpha}`]: `${alpha}/${orders}/main.go` },
+  );
+  const status = page.locator(".panes:not([inert]) .status-line");
+  await expect(status.locator(".language-server")).toHaveText("go server: ready");
+  await page.keyboard.press("Control+Alt+f");
+  const line = page.getByRole("group", { name: "Go modules" });
+  await expect(line).toContainText("2/2 active");
+  const allModules = page.getByRole("button", { name: "Search the inactive modules too" });
+  await expect(allModules).toHaveCount(0);
+
+  const toggle = page.getByRole("button", { name: `Go module ${billing}` });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(line).toContainText("1/2 active");
+  await expect(searchBar(page)).toBeFocused();
+  await searchBar(page).fill("main");
+  await expect.poll(() => calls(page, "call_fd_fzf")).toMatchObject([{ query: "main", allModules: false }]);
+  await allModules.click();
+  await expect.poll(async () => (await calls(page, "call_fd_fzf")).at(-1)).toMatchObject({ allModules: true });
+  await searchBar(page).fill("");
+  await line.getByRole("button", { name: "Clear all" }).click();
+  await expect(line).toContainText("0/2 active");
+  await line.getByRole("button", { name: "Select all" }).click();
+  await expect(line).toContainText("2/2 active");
+  await toggle.click();
+  await expect
+    .poll(async () => (await calls(page, "set_active_modules")).map(({ modules }) => modules))
+    .toEqual([[orders], [], null, [orders]]);
+
+  await page.keyboard.press("Escape");
+  await expect(status).toContainText("active modules changed");
+  expect(await calls(page, "stop_language_server")).toEqual([]);
+  await status.getByRole("button", { name: "Restart now" }).click();
+  await expect.poll(async () => (await calls(page, "start_language_server")).length).toBe(2);
+  await expect(status).not.toContainText("active modules changed");
+});
+
+test("a row's menu adds it to the project's exclude lists and removes it", async ({ page }) => {
+  await launch(page, {
+    projects: [alpha],
+    files: { [file]: "one\n" },
+    excludes: [
+      { list: "gitignore", file: ".gitignore", excluded: false },
+      { list: "ruff", file: "pyproject.toml", excluded: true },
+    ],
+  });
+  const choose = async (name: string) => {
+    await searchRows(page).first().click({ button: "right" });
+    await page.getByRole("menuitem", { name }).click();
+  };
+  await choose("Add to .gitignore");
+  await choose("Remove from Ruff's excludes (pyproject.toml)");
+  await expect
+    .poll(() => calls(page, "set_excluded"))
+    .toEqual([
+      { root: alpha, path: "src", list: "gitignore", excluded: true },
+      { root: alpha, path: "src", list: "ruff", excluded: false },
+    ]);
+});
+
 test("an ignore rule change asks git again in the folders below it only", async ({ page }) => {
   const readme = `${alpha}/README.md`;
   const checkIgnore = "call_git_check_ignore";

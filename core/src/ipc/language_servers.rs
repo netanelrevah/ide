@@ -3,6 +3,7 @@ use super::commands::{Commands, Id};
 use crate::language_servers::{Event, Settings};
 use serde::Deserialize;
 use std::convert::Infallible;
+use std::path::Path;
 
 const SETTINGS_FILE: &str = "language-servers.json";
 
@@ -20,12 +21,26 @@ pub fn add(commands: Commands) -> Commands {
 struct Language {
     project: String,
     language: String,
+    checkout: Option<String>,
 }
 
-/// The project's settings for the language's server, the defaults filled in. The tray's settings page names the project
-/// (any it lists), so no window check; starting a server does check.
-fn language_server_settings(caller: Caller, Language { project, language }: Language) -> Result<Settings, String> {
-    Ok(Settings::load(&caller.app.data_file(SETTINGS_FILE), &project, &language)?.with_defaults(&language))
+/// The project's settings for the language's server, the defaults filled in; for a server of `checkout`, with its
+/// inactive modules left out. The tray's settings page names the project (any it lists), so no window check there.
+fn language_server_settings(
+    caller: Caller,
+    Language {
+        project,
+        language,
+        checkout,
+    }: Language,
+) -> Result<Settings, String> {
+    let file = caller.app.data_file(SETTINGS_FILE);
+    let mut settings = Settings::load(&file, &project, &language)?.with_defaults(&language);
+    if let Some(checkout) = checkout.filter(|_| language == "python") {
+        caller.check_project(&checkout)?;
+        settings.options = caller.app.modules.ty_options(Path::new(&checkout), settings.options)?;
+    }
+    Ok(settings)
 }
 
 #[derive(Deserialize)]
@@ -69,7 +84,14 @@ fn start_language_server(
 ) -> Result<u32, String> {
     caller.check_project(&cwd)?;
     caller.check_project(&checkout)?;
-    let settings = Settings::load(&caller.app.data_file(SETTINGS_FILE), &cwd, &language)?;
+    let mut settings = Settings::load(&caller.app.data_file(SETTINGS_FILE), &cwd, &language)?;
+    if language == "go"
+        && !settings.environment.contains_key("GOWORK")
+        && let Some(file) = caller.app.modules.go_work(Path::new(&checkout))?
+    {
+        let file = file.to_string_lossy().into_owned();
+        settings.environment.insert("GOWORK".into(), file);
+    }
     let events = caller.channel(events)?;
     caller
         .app

@@ -96,7 +96,9 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       the bar has focus. The line is editable: Rust reads it back (search.rs read_search_pipeline,
                       the builders run backwards) into the query and toggles, or refuses it and nothing runs; Ctrl+Enter
                       writes it into the shown shell. A tool whose programs aren't on PATH (ipc/runner.ts
-                      programs_on_path) shows its install command; Esc keeps the open file
+                      programs_on_path) shows its install command; Esc keeps the open file. modules.tsx: the
+                      workspaces' module toggles in the tree (ipc/modules.ts); a change searches again, and marks the
+                      running language server, which only the user restarts
 tests/ui/             Playwright UI tests; mock-tauri.ts answers `invoke` in the page
 Cargo.toml            The workspace: core, cli, desktop; Cargo.lock, deny.toml, rustfmt.toml beside it
 core/                 ide-core: the IDE's Rust without Tauri (a library); build.rs embeds dist/ for the webapp server
@@ -120,6 +122,9 @@ core/                 ide-core: the IDE's Rust without Tauri (a library); build.
   src/search.rs       The search's pipelines, built here and never from the webview: only these programs and
                       flags, the user's text always one option's value; Files runs fd once per project and
                       folder (`FileLists`, cleared by the watcher, a new watch and a window's focus) and fzf filters that list per keystroke
+  src/modules.rs      The active modules of a checkout's go.work and uv workspaces, kept in the app data folder's
+                      `modules/`, never in the project: what the searches leave out, gopls's `GOWORK`, ty's excludes
+  src/excludes.rs     The project's own exclude lists (.gitignore, .ignore, ty's, Ruff's), edited in place
   src/git.rs          Git's runs, one per operation the IDE uses, built here: paths after `--`, no optional locks
   src/herdr.rs        herdr-core's wire over an `hc connect` child: JSON-RPC calls and framed streams
   src/terminals.rs    The shells in herdr-core, labelled with their project, and which window shows each

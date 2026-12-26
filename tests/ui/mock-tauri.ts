@@ -6,11 +6,12 @@ import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { uriOf } from "../../src/editor/file-uri";
 import type { LanguageServerEvent, LanguageServerSettings } from "../../src/ipc/language-servers";
+import type { Exclude, Workspace } from "../../src/ipc/modules";
 import type { Note, NoteEdit } from "../../src/ipc/notes";
 import type { FileToOpen, Project } from "../../src/ipc/projects";
 import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
 
-/** `projects`: this window's tabs; `files`: path → text for read_file, and the folders list_dir sees; `recent`: the "+" list's projects;
+/** `projects`: this window's tabs; `workspaces`, `excludes`: every project's modules, every row's exclude lists; `files`: path → text for read_file, and the folders list_dir sees; `recent`: the "+" list's projects;
     `stdout` / `stderr`: a call's command and values, space-joined ("call_rg needle", "call_git_add src/a.ts") → its
     output lines (a call not listed prints nothing); `progress`: the same, `\r`-drawn lines sent first; a call with
     stderr exits 128, any other 0; `terminals`: a project → its live shells (project_terminals; an id alone runs in the project's folder), answered after the
@@ -32,6 +33,8 @@ export type Scenario = {
   };
   languageServerSettings?: Record<string, LanguageServerSettings>;
   projects: string[];
+  workspaces?: Workspace[];
+  excludes?: Exclude[];
   detected?: Project;
   files?: Record<string, string>;
   recent?: string[];
@@ -70,6 +73,8 @@ declare global {
 
 const {
   projects,
+  workspaces = [],
+  excludes = [],
   detected,
   files = {},
   recent = [],
@@ -170,6 +175,10 @@ mockIPC(
         "list_dir",
         "searched_folders",
         "set_searched",
+        "workspaces",
+        "set_active_modules",
+        "excludes",
+        "set_excluded",
       ].includes(cmd)
     )
       checkProject(args.root);
@@ -189,7 +198,7 @@ mockIPC(
       // The inverse of a call's pipeline above.
       case "read_search_command_line": {
         const [[program, query, ...flags] = [], ...more]: string[][] = args.pipeline;
-        const options = ["matchCase", "wholeWord", "regex"];
+        const options = ["matchCase", "wholeWord", "regex", "allModules"];
         if (more.length || program !== args.command || query === undefined || flags.some((f) => !options.includes(f)))
           return null;
         return { query, ...Object.fromEntries(options.map((option) => [option, flags.includes(option)])) };
@@ -282,6 +291,17 @@ mockIPC(
       }
       case "searched_folders":
         return [];
+      case "workspaces":
+        return structuredClone(workspaces);
+      case "set_active_modules": {
+        const workspace = workspaces.find(({ kind }) => kind === args.kind)!;
+        const all = [...workspace.active, ...workspace.inactive].sort();
+        workspace.active = all.filter((module) => !args.modules || args.modules.includes(module));
+        workspace.inactive = all.filter((module) => !workspace.active.includes(module));
+        return;
+      }
+      case "excludes":
+        return excludes;
       case "list_dir": {
         const prefix = args.path ? `${args.root}/${args.path}/` : `${args.root}/`;
         const entries = new Map(
