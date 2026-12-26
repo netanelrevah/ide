@@ -3,15 +3,16 @@
 // no shell reads it; the bar's options come as booleans. Dot folders are searched (`.git` isn't); a git-ignored one only
 // once `files::set_searched` lists it.
 
+use crate::modules::Inactive;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// What `fd` listed, kept per project and searched folder until the watcher reports a change: a keystroke in Files
-/// filters this list (fzf's stdin) instead of walking the tree again.
+/// What `fd` listed, kept per project and its arguments until the watcher reports a change: a keystroke in Files filters
+/// this list (fzf's stdin) instead of walking the tree again.
 #[derive(Default)]
 pub struct FileLists(Mutex<HashMap<ListKey, Slot>>);
 
-type ListKey = (String, Option<String>);
+type ListKey = (String, Vec<String>);
 type Slot = Arc<Mutex<Option<Arc<Vec<u8>>>>>;
 
 impl FileLists {
@@ -21,10 +22,10 @@ impl FileLists {
     pub fn get_or_list(
         &self,
         cwd: &str,
-        path: Option<&str>,
+        fd: &[String],
         list: impl FnOnce() -> std::io::Result<Vec<u8>>,
     ) -> std::io::Result<Arc<Vec<u8>>> {
-        let key: ListKey = (cwd.to_string(), path.map(String::from));
+        let key: ListKey = (cwd.to_string(), fd.to_vec());
         let slot = self.0.lock().unwrap().entry(key).or_default().clone();
         let mut kept = slot.lock().unwrap();
         if let Some(files) = &*kept {
@@ -54,7 +55,13 @@ pub fn fd_program(on_path: impl Fn(&str) -> bool) -> &'static str {
     }
 }
 
-pub fn build_fd_fzf_pipeline(fd: &str, query: &str, match_case: bool, path: Option<&str>) -> Vec<Vec<String>> {
+pub fn build_fd_fzf_pipeline(
+    fd: &str,
+    query: &str,
+    match_case: bool,
+    path: Option<&str>,
+    inactive: Option<&Inactive>,
+) -> Vec<Vec<String>> {
     // Not `--ignore-case`: Ubuntu 22.04's fzf (0.29) has the short names only.
     let case = if match_case { "+i" } else { "-i" };
     let mut fd = arguments(&[
@@ -66,6 +73,7 @@ pub fn build_fd_fzf_pipeline(fd: &str, query: &str, match_case: bool, path: Opti
         "--path-separator",
         "/",
     ]);
+    fd.extend(ignore_file_argument(inactive));
     fd.extend(path.map(|path| format!("--search-path={path}")));
     vec![fd, arguments(&["fzf", case, &format!("--filter={query}")])]
 }
@@ -76,6 +84,7 @@ pub fn build_rg_pipeline(
     whole_word: bool,
     regex: bool,
     path: Option<&str>,
+    inactive: Option<&Inactive>,
 ) -> Vec<Vec<String>> {
     let mut argv = arguments(&["rg", "--json", "--hidden", "--glob=!.git", "--path-separator", "/"]);
     argv.push(
@@ -93,14 +102,24 @@ pub fn build_rg_pipeline(
         argv.push("--fixed-strings".into());
     }
     argv.push(format!("--regexp={pattern}"));
+    argv.extend(ignore_file_argument(inactive));
     argv.extend(path_arguments(path));
     vec![argv]
 }
 
-pub fn build_ast_grep_pipeline(pattern: &str, path: Option<&str>) -> Vec<Vec<String>> {
+/// ast-grep takes no ignore file, so each inactive module is an argument.
+pub fn build_ast_grep_pipeline(pattern: &str, path: Option<&str>, inactive: Option<&Inactive>) -> Vec<Vec<String>> {
     let mut argv = arguments(&["ast-grep", "run", &format!("--pattern={pattern}"), "--json=stream"]);
+    let patterns = inactive.into_iter().flat_map(|inactive| &inactive.patterns);
+    argv.extend(patterns.map(|pattern| format!("{INACTIVE_GLOB}{pattern}")));
     argv.extend(path_arguments(path));
     vec![argv]
+}
+
+const INACTIVE_GLOB: &str = "--globs=!";
+
+fn ignore_file_argument(inactive: Option<&Inactive>) -> Option<String> {
+    inactive.map(|inactive| format!("--ignore-file={}", inactive.file.display()))
 }
 
 fn path_arguments(path: Option<&str>) -> impl Iterator<Item = String> {
@@ -116,30 +135,38 @@ pub struct SearchValues {
     pub match_case: bool,
     pub whole_word: bool,
     pub regex: bool,
+    pub all_modules: bool,
 }
 
-pub type Build = fn(&SearchValues) -> Vec<Vec<String>>;
+pub type Build = fn(&SearchValues, Option<&Inactive>) -> Vec<Vec<String>>;
 
 /// The values `build` builds `pipeline` from, its flags in any order: the bar's editable command line runs only a line
 /// it could have shown. Tries each `=` value as the query with every option, so the builders stay the one place that
 /// knows the flags.
-pub fn read_search_pipeline(build: Build, pipeline: &[Vec<String>], path: Option<&str>) -> Option<SearchValues> {
+pub fn read_search_pipeline(
+    build: Build,
+    pipeline: &[Vec<String>],
+    path: Option<&str>,
+    inactive: Option<&Inactive>,
+) -> Option<SearchValues> {
     let wanted = sort_flags(pipeline);
     let queries = pipeline
         .iter()
         .flatten()
+        .filter(|argument| !argument.starts_with(INACTIVE_GLOB))
         .filter_map(|argument| argument.split_once('='));
     queries
         .flat_map(|(_, query)| {
-            (0..8).map(move |bits| SearchValues {
+            (0..if inactive.is_some() { 16 } else { 8 }).map(move |bits| SearchValues {
                 path: path.map(String::from),
                 query: query.into(),
                 match_case: bits & 1 != 0,
                 whole_word: bits & 2 != 0,
                 regex: bits & 4 != 0,
+                all_modules: bits & 8 != 0,
             })
         })
-        .find(|values| sort_flags(&build(values)) == wanted)
+        .find(|values| sort_flags(&build(values, inactive.filter(|_| !values.all_modules))) == wanted)
 }
 
 fn sort_flags(pipeline: &[Vec<String>]) -> Vec<Vec<String>> {

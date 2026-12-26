@@ -12,6 +12,7 @@ import { call_git_check_ignore } from "../ipc/git";
 import { onFilesChanged, onIgnoreChanged } from "../ipc/watcher";
 import { techOfFile, TechIcon } from "../shell-icon";
 import { useLastCommits } from "./last-commits";
+import { countInside, type Modules, ModuleToggle, moduleToggles } from "./modules";
 
 /** A file, or a line in it: `line` and `column` from 1, `marks` the matched ranges of `text`. */
 export type Result = { path: string; line?: number; column?: number; text?: string; marks?: [number, number][] };
@@ -57,6 +58,7 @@ export type Tree = {
   /** The git-ignored folders searched anyway (files.rs `searched`); `toggleSearched` adds or drops one. */
   searched: string[];
   toggleSearched: (folder: string) => void;
+  modules: Modules;
   /** Each changed path's git status letter (git.ts `statusByPath`). */
   statuses: Map<string, string>;
   /** Each folder holding a change's status letter (git.ts `folderStatuses`). */
@@ -133,10 +135,16 @@ type PathRowProps = Omit<RowProps, "row" | "children" | "status"> & {
 function PathRow({ path, folder, modified, commit, ...props }: PathRowProps) {
   const name = path.split("/").at(-1)!;
   const status = statusOf(props.tree, path, folder);
+  const moduleCount = folder && !props.expanded && countInside(props.tree.modules, path);
   return (
     <Row row={{ key: path, path, folder }} status={status} {...props}>
       {folder ? folderIcon : <FileTypeIcon name={name} />}
       <span class="name">{name}</span>
+      {moduleCount && (
+        <span class="module-count" title="Active modules inside">
+          {moduleCount}
+        </span>
+      )}
       {status && !folder ? <Details modified={modified} /> : <Details commit={commit} />}
     </Row>
   );
@@ -226,6 +234,7 @@ export function Folder({ path, depth, tree, ignored }: { path: string; depth: nu
             tree={tree}
           />
         );
+        const toggles = folder ? moduleToggles(tree.modules, child) : [];
         return (
           <Fragment key={name}>
             {folder && ownIgnored ? (
@@ -242,6 +251,13 @@ export function Folder({ path, depth, tree, ignored }: { path: string; depth: nu
                 >
                   {tree.searched.includes(child) ? searchedIcon : notSearchedIcon}
                 </button>
+              </div>
+            ) : toggles.length > 0 ? (
+              <div class="module-folder">
+                {row}
+                {toggles.map((toggle) => (
+                  <ModuleToggle key={toggle.kind} folder={child} {...toggle} />
+                ))}
               </div>
             ) : (
               row

@@ -7,6 +7,7 @@ mod files;
 mod git;
 mod language_servers;
 mod mcp;
+mod modules;
 mod notes;
 mod projects;
 mod runner;
@@ -26,6 +27,7 @@ pub fn commands() -> Commands {
         projects::add,
         runner::add,
         search::add,
+        modules::add,
         git::add,
         watcher::add,
         language_servers::add,

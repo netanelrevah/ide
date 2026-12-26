@@ -2,18 +2,20 @@
 use super::caller::Caller;
 use super::commands::Commands;
 use super::runner::{Run, Started};
+use crate::modules::Inactive;
 use crate::runner::{on_path, read_output};
 use crate::search::{
     Build, SearchValues, build_ast_grep_pipeline, build_fd_fzf_pipeline, build_rg_pipeline, fd_program,
     read_search_pipeline,
 };
 use serde::Deserialize;
-use std::convert::Infallible;
+use std::path::Path;
 
 pub fn add(commands: Commands) -> Commands {
     commands
         .add("call_fd_fzf", call_fd_fzf)
         .add("call_rg", |caller, run: Run<Text>| {
+            let inactive = read_inactive(&caller, &run.cwd, run.arguments.all_modules)?;
             run.start(caller, |_, text| {
                 build_rg_pipeline(
                     &text.query,
@@ -21,15 +23,26 @@ pub fn add(commands: Commands) -> Commands {
                     text.whole_word,
                     text.regex,
                     text.path.as_deref(),
+                    inactive.as_ref(),
                 )
             })
         })
         .add("call_ast_grep", |caller, run: Run<Pattern>| {
-            run.start(caller, |_, Pattern { query, path }| {
-                build_ast_grep_pipeline(&query, path.as_deref())
+            let inactive = read_inactive(&caller, &run.cwd, run.arguments.all_modules)?;
+            run.start(caller, |_, Pattern { query, path, .. }| {
+                build_ast_grep_pipeline(&query, path.as_deref(), inactive.as_ref())
             })
         })
         .add("read_search_command_line", read_search_command_line)
+}
+
+/// What the search leaves out, `cwd` checked first: reading it writes a file for the tools.
+fn read_inactive(caller: &Caller, cwd: &str, all_modules: bool) -> Result<Option<Inactive>, String> {
+    caller.check_project(cwd)?;
+    if all_modules {
+        return Ok(None);
+    }
+    caller.app.modules.inactive(Path::new(cwd))
 }
 
 #[derive(Deserialize)]
@@ -37,6 +50,7 @@ pub fn add(commands: Commands) -> Commands {
 struct FileName {
     query: String,
     match_case: bool,
+    all_modules: bool,
     path: Option<String>,
 }
 
@@ -45,12 +59,19 @@ struct FileName {
 /// what its command line edits and writes into the shell.
 fn call_fd_fzf(caller: Caller, run: Run<FileName>) -> Result<Started, String> {
     let name = &run.arguments;
-    let pipeline = build_fd_fzf_pipeline(fd_program(on_path), &name.query, name.match_case, name.path.as_deref());
+    let inactive = read_inactive(&caller, &run.cwd, name.all_modules)?;
+    let pipeline = build_fd_fzf_pipeline(
+        fd_program(on_path),
+        &name.query,
+        name.match_case,
+        name.path.as_deref(),
+        inactive.as_ref(),
+    );
     let app = caller.app.clone();
-    let mut started = run.start_with_input(caller, |cwd, FileName { path, .. }| {
+    let mut started = run.start_with_input(caller, |cwd, _| {
         let files = app
             .file_lists
-            .get_or_list(cwd, path.as_deref(), || read_output(&pipeline[0], cwd))
+            .get_or_list(cwd, &pipeline[0], || read_output(&pipeline[0], cwd))
             .map_err(|e| format!("{:?}: {e}", pipeline[0]))?;
         Ok((pipeline[1..].to_vec(), Some(files.to_vec())))
     })?;
@@ -65,17 +86,21 @@ struct Text {
     match_case: bool,
     whole_word: bool,
     regex: bool,
+    all_modules: bool,
     path: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Pattern {
     query: String,
+    all_modules: bool,
     path: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct CommandLine {
+    cwd: String,
     command: String,
     pipeline: Vec<Vec<String>>,
     path: Option<String>,
@@ -84,20 +109,38 @@ struct CommandLine {
 /// The values `command` (one of the above) takes to run the edited command line's `pipeline` in folder `path`; none
 /// when it doesn't build it. It runs nothing.
 fn read_search_command_line(
-    _: Caller,
+    caller: Caller,
     CommandLine {
+        cwd,
         command,
         pipeline,
         path,
     }: CommandLine,
-) -> Result<Option<SearchValues>, Infallible> {
+) -> Result<Option<SearchValues>, String> {
+    let inactive = read_inactive(&caller, &cwd, false)?;
     let build: Build = match command.as_str() {
-        "call_fd_fzf" => |v| build_fd_fzf_pipeline(fd_program(on_path), &v.query, v.match_case, v.path.as_deref()),
-        "call_rg" => |v| build_rg_pipeline(&v.query, v.match_case, v.whole_word, v.regex, v.path.as_deref()),
-        "call_ast_grep" => |v| build_ast_grep_pipeline(&v.query, v.path.as_deref()),
+        "call_fd_fzf" => |v, inactive| {
+            build_fd_fzf_pipeline(fd_program(on_path), &v.query, v.match_case, v.path.as_deref(), inactive)
+        },
+        "call_rg" => |v, inactive| {
+            build_rg_pipeline(
+                &v.query,
+                v.match_case,
+                v.whole_word,
+                v.regex,
+                v.path.as_deref(),
+                inactive,
+            )
+        },
+        "call_ast_grep" => |v, inactive| build_ast_grep_pipeline(&v.query, v.path.as_deref(), inactive),
         _ => return Ok(None),
     };
-    Ok(read_search_pipeline(build, &pipeline, path.as_deref()))
+    Ok(read_search_pipeline(
+        build,
+        &pipeline,
+        path.as_deref(),
+        inactive.as_ref(),
+    ))
 }
 
 #[cfg(test)]
@@ -108,7 +151,7 @@ mod tests {
     fn parses_a_runs_folder_channel_and_its_tools_own_arguments() {
         let run: Run<Text> = serde_json::from_value(serde_json::json!({
             "cwd": "C:/project", "events": "__CHANNEL__:3",
-            "query": "fn", "matchCase": true, "wholeWord": false, "regex": false, "path": null,
+            "query": "fn", "matchCase": true, "wholeWord": false, "regex": false, "allModules": false, "path": null,
         }))
         .unwrap();
         assert_eq!(run.cwd, "C:/project");

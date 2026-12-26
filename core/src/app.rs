@@ -4,6 +4,7 @@ use crate::file_to_open::FileToOpen;
 use crate::ipc::{Channel, ChannelId};
 use crate::language_servers::LanguageServers;
 use crate::mcp_server::{Relay, Token};
+use crate::modules::Modules;
 use crate::notes::Notes;
 use crate::runner::Runs;
 use crate::search::FileLists;
@@ -45,6 +46,7 @@ pub struct App {
     pub files_to_open: Mutex<HashMap<String, FileToOpen>>,
     pub runs: Runs,
     pub file_lists: FileLists,
+    pub modules: Modules,
     pub language_servers: LanguageServers,
     pub terminals: Arc<Terminals>,
     pub watchers: Watchers,
@@ -97,6 +99,7 @@ impl App {
             files_to_open: Mutex::default(),
             runs: Runs::default(),
             file_lists: FileLists::default(),
+            modules: Modules::new(data_folder.join("modules")),
             language_servers: LanguageServers::default(),
             terminals: Arc::default(),
             watchers: Watchers::default(),

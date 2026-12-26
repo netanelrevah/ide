@@ -10,8 +10,9 @@ export type LanguageServerSettings = {
   environment: Record<string, string>;
   options: unknown;
 };
-export const language_server_settings = (project: string, language: string) =>
-  invoke<LanguageServerSettings>("language_server_settings", { project, language });
+/** With `checkout`, its server's: `options` also leave its inactive modules out. */
+export const language_server_settings = (project: string, language: string, checkout?: string) =>
+  invoke<LanguageServerSettings>("language_server_settings", { project, language, checkout });
 export const set_language_server_settings = (project: string, language: string, settings: LanguageServerSettings) =>
   invoke<void>("set_language_server_settings", { project, language, settings });
 export const start_language_server = (
