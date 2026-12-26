@@ -381,14 +381,11 @@ async function growTerminal(page: Page) {
   return { top, before };
 }
 
-test.describe("on Windows", () => {
-  test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
-  test("more rows add blank ones under the screen, as ConPTY does: no line comes back from scrollback", async ({
-    page,
-  }) => {
-    const { top, before } = await growTerminal(page);
-    await expect(top).toHaveText(before);
-  });
+test("on Windows more rows add blank ones under the screen, as ConPTY does: no line comes back from scrollback", async ({
+  page,
+}) => {
+  const { top, before } = await growTerminal(page);
+  await expect(top).toHaveText(before);
 });
 
 test.describe("on Linux", () => {

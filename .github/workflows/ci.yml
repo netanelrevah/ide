@@ -61,15 +61,24 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+        run: sudo apt-get update && sudo apt-get install --yes libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev fd-find fzf
+      - if: runner.os == 'macOS'
+        run: brew install fd fzf
+      - if: runner.os == 'Windows'
+        run: choco install fd fzf --yes --no-progress
       # The herdr and terminals tests run shells in a real core; the installer checks the download's sha256.
       - if: runner.os != 'Windows'
         run: curl --fail --silent --show-error --location https://releases.herdr.dev/core/install.sh | sh
       - if: runner.os == 'Windows'
         shell: pwsh
         run: Invoke-RestMethod https://releases.herdr.dev/core/install.ps1 | Invoke-Expression
-      # generate_context! needs frontendDist to exist; the UI itself isn't built here.
-      - run: mkdir dist
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      # The Rust half embeds the built page (core/build.rs, generate_context!).
+      - run: npm run build
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- --deny warnings
       - run: cargo test --locked --workspace
@@ -77,11 +86,6 @@ jobs:
       - run: |
           cargo tree --locked --package ide-cli --edges normal --target all --prefix none > ide-cli-tree.txt
           ! grep --extended-regexp '^(tauri|gtk|webkit2gtk)' ide-cli-tree.txt
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-      - run: npm ci
       # tests/server: `ide server run` in the runner's own Edge.
       - run: npm run test:server
       - if: failure()
@@ -98,7 +102,7 @@ jobs:
     steps:
       - run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install --yes curl build-essential pkg-config git ca-certificates gnupg
+          DEBIAN_FRONTEND=noninteractive apt-get install --yes curl build-essential pkg-config git ca-certificates gnupg fd-find fzf
           curl --fail --silent --show-error https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /usr/share/keyrings/microsoft.gpg
           echo "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/edge stable main" > /etc/apt/sources.list.d/edge.list
           apt-get update
