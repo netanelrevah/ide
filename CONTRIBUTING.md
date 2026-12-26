@@ -102,6 +102,7 @@ Cargo.toml            The workspace: core, cli, desktop; Cargo.lock, deny.toml, 
 core/                 ide-core: the IDE's Rust without Tauri (a library); build.rs embeds dist/ for the webapp server
   src/app.rs          App: the states every command reads, over `Pages` (native windows or browser tabs)
   src/cli.rs          The `ide` command tree (clap): `desktop`, `server`, `self`, `config`, `ide <path>`
+  src/linux_install.rs  The Linux install's launcher entry and `ide self uninstall`
   src/windows.rs      Which projects each window shows, recent projects, `open` (`ide <path>`)
   src/webapp_server.rs  `ide server run`: the page and `Commands` over a socket to browser tabs
   src/ipc/            Webview commands, one file per module; mod.rs registers them in `Commands`
@@ -199,6 +200,19 @@ usual times or the tray's "Check for updates", and takes the newer: both carry t
 local build and a canary wins. An IDE older than the folder setting needs the first one installed by hand: the
 folder's `ide-setup.exe`.
 
+### Linux
+
+`scripts/pack-linux.sh` packs `target/release/bundle/linux/ide-<version>-linux-<arch>.tar.gz` after `npm run build`:
+`bin/ide` (command and server, glibc only), `libexec/ide` (the desktop app, needs WebKitGTK), the launcher entry and its
+icon. It builds against the running system's glibc, so pack on the oldest one supported (Ubuntu 22.04).
+`site/install.sh` unpacks it into `~/.local/ide.app` and links `~/.local/bin/ide`; `IDE_TARBALL=<file>` takes a local
+one, `IDE_LANE` a lane. `ide desktop install-launcher` adds the launcher entry, `ide self uninstall` removes all of it
+and asks about the app data.
+
+`release.yml`'s `linux` job packs it on Ubuntu 22.04 (x86_64 and aarch64) and signs it with the updater's key; `lanes`
+uploads both and adds them to latest.json as `linux-<arch>`, by the URL `install.sh` finds them with. `site.yml` publishes
+`install.sh`. The Linux app doesn't update itself: run `install.sh` again.
+
 ## Config
 
 The user config is `~/.config/ide/config.toml` on every OS (`$XDG_CONFIG_HOME` wins), like git's
@@ -268,5 +282,5 @@ commits; Dependabot (`.github/dependabot.yml`) bumps them and the packages, 14 d
 
 ## Releasing
 
-Bump `version` in `package.json`, push, then tag `v<version>` and push the tag: `release.yml` builds the Windows
-installer and the macOS app/dmg (unsigned) into a draft GitHub Release; check it and publish it by hand.
+Bump `version` in `package.json`, push, then tag `v<version>` and push the tag: `release.yml` publishes the
+Windows installer, the macOS app/dmg (not notarized) and the Linux tarballs as a GitHub Release.

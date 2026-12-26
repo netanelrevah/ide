@@ -98,12 +98,17 @@ impl Cli {
         match self.command {
             None | Some(Command::Desktop(Desktop::Run | Desktop::OpenProject { .. })) => run_desktop(),
             Some(Command::Server(Server::Run { listen, port, data })) => {
-                if let Err(e) = webapp_server::run(listen, port, data) {
-                    eprintln!("ide server run: {e}");
-                    std::process::exit(1)
-                }
+                exit_on_error("server run", webapp_server::run(listen, port, data))
             }
             Some(Command::Itself(Itself::Version)) => println!("ide {}", crate::VERSION),
+            #[cfg(target_os = "linux")]
+            Some(Command::Desktop(Desktop::InstallLauncher)) => {
+                exit_on_error("desktop install-launcher", crate::linux_install::install_launcher())
+            }
+            #[cfg(target_os = "linux")]
+            Some(Command::Itself(Itself::Uninstall)) => {
+                exit_on_error("self uninstall", crate::linux_install::uninstall())
+            }
             Some(_) => not_implemented_yet(),
         }
     }
@@ -114,6 +119,13 @@ impl Cli {
             Some(Command::Desktop(Desktop::OpenProject { path })) => Some(path),
             _ => self.path.as_deref(),
         }
+    }
+}
+
+fn exit_on_error<E: std::fmt::Display>(command: &str, result: Result<(), E>) {
+    if let Err(e) = result {
+        eprintln!("ide {command}: {e}");
+        std::process::exit(1)
     }
 }
 

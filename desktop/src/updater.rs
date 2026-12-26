@@ -45,6 +45,9 @@ pub async fn check(app: &AppHandle) {
 /// The lane's update, or `[updates] folder`'s (`npm run local-release`) when newer: its latest.json names the bundle by
 /// a file URL.
 pub async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    if cfg!(target_os = "linux") {
+        return Err("On Linux, run install.sh again to update".into());
+    }
     let handle = app.clone();
     let updater = app
         .updater_builder()

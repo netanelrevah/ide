@@ -9,6 +9,8 @@ pub mod git_config;
 pub mod herdr;
 pub mod ipc;
 pub mod language_servers;
+#[cfg(target_os = "linux")]
+mod linux_install;
 pub mod mcp_server;
 pub mod notes;
 pub mod project;
