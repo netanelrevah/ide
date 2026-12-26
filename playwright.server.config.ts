@@ -9,8 +9,12 @@ import { join } from "node:path";
 const port = Number(process.env.SERVER_TEST_PORT ?? 47320);
 const url = `http://127.0.0.1:${port}`;
 const data = join(tmpdir(), `ide-server-test-${port}`);
-mkdirSync(data, { recursive: true });
+const userConfig = join(data, "config");
+mkdirSync(join(userConfig, "herdr-core"), { recursive: true });
 writeFileSync(join(data, "webapp-token"), "test");
+// As wide as the IDE's terminals: herdr-core's own 200 columns for an unwatched shell make bash's redraw of a wrapped
+// prompt erase the line above it on a reload.
+writeFileSync(join(userConfig, "herdr-core", "config.toml"), 'headless = "80x120"\n');
 
 export default defineConfig({
   testDir: "tests/server",
@@ -19,7 +23,7 @@ export default defineConfig({
     command: `npm run build && npm run server -- --port ${port} --data "${data}"`,
     url: `${url}/?token=test`,
     // Its own target directory too: a running dev build locks target/debug/ide.exe.
-    env: { HC_SESSION: `ide-test-${port}`, CARGO_TARGET_DIR: "target/server-test" },
+    env: { HC_SESSION: `ide-test-${port}`, XDG_CONFIG_HOME: userConfig, CARGO_TARGET_DIR: "target/server-test" },
     reuseExistingServer: true,
     timeout: 600_000,
   },
