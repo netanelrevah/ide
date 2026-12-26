@@ -15,8 +15,9 @@ pub struct Cli {
     command: Option<Command>,
     /// A project folder to open, as `ide desktop open-project <path>`.
     path: Option<PathBuf>,
-    /// An update's relaunch, the windows open before coming back. Global: an installer appends it to any arguments.
-    #[arg(long, global = true, hide = true)]
+    /// An update's relaunch, the windows open before coming back. Global: an installer appends it to any arguments,
+    /// an earlier update's own `--restore-session` too.
+    #[arg(long, global = true, hide = true, overrides_with = "restore_session")]
     pub restore_session: bool,
 }
 
