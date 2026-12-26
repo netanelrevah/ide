@@ -23,9 +23,7 @@ import { useBinding } from "../keymap";
 import { pathOf, uriOf } from "./file-uri";
 
 export type ServerState =
-  | { kind: "starting" | "ready" | "off" }
-  | { kind: "exited"; code: number | null }
-  | { kind: "failed"; error: string };
+  { kind: "starting" | "ready" | "off" } | { kind: "exited"; code: number | null } | { kind: "failed"; error: string };
 
 type OnOpen = (path: string, at?: { line: number; column: number }) => void;
 type Location = { uri: string; range: { start: { line: number; character: number } } };
