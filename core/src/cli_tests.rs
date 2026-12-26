@@ -46,6 +46,11 @@ fn restore_session_is_taken_after_anything() {
 }
 
 #[test]
+fn a_second_updates_relaunch_repeats_restore_session() {
+    assert!(parse(&["--restore-session", "--restore-session"]).restore_session);
+}
+
+#[test]
 fn server_run_listens_on_localhost_unless_told() {
     let Some(Command::Server(Server::Run { listen, port, data })) = parse(&["server", "run"]).command else {
         panic!("server run")
