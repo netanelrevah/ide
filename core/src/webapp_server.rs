@@ -297,8 +297,8 @@ fn projects_of(query: &str) -> Vec<String> {
 }
 
 /// A tab, while its socket is open: a window labelled `web-<n>` holding `projects`, or a panel labelled `panel-<n>`,
-/// which its first frame `{"label"}` tells it. Calls run in the order they come, as Tauri's handler runs them, so an inline
-/// command still runs before the next.
+/// which its first frame `{"label", "os"}` tells it, with this machine's OS. Calls run in the order they come, as
+/// Tauri's handler runs them, so an inline command still runs before the next.
 // ponytail: a project in two tabs (a reload's new socket before the old one's close) is held by both until then.
 async fn talk<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     socket: WebSocketStream<S>,
@@ -323,7 +323,9 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .lock()
         .expect("sockets lock")
         .insert(label.clone(), sending.clone());
-    let _ = sending.send(Message::text(json!({"label": label}).to_string()));
+    let _ = sending.send(Message::text(
+        json!({"label": label, "os": std::env::consts::OS}).to_string(),
+    ));
     let writer = tokio::spawn(async move {
         while let Some(message) = outgoing.recv().await {
             if sink.send(message).await.is_err() {

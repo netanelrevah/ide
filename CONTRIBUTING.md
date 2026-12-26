@@ -18,6 +18,8 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
   through `webapp_server::notify`, never `emit` / `emit_to`, so tabs hear them too; in the tab, `src/web-tauri.ts`
   answers `invoke` and `listen` over the socket. A panel is `main` or a tab's `panel-<n>` (`windows::is_panel`); a tab
   can't build a window, so a new one is `open-page` to the asking tab, which opens `/project?project=…`.
+- What depends on the machine the projects are on (paths, install hints, the pty) reads `web-tauri.ts`'s `hostOs`, the
+  server's in a tab; only the keys (`keymap.tsx`'s `mac`) go by the browser's.
 - They're called only through typed wrappers in `src/ipc/<module>.ts` (the only `invoke` callers). Command names are
   snake_case and identical on both sides, wrappers included.
 - Grant webview permissions in `desktop/capabilities/`: least privilege, only what a feature needs.

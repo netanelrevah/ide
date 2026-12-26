@@ -80,6 +80,21 @@ test("a file written beside the IDE shows in git's list, no reload", async ({ pa
   }).toPass();
 });
 
+test.describe("in another OS's browser", () => {
+  const other = process.platform === "win32" ? "X11; Linux x86_64" : "Windows NT 10.0; Win64; x64";
+  test.use({ userAgent: `Mozilla/5.0 (${other})`, permissions: ["clipboard-read", "clipboard-write"] });
+  test("a file's absolute path is the server's, and its menu opens nothing on the server's desktop", async ({
+    page,
+  }) => {
+    const project = await openProject(page, (project) => writeFileSync(join(project, "notes.txt"), "a line\n"));
+    await page.locator(".search-tree .section-row", { hasText: "notes.txt" }).click({ button: "right" });
+    const items = page.getByRole("menu", { name: "Row actions" }).getByRole("menuitem");
+    await expect(items.filter({ hasText: /Show in|Open with|Quick Look/ })).toHaveCount(0);
+    await items.filter({ hasText: "Copy absolute path" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(join(project, "notes.txt"));
+  });
+});
+
 test("a slow watch doesn't hold the tab's other calls", async ({ page }) => {
   test.skip(process.platform !== "linux", "only inotify watches a tree folder by folder");
   const watching = new Promise<void>((resolve) =>

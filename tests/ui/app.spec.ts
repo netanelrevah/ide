@@ -365,23 +365,60 @@ test("an emoji takes two cells, as programs count it: a redraw after one lands i
   await expect(page.locator(".panes:not([inert]) .xterm-rows > div").first()).toHaveText(/^🤖 Opus 5\.6\s*$/);
 });
 
+/* A shell scrolled past its screen, its window then made taller: its top row, and that row's text before. */
+async function growTerminal(page: Page) {
+  await page.setViewportSize({ width: 1600, height: 700 });
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  await page.evaluate(() =>
+    window.printTerminal("t7", Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\r\n")),
+  );
+  const rows = page.locator(".panes:not([inert]) .xterm-rows > div");
+  await expect(rows.filter({ hasText: "line 99" })).toBeVisible();
+  const top = rows.first();
+  const [before, count] = [(await top.textContent())!, await rows.count()];
+  await page.setViewportSize({ width: 1600, height: 1100 });
+  await expect.poll(() => rows.count()).toBeGreaterThan(count);
+  return { top, before };
+}
+
 test.describe("on Windows", () => {
   test.use({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
   test("more rows add blank ones under the screen, as ConPTY does: no line comes back from scrollback", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 1600, height: 700 });
-    await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
-    await page.evaluate(() =>
-      window.printTerminal("t7", Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\r\n")),
-    );
-    await expect(page.locator(".panes:not([inert]) .xterm-rows")).toContainText("line 99");
-    const top = page.locator(".panes:not([inert]) .xterm-rows > div").first();
-    const before = await top.textContent();
-    const rows = await page.locator(".panes:not([inert]) .xterm-rows > div").count();
-    await page.setViewportSize({ width: 1600, height: 1100 });
-    await expect.poll(() => page.locator(".panes:not([inert]) .xterm-rows > div").count()).toBeGreaterThan(rows);
-    await expect(top).toHaveText(before!);
+    const { top, before } = await growTerminal(page);
+    await expect(top).toHaveText(before);
+  });
+});
+
+test.describe("on Linux", () => {
+  test.use({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)" });
+  test("more rows bring lines back from scrollback", async ({ page }) => {
+    const { top, before } = await growTerminal(page);
+    await expect(top).not.toHaveText(before);
+  });
+  test("Files hints apt's packages for the programs not on PATH", async ({ page }) => {
+    await launch(page, { projects: [alpha], notOnPath: ["fd", "fzf"] });
+    await expect(page.locator(".search-pane .install code")).toHaveText([
+      "sudo apt install fd-find",
+      "sudo apt install fzf",
+    ]);
+  });
+  test("a row's absolute path keeps its slashes, and nothing opens on the desktop", async ({ page }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await launch(page, { projects: ["/work/alpha"], files: { "/work/alpha/README.md": "# alpha\n" } });
+    await searchRows(page).filter({ hasText: "README.md" }).click({ button: "right" });
+    const items = page.getByRole("menu", { name: "Row actions" }).getByRole("menuitem");
+    await expect(items).toHaveText([
+      "Copy name",
+      "Copy path",
+      "Copy absolute path",
+      "Open terminal here",
+      "File history",
+      "Delete…",
+    ]);
+    await items.filter({ hasText: "Copy absolute path" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("/work/alpha/README.md");
   });
 });
 
@@ -2740,7 +2777,8 @@ test("Files: fd | fzf's matches as a tree in fzf's order, the first selected; em
   await launch(page, {
     projects: [alpha],
     files: { [file]: "one\n" },
-    stdout: { "call_fd_fzf main": ["main.rs", "src/main.ts"] },
+    // An older fd's `./` too.
+    stdout: { "call_fd_fzf main": ["main.rs", "./src/main.ts"] },
   });
   const rows = searchRows(page);
   await expect(rows).toHaveText(["▸src"]);

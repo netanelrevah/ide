@@ -45,14 +45,20 @@ impl FileLists {
     }
 }
 
-pub fn build_fd_fzf_pipeline(query: &str, match_case: bool, path: Option<&str>) -> Vec<Vec<String>> {
-    let case = if match_case {
-        "--no-ignore-case"
+/// fd's name here: Debian and Ubuntu install it as `fdfind`.
+pub fn fd_program(on_path: impl Fn(&str) -> bool) -> &'static str {
+    if cfg!(target_os = "linux") && !on_path("fd") && on_path("fdfind") {
+        "fdfind"
     } else {
-        "--ignore-case"
-    };
+        "fd"
+    }
+}
+
+pub fn build_fd_fzf_pipeline(fd: &str, query: &str, match_case: bool, path: Option<&str>) -> Vec<Vec<String>> {
+    // Not `--ignore-case`: Ubuntu 22.04's fzf (0.29) has the short names only.
+    let case = if match_case { "+i" } else { "-i" };
     let mut fd = arguments(&[
-        "fd",
+        fd,
         "--type",
         "file",
         "--hidden",

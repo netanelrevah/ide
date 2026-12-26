@@ -2,9 +2,10 @@
 use super::caller::Caller;
 use super::commands::Commands;
 use super::runner::{Run, Started};
-use crate::runner::read_output;
+use crate::runner::{on_path, read_output};
 use crate::search::{
-    Build, SearchValues, build_ast_grep_pipeline, build_fd_fzf_pipeline, build_rg_pipeline, read_search_pipeline,
+    Build, SearchValues, build_ast_grep_pipeline, build_fd_fzf_pipeline, build_rg_pipeline, fd_program,
+    read_search_pipeline,
 };
 use serde::Deserialize;
 use std::convert::Infallible;
@@ -44,7 +45,7 @@ struct FileName {
 /// what its command line edits and writes into the shell.
 fn call_fd_fzf(caller: Caller, run: Run<FileName>) -> Result<Started, String> {
     let name = &run.arguments;
-    let pipeline = build_fd_fzf_pipeline(&name.query, name.match_case, name.path.as_deref());
+    let pipeline = build_fd_fzf_pipeline(fd_program(on_path), &name.query, name.match_case, name.path.as_deref());
     let app = caller.app.clone();
     let mut started = run.start_with_input(caller, |cwd, FileName { path, .. }| {
         let files = app
@@ -91,7 +92,7 @@ fn read_search_command_line(
     }: CommandLine,
 ) -> Result<Option<SearchValues>, Infallible> {
     let build: Build = match command.as_str() {
-        "call_fd_fzf" => |v| build_fd_fzf_pipeline(&v.query, v.match_case, v.path.as_deref()),
+        "call_fd_fzf" => |v| build_fd_fzf_pipeline(fd_program(on_path), &v.query, v.match_case, v.path.as_deref()),
         "call_rg" => |v| build_rg_pipeline(&v.query, v.match_case, v.whole_word, v.regex, v.path.as_deref()),
         "call_ast_grep" => |v| build_ast_grep_pipeline(&v.query, v.path.as_deref()),
         _ => return Ok(None),

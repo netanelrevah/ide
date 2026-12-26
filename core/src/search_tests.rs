@@ -45,7 +45,7 @@ fn a_change_during_a_walk_keeps_no_list_and_other_folders_walk_meanwhile() {
 fn the_text_stays_one_option_value_even_as_a_flag() {
     let text = "--pre=calc.exe 'x' | y";
     assert_eq!(
-        build_fd_fzf_pipeline(text, false, None),
+        build_fd_fzf_pipeline("fd", text, false, None),
         [
             arguments(&[
                 "fd",
@@ -56,7 +56,7 @@ fn the_text_stays_one_option_value_even_as_a_flag() {
                 "--path-separator",
                 "/"
             ]),
-            arguments(&["fzf", "--ignore-case", "--filter=--pre=calc.exe 'x' | y"]),
+            arguments(&["fzf", "-i", "--filter=--pre=calc.exe 'x' | y"]),
         ]
     );
     assert_eq!(
@@ -100,11 +100,20 @@ fn a_built_pipeline_reads_back_whatever_its_flags_order() {
             regex: false
         })
     );
-    let fd_fzf: Build = |v| build_fd_fzf_pipeline(&v.query, v.match_case, v.path.as_deref());
+    let fd_fzf: Build = |v| build_fd_fzf_pipeline("fd", &v.query, v.match_case, v.path.as_deref());
+    let pipeline = build_fd_fzf_pipeline("fd", "x", true, None);
     assert_eq!(
-        read_search_pipeline(fd_fzf, &build_fd_fzf_pipeline("x", true, None), None).map(|values| values.match_case),
+        read_search_pipeline(fd_fzf, &pipeline, None).map(|values| values.match_case),
         Some(true)
     );
+}
+
+#[test]
+fn fd_goes_by_debians_name_only_on_linux_without_fd() {
+    let debians = if cfg!(target_os = "linux") { "fdfind" } else { "fd" };
+    assert_eq!(fd_program(|program| program == "fdfind"), debians);
+    assert_eq!(fd_program(|_| true), "fd");
+    assert_eq!(fd_program(|_| false), "fd");
 }
 
 #[test]
@@ -122,7 +131,7 @@ fn a_pipeline_its_builder_doesnt_build_reads_as_none() {
 #[test]
 fn a_folder_ends_each_tool_s_arguments() {
     assert_eq!(
-        build_fd_fzf_pipeline("a", true, Some("src"))[0].last().unwrap(),
+        build_fd_fzf_pipeline("fd", "a", true, Some("src"))[0].last().unwrap(),
         "--search-path=src"
     );
     assert_eq!(
@@ -138,8 +147,8 @@ fn a_folder_ends_each_tool_s_arguments() {
 #[test]
 fn the_options_become_flags() {
     assert_eq!(
-        build_fd_fzf_pipeline("a", true, None)[1],
-        arguments(&["fzf", "--no-ignore-case", "--filter=a"])
+        build_fd_fzf_pipeline("fd", "a", true, None)[1],
+        arguments(&["fzf", "+i", "--filter=a"])
     );
     assert_eq!(
         build_rg_pipeline("a", true, true, false, None),

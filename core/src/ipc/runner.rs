@@ -4,6 +4,7 @@ use super::caller::{Caller, ChannelId};
 use super::commands::{Commands, Id, Project};
 use crate::files;
 use crate::runner::{Event, on_path, start};
+use crate::search::fd_program;
 use crate::terminals::{Listed, ProjectTerminal};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -183,9 +184,10 @@ struct Programs {
     names: Vec<String>,
 }
 
-/// Those of `names` the Runner finds on PATH.
+/// Those of `names` the Runner finds on PATH; `fd` by the name it has here.
 fn programs_on_path(_: Caller, Programs { names }: Programs) -> Result<Vec<String>, Infallible> {
-    Ok(names.into_iter().filter(|name| on_path(name)).collect())
+    let found = |name: &String| on_path(if name == "fd" { fd_program(on_path) } else { name });
+    Ok(names.into_iter().filter(found).collect())
 }
 
 /// The shell `open_terminal` runs (hc's pick: PowerShell 7 when on PATH, else the built-in 5; Unix: $SHELL), for its

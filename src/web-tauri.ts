@@ -4,8 +4,9 @@
 import { askText } from "./ask";
 
 type Callback = (data: unknown) => void;
+type HostOs = "windows" | "macos" | "linux";
 type Frame =
-  | { label: string }
+  | { label: string; os: HostOs }
   | { channel: number; message: unknown }
   | { event: string; payload: unknown }
   | { id: number; answer: unknown }
@@ -14,7 +15,15 @@ type Frame =
 /** The page is in a browser tab, not a Tauri window: no minimize, maximize or dragging tabs between windows. */
 export const tab = !("__TAURI_INTERNALS__" in window);
 
-/** Resolved once the tab knows its label (the socket's first frame), which the page reads before it renders. */
+/** The OS of the machine the projects, shells and programs are on: in a tab the server's, not the browser's. Read it
+    once `connected` (in a render or a handler, never at a module's top level). */
+export let hostOs: HostOs = navigator.userAgent.includes("Windows")
+  ? "windows"
+  : navigator.userAgent.includes("Mac")
+    ? "macos"
+    : "linux";
+
+/** Resolved once the tab knows its label and `hostOs` (the socket's first frame), which the page reads as it renders. */
 export const connected = tab ? connect() : Promise.resolve();
 
 /** A project window's page: its projects in tab order, so a reload or a bookmark brings them back. The index (`/`) is
@@ -115,6 +124,7 @@ function connect() {
       const frame: Frame = JSON.parse(data);
       if ("label" in frame) {
         const { label } = frame;
+        hostOs = frame.os;
         const metadata = { currentWindow: { label }, currentWebview: { windowLabel: label, label } };
         Object.assign(window, {
           __TAURI_INTERNALS__: { ...internals, metadata },
