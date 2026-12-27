@@ -214,7 +214,7 @@ function Commands({ commands, style }: { commands: Command[]; style?: Record<str
 function useNotes(project: string, list?: string) {
   const [items, setItems] = useState<Note[]>([]);
   const [error, setError] = useState("");
-  const lastRequest = useRef<Promise<Note[]>>();
+  const lastRequest = useRef<Promise<Note[]>>(undefined);
   const show = (request: Promise<Note[]>) => {
     lastRequest.current = request;
     const ifLast = (update: () => void) => lastRequest.current === request && update();
