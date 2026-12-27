@@ -518,14 +518,6 @@ button.note {
   width: 14px;
   height: 14px;
 }
-.project-tab.menu-open {
-  anchor-name: --tab;
-}
-.tab-menu {
-  position-anchor: --tab;
-  top: anchor(bottom);
-  inset-inline-start: anchor(start);
-}
 .add-project {
   anchor-name: --add-project;
 }

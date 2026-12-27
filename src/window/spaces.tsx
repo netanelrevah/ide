@@ -8,10 +8,11 @@ import { git } from "../git/git-output";
 import { answerYesOnEnter, ask } from "../ask";
 import { call_git_worktree_add, call_git_worktree_list, call_git_worktree_remove } from "../ipc/git";
 import { onGitChanged } from "../ipc/watcher";
+import { copyItem, pathItems, showMenu } from "../menu";
 import { badge, icon, techOf } from "../panel/panel";
 import { StatusDot } from "../utility/program-status";
 import type { Shells } from "../utility/utility";
-import { dragProject, type MoveProject, name, slashed, type Statuses, type Tab } from "./topbar";
+import { dragProject, type MoveProject, name, projectItems, slashed, type Statuses, type Tab } from "./topbar";
 
 // localStorage, per project, so the opened ones go along when the project moves to another window.
 const openedKey = (cwd: string) => `opened-worktrees:${cwd}`;
@@ -151,6 +152,7 @@ export function ProjectList({
   checkouts,
   onCheckout,
   onMove,
+  onClose,
 }: {
   tabs: Tab[];
   statuses: Statuses;
@@ -161,6 +163,7 @@ export function ProjectList({
   checkouts: Record<string, string>;
   onCheckout: (cwd: string, checkout: string) => void;
   onMove: MoveProject;
+  onClose?: (cwd: string) => void;
 }) {
   const menu = useRef<HTMLDivElement>(null);
   const [menuFor, setMenuFor] = useState("");
@@ -174,6 +177,12 @@ export function ProjectList({
         document.querySelector<HTMLElement>(".panes:not([inert]) .editing :is(.cm-content, input)")?.focus(),
       ),
     );
+  };
+  const newWorktree = (cwd: string) => createWorktree(cwd).then((path) => path && worktrees.open(cwd, path));
+  const remove = async (cwd: string, path: string) => {
+    if (!(await removeWorktree(cwd, path))) return;
+    worktrees.forget(cwd, path);
+    if (checkouts[cwd] === path) onCheckout(cwd, cwd);
   };
   const newShell = (checkout: string, label: string) => (
     <button
@@ -197,7 +206,22 @@ export function ProjectList({
         const marked = (checkout: string) => (t.cwd === current && checkouts[t.cwd] === checkout ? "page" : undefined);
         return (
           <Fragment key={t.cwd}>
-            <div class={t.cwd === menuFor ? "sidebar-project-row menu-open" : "sidebar-project-row"}>
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: the buttons inside are the controls; the div only catches the right click */}
+            <div
+              class={t.cwd === menuFor ? "sidebar-project-row menu-open" : "sidebar-project-row"}
+              onContextMenu={(e) =>
+                showMenu(
+                  e,
+                  `${name(t.cwd)} actions`,
+                  projectItems(t.cwd, onMove, onClose && (() => onClose(t.cwd))).then((items) => [
+                    own && { label: "New shell", action: () => shells.add(t.cwd) },
+                    repository && { label: "New worktree…", action: () => newWorktree(t.cwd) },
+                    "-",
+                    ...items,
+                  ]),
+                )
+              }
+            >
               <button
                 class="sidebar-row sidebar-project"
                 aria-current={marked(t.cwd)}
@@ -226,7 +250,22 @@ export function ProjectList({
             {own && <div class="sidebar-checkout">{shells.of(t.cwd, name(t.cwd), () => onCheckout(t.cwd, t.cwd))}</div>}
             {rows.map((w) => (
               <Fragment key={w.path}>
-                <div class="sidebar-worktree-row">
+                {/* biome-ignore lint/a11y/noStaticElementInteractions: the buttons inside are the controls; the div only catches the right click */}
+                <div
+                  class="sidebar-worktree-row"
+                  onContextMenu={(e) => {
+                    const idle = !shells.checkouts.includes(w.path);
+                    showMenu(e, `${w.label} actions`, [
+                      own && !w.gone && { label: "New shell", action: () => shells.add(w.path) },
+                      "-",
+                      !w.gone && copyItem("Copy branch", w.label),
+                      ...(w.gone ? [copyItem("Copy path", w.path)] : pathItems(w.path)),
+                      "-",
+                      idle && { label: "Close", action: () => worktrees.forget(t.cwd, w.path) },
+                      idle && { label: "Remove…", danger: true, action: () => remove(t.cwd, w.path) },
+                    ]);
+                  }}
+                >
                   <button
                     class="sidebar-row sidebar-worktree"
                     title={w.gone ? `${w.path}: git no longer lists it` : w.path}
@@ -250,13 +289,7 @@ export function ProjectList({
                         class="sidebar-close"
                         aria-label={`Remove ${w.label}`}
                         title="Remove the worktree (git worktree remove)"
-                        onClick={() =>
-                          removeWorktree(t.cwd, w.path).then((removed) => {
-                            if (!removed) return;
-                            worktrees.forget(t.cwd, w.path);
-                            if (checkouts[t.cwd] === w.path) onCheckout(t.cwd, t.cwd);
-                          })
-                        }
+                        onClick={() => remove(t.cwd, w.path)}
                       >
                         {icon("M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5")}
                       </button>
@@ -307,7 +340,7 @@ export function ProjectList({
           onClick={() => {
             const cwd = menuFor;
             menu.current!.hidePopover();
-            createWorktree(cwd).then((path) => path && worktrees.open(cwd, path));
+            newWorktree(cwd);
           }}
         >
           New worktree…

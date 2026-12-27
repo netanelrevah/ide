@@ -509,6 +509,7 @@ function ProjectWindow() {
                       choose(cwd, checkout);
                     }}
                     onMove={move}
+                    onClose={close}
                   />
                 ))
               }

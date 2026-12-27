@@ -482,6 +482,7 @@ test.describe("on Linux", () => {
     await searchRows(page).filter({ hasText: "README.md" }).click({ button: "right" });
     const items = page.getByRole("menu", { name: "Row actions" }).getByRole("menuitem");
     await expect(items).toHaveText([
+      "OpenEnter",
       "Copy name",
       "Copy path",
       "Copy absolute path",
@@ -491,6 +492,52 @@ test.describe("on Linux", () => {
     ]);
     await items.filter({ hasText: "Copy absolute path" }).click();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("/work/alpha/README.md");
+  });
+});
+
+test.describe("right-click menus", () => {
+  test.beforeEach(({ page }) => page.context().grantPermissions(["clipboard-read", "clipboard-write"]));
+  const openAlpha = (page: Page) =>
+    launch(page, { projects: [alpha], files: { [file]: "first\n" } }, { [`last-file:${alpha}`]: file });
+
+  test("the editor's selects, cuts and pastes", async ({ page }) => {
+    await openAlpha(page);
+    const text = page.locator(".cm-content").first();
+    const menu = page.getByRole("menu", { name: "Editor actions" });
+    const pick = async (label: string) => {
+      await text
+        .locator(".cm-line")
+        .first()
+        .click({ button: "right", position: { x: 10, y: 8 } });
+      await menu.getByRole("menuitem", { name: label }).click();
+      await expect(menu).toHaveCount(0);
+    };
+    await pick("Select all");
+    await pick("Cut");
+    await expect(text).toHaveText("");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("first");
+    await pick("Paste");
+    await expect(text).toContainText("first");
+  });
+  test("a text field's pastes where the caret is, heard as typed", async ({ page }) => {
+    await openAlpha(page);
+    await page.evaluate(() => navigator.clipboard.writeText("README"));
+    await page.keyboard.press("Control+Shift+KeyN");
+    const field = searchBar(page);
+    await field.click({ button: "right" });
+    await page.getByRole("menu", { name: "Text actions" }).getByRole("menuitem", { name: "Paste" }).click();
+    await expect(field).toHaveValue("README");
+  });
+  test("one opened at the window's corner stays inside it", async ({ page }) => {
+    await openAlpha(page);
+    const row = page.locator(".panes:not([inert]) .sidebar-project-row");
+    await row.dispatchEvent("contextmenu", { clientX: 5000, clientY: 5000 });
+    const menu = page.getByRole("menu", { name: "alpha actions" });
+    await expect(menu.getByRole("menuitem", { name: "New shell" })).toBeVisible();
+    const box = (await menu.boundingBox())!;
+    const { width, height } = page.viewportSize()!;
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
   });
 });
 

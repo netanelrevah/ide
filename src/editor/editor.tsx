@@ -2,7 +2,7 @@
    in (34px gutter + 3px inset), so 120 columns of the pane's code font fill the pane's 120ch + 40px with the
    column-120 guide 3px before its edge; longer lines wrap there, indented. A wider window shows the minimap in a card
    beside it. Colours from tokens.css. */
-import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, selectAll } from "@codemirror/commands";
 import {
   getIndentUnit,
   HighlightStyle,
@@ -12,6 +12,7 @@ import {
   syntaxTree,
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
+import { LSPPlugin } from "@codemirror/lsp-client";
 import { Chunk, getOriginalDoc, unifiedMergeView, updateOriginalDoc } from "@codemirror/merge";
 import {
   ChangeSet,
@@ -56,6 +57,8 @@ import {
 } from "../ipc/git";
 import { read_file, write_file } from "../ipc/files";
 import { onFileChanged, onGitChanged } from "../ipc/watcher";
+import { Keymap } from "../keymap";
+import { copyItem, pathItems, readClipboard, showMenu } from "../menu";
 
 /** Where a match is: `line` and `column` from 1, `length` in characters. */
 export type At = { line: number; column: number; length: number };
@@ -514,8 +517,38 @@ const middleClick = EditorView.domEventHandlers({
   },
 });
 
+const contextMenu = EditorView.domEventHandlers({
+  contextmenu: (event, view) => {
+    view.focus();
+    const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+    // The keyboard's menu key has no pointer: the caret stays.
+    const pointed = (event as PointerEvent).pointerType !== "";
+    if (pointed && at !== null && !view.state.selection.ranges.some((range) => range.from <= at && at <= range.to))
+      view.dispatch({ selection: { anchor: at } });
+    const selected = view.state.selection.ranges.some((range) => !range.empty);
+    const editable = !view.state.readOnly;
+    const paste = async () => {
+      const text = await readClipboard();
+      if (text) view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+    };
+    const languageActions = LSPPlugin.get(view)
+      ? Keymap.applying().filter(({ name }) => ["Go to definition", "Find usages", "Format the file"].includes(name))
+      : [];
+    showMenu(event, "Editor actions", [
+      ...languageActions.map(({ name, keys, action }) => ({ label: name, keys: keys.replace("Key", ""), action })),
+      "-",
+      selected && editable && { label: "Cut", keys: "Ctrl+X", action: () => document.execCommand("cut") },
+      selected && { label: "Copy", keys: "Ctrl+C", action: () => document.execCommand("copy") },
+      editable && { label: "Paste", keys: "Ctrl+V", action: paste },
+      { label: "Select all", keys: "Ctrl+A", action: () => selectAll(view) },
+    ]);
+    return true;
+  },
+});
+
 const extensions = [
   middleClick,
+  contextMenu,
   highlightActiveLine(),
   highlightActiveLineGutter(),
   drawSelection(),
@@ -583,7 +616,14 @@ export function Preview({ cwd, path, at, onOpen }: { cwd: string; path: string; 
   }, [cwd, path, at]);
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Enter in the search bar opens it
-    <section class="preview" aria-label="Preview" onClick={onOpen}>
+    <section
+      class="preview"
+      aria-label="Preview"
+      onClick={onOpen}
+      onContextMenu={(e) =>
+        showMenu(e, "Preview actions", [{ label: "Open", keys: "Enter", action: onOpen }, "-", ...pathItems(path)])
+      }
+    >
       <Header cwd={cwd} path={shown.path} />
       {shown.error && <p class="section-note">{shown.error}</p>}
       <div class="editor" ref={host} />
@@ -1107,7 +1147,13 @@ export function Header({
 }) {
   return (
     <header class="pane-header">
-      <nav class="crumbs" aria-label="Breadcrumb">
+      <nav
+        class="crumbs"
+        aria-label="Breadcrumb"
+        onContextMenu={(e) =>
+          showMenu(e, "File actions", [copyItem("Copy name", splitPath(path).at(-1)!), ...pathItems(path)])
+        }
+      >
         {[splitPath(cwd).at(-1), ...splitPath(path.slice(cwd.length))].map((c, i) => (
           <span key={i}>{c}</span>
         ))}

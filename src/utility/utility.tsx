@@ -14,6 +14,8 @@ import {
   type ProjectTerminal,
   project_terminals,
 } from "../ipc/runner";
+import { commandKey } from "../keymap";
+import { copyItem, type MenuItems, pathItems, showMenu } from "../menu";
 import { useRemembered } from "../remembered";
 import { ShellIcon, shellName } from "../shell-icon";
 import { name } from "../window/topbar";
@@ -61,6 +63,7 @@ export type Page = {
   close?: () => void;
   onDoubleClick?: () => void;
   hint?: string;
+  items?: MenuItems;
   content: ComponentChildren;
 };
 
@@ -72,16 +75,21 @@ type TabProps = {
   onSelect: () => void;
   onClose?: () => void;
   onDoubleClick?: () => void;
+  /** Its right-click menu's items, before Close. */
+  items?: MenuItems;
 };
 
 /* One pill: its label + × (none without `onClose`); a middle click closes it too (mousedown stopped, or WebView2
    starts autoscroll). `hint` (the title) says what a double-click does. */
-export function Tab({ name, label, selected, hint, onSelect, onClose, onDoubleClick }: TabProps) {
+export function Tab({ name, label, selected, hint, onSelect, onClose, onDoubleClick, items = [] }: TabProps) {
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the tab button inside is the control; the span only catches the middle click
+    // biome-ignore lint/a11y/noStaticElementInteractions: the tab button inside is the control; the span only catches the middle click and the right one
     <span
       class="tab"
       data-tab={name}
+      onContextMenu={(e) =>
+        showMenu(e, `${name} actions`, [...items, "-", onClose && { label: "Close", action: onClose }])
+      }
       onMouseDown={(e) => e.button === 1 && e.preventDefault()}
       onAuxClick={(e) => e.button === 1 && onClose?.()}
     >
@@ -184,7 +192,19 @@ function Commands({ commands, style }: { commands: Command[]; style?: Record<str
           }}
         >
           {commands.map((c, i) => (
-            <li key={i} data-failed={c.exit !== 0}>
+            <li
+              key={i}
+              data-failed={c.exit !== 0}
+              onContextMenu={(e) =>
+                showMenu(e, "Command actions", [
+                  c.jump && { label: "Scroll to it", action: c.jump },
+                  { label: "Paste to the shell", action: c.paste },
+                  "-",
+                  copyItem("Copy command", c.text),
+                  copyItem("Copy folder", c.folder),
+                ])
+              }
+            >
               <button class="command" title={`${c.text}\n${c.folder}`} onClick={c.jump} disabled={!c.jump}>
                 <span class="command-exit">{c.exit === 0 ? "✓" : `✗ ${c.exit}`}</span>
                 <span class="command-text">{c.text}</span>
@@ -250,12 +270,14 @@ type NoteListProps = {
   pick?: { hint: string; action: (note: Note) => void };
   /** Before each item: a task's state, a snippet's copied mark. */
   mark?: (note: Note) => ComponentChildren;
+  /** Its right-click menu's items, before Edit and Remove. */
+  items: (note: Note) => MenuItems;
   style?: Record<string, string>;
 };
 
 /* A list the user edits as the agents do: + adds an item, ✎ edits one in place, × removes it; in the form Ctrl+Enter
    saves, Esc cancels. */
-function NoteList({ name, fields, lines, notes, empty, pick, mark, style }: NoteListProps) {
+function NoteList({ name, fields, lines, notes, empty, pick, mark, items, style }: NoteListProps) {
   // The item in the form: its id, "" for a new one.
   const [editing, setEditing] = useState<string | null>(null);
   const section = useRef<HTMLElement>(null);
@@ -271,7 +293,7 @@ function NoteList({ name, fields, lines, notes, empty, pick, mark, style }: Note
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape") setEditing(null);
-        else if (event.key === "Enter" && event.ctrlKey) event.currentTarget.requestSubmit();
+        else if (event.key === "Enter" && commandKey(event)) event.currentTarget.requestSubmit();
       }}
     >
       {fields.map((field, i) => {
@@ -287,6 +309,14 @@ function NoteList({ name, fields, lines, notes, empty, pick, mark, style }: Note
       <button>Save</button>
     </form>
   );
+  const remove = (note: Note) => notes.edit({ operation: "remove", id: note.id });
+  const openMenu = (event: MouseEvent, note: Note) =>
+    showMenu(event, `${lines(note).title} actions`, [
+      ...items(note),
+      "-",
+      { label: "Edit", action: () => setEditing(note.id) },
+      { label: "Remove", danger: true, action: () => remove(note) },
+    ]);
   const row = (note: Note) => {
     const { title, context } = lines(note);
     const text = (
@@ -308,12 +338,7 @@ function NoteList({ name, fields, lines, notes, empty, pick, mark, style }: Note
         <button class="note-edit" aria-label={`Edit ${title}`} title="Edit" onClick={() => setEditing(note.id)}>
           ✎
         </button>
-        <button
-          class="note-remove"
-          aria-label={`Remove ${title}`}
-          title="Remove"
-          onClick={() => notes.edit({ operation: "remove", id: note.id })}
-        >
+        <button class="note-remove" aria-label={`Remove ${title}`} title="Remove" onClick={() => remove(note)}>
           ×
         </button>
       </>
@@ -334,7 +359,12 @@ function NoteList({ name, fields, lines, notes, empty, pick, mark, style }: Note
       {notes.items.length ? (
         <ol>
           {notes.items.map((note) => (
-            <li key={note.id} class="note-chip" data-state={note.state}>
+            <li
+              key={note.id}
+              class="note-chip"
+              data-state={note.state}
+              onContextMenu={editing === note.id ? undefined : (e) => openMenu(e, note)}
+            >
               {editing === note.id ? form(note) : row(note)}
             </li>
           ))}
@@ -400,9 +430,10 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
     const [, path = "", line] = target.match(/^(.*?)(?::(\d+))?$/)!;
     onOpen(absolutePath(cwd, path), line ? { line: Number(line), column: 1 } : undefined);
   };
+  const setState = (task: Note, state: string) => tasks.edit({ operation: "update", id: task.id, fields: { state } });
   const stepState = (task: Note) => {
     const at = taskStates.findIndex(([state]) => state === task.state);
-    tasks.edit({ operation: "update", id: task.id, fields: { state: taskStates[(Math.max(at, 0) + 1) % 3]![0] } });
+    setState(task, taskStates[(Math.max(at, 0) + 1) % 3]![0]);
   };
   return (
     <div class="notes" data-tasks-shell={claude ? shellKey : undefined}>
@@ -430,6 +461,13 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
               </button>
             );
           }}
+          items={(task) => [
+            ...taskStates
+              .filter(([state]) => state !== (task.state ?? "pending"))
+              .map(([state]) => ({ label: `Mark ${stateName(state)}`, action: () => setState(task, state) })),
+            "-",
+            copyItem("Copy text", task.text ?? ""),
+          ]}
           style={sized(commandsHeight)}
         />
       ) : (
@@ -450,6 +488,7 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
             </span>
           )
         }
+        items={(snippet) => [{ label: "Copy", action: () => copySnippet(snippet) }]}
         style={sized(snippetsHeight)}
       />
       <div class="notes-split" onPointerDown={dragHeight(setSnippetsHeight)} />
@@ -460,6 +499,10 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
         notes={bookmarks}
         empty="Files and links, yours or the agent's, show here."
         pick={{ hint: "Click to open", action: openBookmark }}
+        items={(bookmark) => [
+          { label: "Open", action: () => openBookmark(bookmark) },
+          copyItem(/^https?:/.test(bookmark.target ?? "") ? "Copy link" : "Copy path", bookmark.target ?? ""),
+        ]}
       />
     </div>
   );
@@ -534,6 +577,7 @@ function UtilityTabs({
       close: () => setLook(null),
       onDoubleClick: () => onOpen(look!),
       hint: "Double-click to open in the editor",
+      items: look ? [{ label: "Open in the editor", action: () => onOpen(look) }, "-", ...pathItems(look)] : [],
       content: look && <QuickLook cwd={cwd} path={look} />,
     },
   ];
@@ -636,6 +680,7 @@ function UtilityTabs({
           );
         }}
         onClose={shells.length > 1 ? () => close(t) : undefined}
+        items={[{ label: "New shell here", action: () => add(checkoutOf(t)) }, "-", ...pathItems(checkoutOf(t))]}
       />
     );
   };
@@ -685,6 +730,7 @@ function UtilityTabs({
                 selected={view === t}
                 onSelect={() => setView(p.key)}
                 onDoubleClick={p.onDoubleClick}
+                items={p.items}
                 onClose={p.close && (() => closePage(p, p.close!))}
               />
             );

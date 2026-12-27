@@ -6,9 +6,9 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ask } from "../ask";
-import { copyText } from "../clipboard";
 import { kill_terminal, restart_terminal_core, terminals, type Terminal, update_terminal_core } from "../ipc/runner";
-import { commandKey } from "../keymap";
+import { commandKey, platformKeys } from "../keymap";
+import { copyItem, folderLabel, onDesktop, showMenu } from "../menu";
 import {
   detect_project,
   forget_project,
@@ -123,7 +123,18 @@ export function TerminalList({
   return (
     <ul class="project-list">
       {terminals.map((t) => (
-        <li key={t.id} class="row">
+        <li
+          key={t.id}
+          class="row"
+          onContextMenu={(e) =>
+            showMenu(e, `${shellName(t.shell)} ${t.id} actions`, [
+              { label: "Show", action: () => onShow(t.cwd) },
+              copyItem("Copy path", t.cwd),
+              "-",
+              { label: "Kill", danger: true, action: () => onKill(t) },
+            ])
+          }
+        >
           <button class="row-main" title={`Show ${name(t.cwd)}`} onClick={() => onShow(t.cwd)}>
             <span class="badge">
               <ShellIcon name={shellName(t.shell)} />
@@ -171,9 +182,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
       (error) => setChecked(String(error)),
     );
   };
-  const [menuFor, setMenuFor] = useState("");
   const search = useRef<HTMLInputElement>(null);
-  const rowMenu = useRef<HTMLDivElement>(null);
   const open = Object.values(windows).flat();
   const showShells = (list: Terminal[], problem = "") => {
     setShells(list);
@@ -228,15 +237,6 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
     const unlisten = getCurrentWindow().listen<string | null>("update-ready", ({ payload }) => setUpdate(payload));
     return () => void unlisten.then((stop) => stop());
   }, []);
-  const showMenu = (path: string) => {
-    setMenuFor(path);
-    rowMenu.current!.showPopover();
-  };
-  // A menu item closes its menu, then acts.
-  const item = (action: () => unknown) => () => {
-    rowMenu.current!.hidePopover();
-    action();
-  };
   const onKey = (event: KeyboardEvent) => {
     if (event.key === "/" && search.current && event.target !== search.current) {
       event.preventDefault();
@@ -265,15 +265,18 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
           : kinds[p]?.kind;
     const tech = techOf(kinds[projects[0]!]);
     const isOpen = projects.every((project) => open.includes(project));
+    const openMenu = (event: MouseEvent) =>
+      showMenu(event, `${name(p)} actions`, [
+        { label: isOpen ? "Switch to window" : "Open", keys: "Enter", action: () => openProject(p) },
+        { label: "Open in new window", keys: "Ctrl+Enter", action: () => openProject(p, true) },
+        "-",
+        projects.length === 1 && onDesktop() && { label: folderLabel(), action: () => run(reveal_path(p)) },
+        copyItem(projects.length > 1 ? "Copy paths" : "Copy path", projects.join("\n")),
+        "-",
+        { label: "Remove from list", danger: true, action: () => run(forget_project(p)) },
+      ]);
     return (
-      <li
-        key={p}
-        class={menuFor === p ? "row menu-open" : "row"}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          showMenu(p);
-        }}
-      >
+      <li key={p} class="row" onContextMenu={openMenu}>
         <button
           class="row-main"
           title={`${isOpen ? "Switch to" : "Open"} ${name(p)}`}
@@ -294,13 +297,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
             <span class="path">{projects.join(", ")}</span>
           </span>
         </button>
-        <button
-          class="more"
-          aria-label={`More actions for ${name(p)}`}
-          aria-haspopup="menu"
-          aria-expanded={menuFor === p}
-          onClick={() => showMenu(p)}
-        >
+        <button class="more" aria-label={`More actions for ${name(p)}`} aria-haspopup="menu" onClick={openMenu}>
           {dots}
         </button>
       </li>
@@ -435,39 +432,6 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
             )}
             {error && <li class="empty problem">{error}</li>}
           </ul>
-          <div
-            class="menu row-menu"
-            popover="auto"
-            ref={rowMenu}
-            role="menu"
-            aria-label={`${name(menuFor)} actions`}
-            onToggle={(e) => e.newState === "closed" && setMenuFor("")}
-          >
-            <button class="menu-item" role="menuitem" onClick={item(() => openProject(menuFor))}>
-              {projectsOfLine(menuFor).every((p) => open.includes(p)) ? "Switch to window" : "Open"}
-              <kbd>Enter</kbd>
-            </button>
-            <button class="menu-item" role="menuitem" onClick={item(() => openProject(menuFor, true))}>
-              Open in new window<kbd>Ctrl Enter</kbd>
-            </button>
-            <hr />
-            {!menuFor.includes("\t") && (
-              <button class="menu-item" role="menuitem" onClick={item(() => run(reveal_path(menuFor)))}>
-                Show in folder
-              </button>
-            )}
-            <button
-              class="menu-item"
-              role="menuitem"
-              onClick={item(() => copyText(projectsOfLine(menuFor).join("\n")))}
-            >
-              Copy path
-            </button>
-            <hr />
-            <button class="menu-item danger" role="menuitem" onClick={item(() => run(forget_project(menuFor)))}>
-              Remove from list
-            </button>
-          </div>
           <button class="fab" aria-label="Add a project" aria-haspopup="menu" popovertarget="add-menu">
             {icon("M8 3v10M3 8h10", 20)}
           </button>
@@ -480,7 +444,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
                 openFolder();
               }}
             >
-              {icon("M2 4.5h4l1.5 1.5H14v6.5H2z", 14)}Open folder…<kbd>Ctrl O</kbd>
+              {icon("M2 4.5h4l1.5 1.5H14v6.5H2z", 14)}Open folder…<kbd>{platformKeys("Ctrl+O")}</kbd>
             </button>
           </div>
         </>

@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { project_window_at_cursor, project_windows, type Project } from "../ipc/projects";
 import type { ProgramStatus } from "../ipc/runner";
 import { mac, platformKeys } from "../keymap";
+import { type MenuItems, pathItems, showMenu } from "../menu";
 import { badge, icon, logo, Panel, techOf } from "../panel/panel";
 import { techOfFile, TechIcon } from "../shell-icon";
 import { StatusDot } from "../utility/program-status";
@@ -43,6 +44,25 @@ export function dragProject(down: PointerEvent, cwd: string, onMove: MoveProject
   );
 }
 
+const closeKeys = mac ? "⌘W" : "Ctrl F4";
+
+/* A project's menu, on its tab and its sidebar row: to a new window or another one (named by its projects). */
+export async function projectItems(cwd: string, onMove: MoveProject, onClose?: () => void): Promise<MenuItems> {
+  const windows = await project_windows().catch(() => ({}) as Record<string, string[]>);
+  const others = Object.entries(windows).filter(([label]) => label !== getCurrentWindow().label);
+  return [
+    { label: "Move to new window", action: () => onMove(cwd) },
+    ...others.map(([label, cwds]) => ({
+      label: `Move to window with ${cwds.map(name).join(", ")}`,
+      action: () => onMove(cwd, label),
+    })),
+    "-",
+    ...pathItems(cwd),
+    "-",
+    onClose && { label: "Close", keys: closeKeys, action: onClose },
+  ];
+}
+
 /* × or a middle click closes the tab (mousedown stopped, or WebView2 starts autoscroll); right-click opens its menu.
    The current tab carries a chip per manifest (design §Config chips) that opens it in the utility pane. */
 function ProjectTab({
@@ -51,22 +71,18 @@ function ProjectTab({
   detectError,
   status,
   current,
-  menuOpen,
   showing,
   onClick,
   onClose,
-  onMenu,
   onMove,
   onQuickLook,
   onOpenInEditor,
 }: Tab & {
   status?: ProgramStatus | null;
   current: boolean;
-  menuOpen: boolean;
   showing: string[];
   onClick: () => void;
   onClose: () => void;
-  onMenu: () => void;
   onMove: MoveProject;
   onQuickLook: (path: string) => void;
   onOpenInEditor: (path: string) => void;
@@ -75,16 +91,13 @@ function ProjectTab({
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the button inside is the control; the div only catches mouse gestures
     <div
-      class={menuOpen ? "project-tab menu-open" : "project-tab"}
+      class="project-tab"
       aria-current={current ? "page" : undefined}
       style={{ "--accent": `var(--badge-${tech})` }}
       onMouseDown={(e) => e.button === 1 && e.preventDefault()}
       onPointerDown={(e) => dragProject(e, cwd, onMove)}
       onAuxClick={(e) => e.button === 1 && onClose()}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        onMenu();
-      }}
+      onContextMenu={(e) => showMenu(e, `${name(cwd)} actions`, projectItems(cwd, onMove, onClose))}
     >
       <button
         onClick={onClick}
@@ -114,6 +127,14 @@ function ProjectTab({
               aria-pressed={showing.includes(path)}
               onClick={() => onQuickLook(path)}
               onDblClick={() => onOpenInEditor(path)}
+              onContextMenu={(e) =>
+                showMenu(e, `${file} actions`, [
+                  { label: "Quick look", action: () => onQuickLook(path) },
+                  { label: "Open in the editor", action: () => onOpenInEditor(path) },
+                  "-",
+                  ...pathItems(path),
+                ])
+              }
             >
               <TechIcon name={techOfFile(file.split("/").at(-1)!)!} />
             </button>
@@ -131,7 +152,6 @@ const viewButtons: [view: SplitView, label: string, path: string][] = [
   ["stacked", "Stacked", "M2.5 3.5h11v9h-11zM2.5 8h11"],
   ["tabs", `Tabs (${platformKeys("Alt F12")} switches)`, "M2.5 5.5h11v7h-11zM2.5 5.5v-2h4v2"],
 ];
-const closeKeys = mac ? "⌘W" : "Ctrl F4";
 
 const windowButtons = (maximized: boolean): [label: string, path: string, action: () => Promise<void>][] => [
   ["Minimize", "M3 8h10", () => getCurrentWindow().minimize()],
@@ -192,8 +212,7 @@ function useCrowded() {
   return nav;
 }
 
-/* "+" shows the tray panel's list under it: a recent project or "Open…" becomes a tab here. A tab's menu moves it to
-   a new window or to another one (named by its projects). */
+/* "+" shows the tray panel's list under it: a recent project or "Open…" becomes a tab here. */
 export function TopBar({
   tabs,
   statuses,
@@ -209,18 +228,8 @@ export function TopBar({
   showing,
 }: TopBarProps) {
   const picker = useRef<HTMLDivElement>(null);
-  const tabMenu = useRef<HTMLDivElement>(null);
   const nav = useCrowded();
-  const [menuFor, setMenuFor] = useState("");
   const maximized = useMaximized();
-  const [otherWindows, setOtherWindows] = useState<[label: string, cwds: string[]][]>([]);
-  const showMenu = (cwd: string) => {
-    project_windows().then((w) =>
-      setOtherWindows(Object.entries(w).filter(([label]) => label !== getCurrentWindow().label)),
-    );
-    setMenuFor(cwd);
-    tabMenu.current!.showPopover();
-  };
   const item = (action: () => unknown) => (event: MouseEvent) => {
     (event.currentTarget as HTMLElement).closest<HTMLElement>("[popover]")!.hidePopover();
     action();
@@ -245,10 +254,8 @@ export function TopBar({
             {...t}
             status={statuses[t.cwd]}
             current={t.cwd === current}
-            menuOpen={t.cwd === menuFor}
             onClick={() => onSelect(t.cwd)}
             onClose={() => onClose(t.cwd)}
-            onMenu={() => showMenu(t.cwd)}
             onMove={onMove}
             onQuickLook={onQuickLook}
             onOpenInEditor={onOpenInEditor}
@@ -281,27 +288,6 @@ export function TopBar({
       </div>
       <div id="project-picker" class="project-picker" popover="auto" ref={picker}>
         <Panel onOpened={() => picker.current!.hidePopover()} />
-      </div>
-      <div
-        class="menu tab-menu"
-        popover="auto"
-        ref={tabMenu}
-        role="menu"
-        aria-label={`${name(menuFor)} actions`}
-        onToggle={(e) => e.newState === "closed" && setMenuFor("")}
-      >
-        <button class="menu-item" role="menuitem" onClick={item(() => onMove(menuFor))}>
-          Move to new window
-        </button>
-        {otherWindows.map(([label, cwds]) => (
-          <button key={label} class="menu-item" role="menuitem" onClick={item(() => onMove(menuFor, label))}>
-            Move to window with {cwds.map(name).join(", ")}
-          </button>
-        ))}
-        <hr />
-        <button class="menu-item" role="menuitem" onClick={item(() => onClose(menuFor))}>
-          Close<kbd>{closeKeys}</kbd>
-        </button>
       </div>
       <div class="drag" data-tauri-drag-region />
       {!full && (
