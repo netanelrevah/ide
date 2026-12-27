@@ -217,6 +217,7 @@ fn content_type(file: &str) -> &'static str {
         "css" => "text/css",
         "svg" => "image/svg+xml",
         "png" => "image/png",
+        "mp3" => "audio/mpeg",
         "woff" => "font/woff",
         "woff2" => "font/woff2",
         "txt" => "text/plain",

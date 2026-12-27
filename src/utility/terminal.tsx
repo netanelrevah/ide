@@ -19,6 +19,7 @@ import {
 import { open_url } from "../ipc/notes";
 import { mac } from "../keymap";
 import { hostOs, tab } from "../web-tauri";
+import { playStatusChange } from "./program-status";
 
 /* An xterm in `host`, 80 columns (views.md), rows fitted to it, drawn with tokens.css and the host's font: xterm draws
    its own text, so it reads them. Columns are fixed: the fit addon would take 14px off them for the overlay scrollbar,
@@ -307,11 +308,15 @@ export function Terminal({
     const { term, fit, display } = openXterm(host.current!);
     if (focusOnOpen) term.focus();
     if (onTitle) term.onTitleChange(onTitle);
+    let state: ProgramStatus["state"] | undefined;
     const print = (m: TerminalMessage) => {
       if (!("kind" in m)) return term.write(new Uint8Array(m));
       setStopped(m.kind === "unreachable");
       if (m.kind === "unreachable") return;
-      onStatus?.(m.kind === "status" ? m.status : null);
+      const status = m.kind === "status" ? m.status : null;
+      playStatusChange(state, status?.state);
+      state = status?.state;
+      onStatus?.(status);
       if (m.kind !== "exit") return;
       id.then(forgetCommands);
       onExit?.();

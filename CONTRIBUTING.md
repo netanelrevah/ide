@@ -87,7 +87,8 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
   utility/            Utility pane: one tab bar over Context's tabs, the shells and git outputs (utility.tsx;
                       with the sidebar, the shown shell's header leads it; its card: the shell's commands, newest
                       last, pasted back on click, or its tasks while Claude runs there; snippets, copied on click;
-                      bookmarks, files or URLs); terminal.tsx: xterm.js
+                      bookmarks, files or URLs); terminal.tsx: xterm.js; program-status.tsx: Claude's dot and sounds
+  sounds/             Claude finished, Claude needs input (NotificationSounds.com, CC BY 4.0: keep the credit)
   git/                git.ts: git's machine output parsed (pure; git.test.ts runs in Node); git-output.tsx: git()
                       runs and logs a git operation (ipc/git.ts), Git outputs shows each run
   search/             The search bar under the editor (search.tsx) and its results' tree (tree.tsx): modes In file
