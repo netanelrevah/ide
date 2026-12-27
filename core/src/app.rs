@@ -1,5 +1,6 @@
 // The app's states, one of each per process, which every command reaches through its caller. The desktop app and
 // `ide server run` build the same one, each with its own pages.
+use crate::claude_code::OpenFiles;
 use crate::file_to_open::FileToOpen;
 use crate::ipc::{Channel, ChannelId};
 use crate::language_servers::LanguageServers;
@@ -54,6 +55,7 @@ pub struct App {
     pub token: Token,
     pub relay: Arc<Relay>,
     pub notes: Arc<Notes>,
+    pub open_files: Arc<OpenFiles>,
     pub shell_integration: ShellIntegration,
     pub data_folder: PathBuf,
 }
@@ -106,6 +108,7 @@ impl App {
             token: Token::load(&data_folder.join("mcp-token"))?,
             relay: Arc::new(relay),
             notes: Arc::new(notes),
+            open_files: Arc::default(),
             shell_integration: ShellIntegration::install(data_folder.join("shell-integration"))?,
             data_folder,
         })

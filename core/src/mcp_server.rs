@@ -1,10 +1,12 @@
 // The MCP server agents in the IDE's shells call (streamable HTTP, request/response only): one listener, one endpoint
 // per shell, `/projects/<the project's path in hex>/shells/<the shell's key>/mcp` (shells from before keys have the
 // project's, without `/shells/<key>`). Shells find it in `IDE_MCP_URL` / `IDE_MCP_TOKEN`.
+use crate::claude_code::{self, OpenFiles};
 use crate::notes::{Edit, Item, Notes};
+use crate::webapp_server::{is_websocket_request, switch_to_websocket};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{AUTHORIZATION, CONTENT_TYPE, ORIGIN};
+use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, ORIGIN, SEC_WEBSOCKET_PROTOCOL};
 use hyper::{Method, Request, Response, StatusCode};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -83,13 +85,19 @@ impl Token {
         Ok(Self(token.into()))
     }
 
-    /// What a shell of `project` gets in its environment; `shell` its key, which its tasks are kept under.
+    /// What a shell of `project` gets in its environment; `shell` its key, which its tasks are kept under. Claude Code's
+    /// own variables have it connect by itself (claude_code.rs).
     pub fn shell_environment(&self, project: &str, shell: &str) -> Value {
         let url = format!(
             "http://127.0.0.1:{PORT}/projects/{}/shells/{shell}/mcp",
             hex(project.as_bytes())
         );
-        json!({"IDE_MCP_URL": url, "IDE_MCP_TOKEN": &*self.0})
+        json!({
+            "IDE_MCP_URL": url,
+            "IDE_MCP_TOKEN": &*self.0,
+            "CLAUDE_CODE_SSE_PORT": PORT.to_string(),
+            "ENABLE_IDE_INTEGRATION": "true",
+        })
     }
 }
 
@@ -135,13 +143,13 @@ pub fn hex(bytes: &[u8]) -> String {
 
 /// Whom an endpoint serves: the project, and the shell for one opened since shells had keys.
 #[derive(Debug, PartialEq)]
-struct Endpoint {
-    project: String,
+pub struct Endpoint {
+    pub project: String,
     shell: Option<String>,
 }
 
 /// `/projects/<hex>/mcp` or `/projects/<hex>/shells/<key>/mcp`.
-fn read_endpoint(path: &str) -> Option<Endpoint> {
+pub fn read_endpoint(path: &str) -> Option<Endpoint> {
     let rest = path.strip_prefix("/projects/")?.strip_suffix("/mcp")?;
     let (hex, shell) = match rest.split_once("/shells/") {
         Some((hex, shell)) => (hex, Some(shell.to_owned())),
@@ -160,11 +168,12 @@ fn read_endpoint(path: &str) -> Option<Endpoint> {
     })
 }
 
-/// What the server answers with: the token agents send, the editor's tools, the projects' notes.
+/// What the server answers with: the token agents send, the editor's tools, the projects' notes and open files.
 pub struct Server {
     pub token: Arc<str>,
     pub relay: Arc<Relay>,
     pub notes: Arc<Notes>,
+    pub open_files: Arc<OpenFiles>,
 }
 
 /// Answers on `listener` until the IDE exits.
@@ -179,6 +188,7 @@ pub async fn serve(listener: TcpListener, server: Arc<Server>) {
             let io = hyper_util::rt::TokioIo::new(stream);
             let _ = hyper::server::conn::http1::Builder::new()
                 .serve_connection(io, service)
+                .with_upgrades()
                 .await;
         });
     }
@@ -197,6 +207,18 @@ async fn answer(request: Request<Incoming>, server: &Server) -> Response<Full<By
     // A web page can reach 127.0.0.1 too (DNS rebinding); agents send no Origin.
     if headers.contains_key(ORIGIN) {
         return refuse(StatusCode::FORBIDDEN);
+    }
+    // Claude Code's own IDE connection.
+    if is_websocket_request(headers) {
+        let sent = headers.get(claude_code::TOKEN_HEADER).and_then(|v| v.to_str().ok());
+        if sent != Some(&*server.token) {
+            return refuse(StatusCode::UNAUTHORIZED);
+        }
+        let open_files = server.open_files.clone();
+        let mut response = switch_to_websocket(request, |socket| claude_code::talk(socket, open_files));
+        let subprotocol = HeaderValue::from_static(claude_code::SUBPROTOCOL);
+        response.headers_mut().insert(SEC_WEBSOCKET_PROTOCOL, subprotocol);
+        return response;
     }
     // `/mcp`: the registration's default, for an agent outside the IDE's shells; no project, no tools, no token.
     let endpoint = match request.uri().path() {

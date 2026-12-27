@@ -2,7 +2,7 @@
 // updater. One process per user. Its pages are Tauri's windows, its commands core's and its own (`commands`).
 use crate::{commands, tray, updater};
 use ide_core::app::App;
-use ide_core::mcp_server;
+use ide_core::{claude_code, mcp_server};
 use std::sync::Arc;
 use tauri::{Builder, Manager, RunEvent, WindowEvent};
 
@@ -27,12 +27,20 @@ pub fn run_desktop() {
                 token: state.token.0.clone(),
                 relay: state.relay.clone(),
                 notes: state.notes.clone(),
+                open_files: state.open_files.clone(),
             });
             app.manage(state);
             app.manage(tray::Placements::load(app.handle()));
             tauri::async_runtime::spawn(async move {
                 match tokio::net::TcpListener::bind(("127.0.0.1", mcp_server::PORT)).await {
-                    Ok(listener) => mcp_server::serve(listener, mcp).await,
+                    Ok(listener) => {
+                        if let Some(folder) = claude_code::find_lock_folder()
+                            && let Err(e) = claude_code::write_lock_file(&folder, &mcp.token)
+                        {
+                            eprintln!("Claude Code's lock file in {}: {e}", folder.display());
+                        }
+                        mcp_server::serve(listener, mcp).await
+                    }
                     Err(e) => eprintln!("MCP server: port {}: {e}", mcp_server::PORT),
                 }
             });

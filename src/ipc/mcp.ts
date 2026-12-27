@@ -1,5 +1,6 @@
 /* core/src/mcp_server.rs's `mcp-request` event (an agent's tool call the editor answers) and the
-   core/src/ipc/mcp.rs commands: the one that answers it, the tools' registration with Claude Code. */
+   core/src/ipc/mcp.rs commands: the one that answers it, the open file for Claude Code, the tools' registration with
+   it. */
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -7,6 +8,15 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 export const agent_registered = () => invoke<boolean>("agent_registered");
 /** Registers them for the user, every project: fails with what `claude` said. */
 export const register_agent = () => invoke<void>("register_agent");
+
+/** Lines and columns from 1. */
+type Position = { line: number; column: number };
+
+/** Tells the Claude Codes in `project`'s shells its open file and selection, for each prompt; null: none is open. */
+export const share_open_file = (
+  project: string,
+  openFile: { path: string; selected_text: string; start: Position; end: Position } | null,
+) => invoke<void>("share_open_file", { project, openFile });
 
 type AgentRequest = { id: number; project: string; tool: string; arguments: Record<string, unknown> };
 

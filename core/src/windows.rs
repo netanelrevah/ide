@@ -71,6 +71,7 @@ impl App {
                 eprintln!("remember {line:?}: {e}")
             }
         }
+        self.open_files.forget_closed_projects(&windows);
         self.pages.windows_changed(&windows);
         result
     }

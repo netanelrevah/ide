@@ -42,6 +42,7 @@ fn send_with(notes: Arc<Notes>, path: &str, headers: &str, body: &str) -> String
                 token: "secret".into(),
                 relay: echo_alpha(),
                 notes,
+                open_files: Arc::default(),
             };
             tokio::spawn(serve(listener, Arc::new(server)));
             let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -141,6 +142,20 @@ fn project_path() -> String {
 }
 
 const AUTHORIZED: &str = "Authorization: Bearer secret\r\n";
+
+#[test]
+fn claude_codes_socket_opens_with_the_token_only_and_never_for_a_web_page() {
+    let websocket = "Upgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    let token = "X-Claude-Code-Ide-Authorization: secret\r\n";
+    // What follows the headers is no frame, so the opened socket closes and its answer ends.
+    let opened = send("/", &format!("{websocket}{token}\r\nno frame"), "");
+    assert!(opened.starts_with("HTTP/1.1 101"), "{opened}");
+    assert!(opened.contains("sec-websocket-protocol: mcp"), "{opened}");
+    let wrong = send("/", &format!("{websocket}{}", token.replace("secret", "guess")), "");
+    assert!(wrong.starts_with("HTTP/1.1 401"), "{wrong}");
+    let from_page = send("/", &format!("{websocket}{token}Origin: http://evil.example\r\n"), "");
+    assert!(from_page.starts_with("HTTP/1.1 403"), "{from_page}");
+}
 
 #[test]
 fn a_project_endpoint_lists_its_tools_and_names_its_project() {

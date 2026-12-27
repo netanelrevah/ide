@@ -12,6 +12,7 @@ use hyper::header::{
     CONNECTION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, HeaderMap, LOCATION, ORIGIN, SEC_WEBSOCKET_ACCEPT,
     SEC_WEBSOCKET_KEY, SET_COOKIE, UPGRADE,
 };
+use hyper::upgrade::Upgraded;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
@@ -234,7 +235,7 @@ fn sends_cookie(headers: &HeaderMap, cookie: &str) -> bool {
 }
 
 /// A socket for `own_page`'s tab: a browser sends the cookie with another site's socket too.
-fn upgrade(mut request: Request<Incoming>, server: Arc<Server>, own_page: &str) -> Response<Full<Bytes>> {
+fn upgrade(request: Request<Incoming>, server: Arc<Server>, own_page: &str) -> Response<Full<Bytes>> {
     let headers = request.headers();
     if headers.get(ORIGIN).is_none_or(|origin| origin != own_page) {
         return refuse(StatusCode::FORBIDDEN);
@@ -242,23 +243,30 @@ fn upgrade(mut request: Request<Incoming>, server: Arc<Server>, own_page: &str) 
     if !sends_cookie(headers, &server.cookie) {
         return refuse(StatusCode::UNAUTHORIZED);
     }
-    let is_websocket = headers
+    let projects = projects_of(request.uri().query().unwrap_or_default());
+    switch_to_websocket(request, |socket| talk(socket, server, projects))
+}
+
+pub fn is_websocket_request(headers: &HeaderMap) -> bool {
+    headers
         .get(UPGRADE)
-        .is_some_and(|upgrade| upgrade.as_bytes().eq_ignore_ascii_case(b"websocket"));
-    let Some(key) = headers.get(SEC_WEBSOCKET_KEY).filter(|_| is_websocket) else {
+        .is_some_and(|upgrade| upgrade.as_bytes().eq_ignore_ascii_case(b"websocket"))
+}
+
+/// Answers a WebSocket's request, already allowed, and hands `talk` the socket.
+pub fn switch_to_websocket<T: Future<Output = ()> + Send>(
+    mut request: Request<Incoming>,
+    talk: impl FnOnce(WebSocketStream<TokioIo<Upgraded>>) -> T + Send + 'static,
+) -> Response<Full<Bytes>> {
+    let headers = request.headers();
+    let Some(key) = headers.get(SEC_WEBSOCKET_KEY).filter(|_| is_websocket_request(headers)) else {
         return refuse(StatusCode::BAD_REQUEST);
     };
     let accept = derive_accept_key(key.as_bytes());
-    let projects = projects_of(request.uri().query().unwrap_or_default());
     let upgrading = hyper::upgrade::on(&mut request);
     tokio::spawn(async move {
         if let Ok(upgraded) = upgrading.await {
-            talk(
-                WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, None).await,
-                server,
-                projects,
-            )
-            .await;
+            talk(WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, None).await).await;
         }
     });
     reply(StatusCode::SWITCHING_PROTOCOLS)
