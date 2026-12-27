@@ -57,7 +57,14 @@ export function openXterm(host: HTMLElement) {
     overviewRuler: { width: 14 },
     // A program's link (OSC 8, as Claude Code prints them): in the default browser once. xterm's own opens a blank
     // popup first, which a Tauri window hands to the browser as well.
-    linkHandler: { activate: (_, uri) => (tab ? void open(uri) : void open_url(uri)) },
+    // A program reading the mouse gets the click too, and opens the link itself; Shift (a Mac's ⌥) keeps it from the
+    // program. A tab always opens it: the program's browser would be on the server's machine.
+    linkHandler: {
+      activate: (event, uri) => {
+        if (tab) open(uri);
+        else if (term.modes.mouseTrackingMode === "none" || (mac ? event.altKey : event.shiftKey)) void open_url(uri);
+      },
+    },
     // ConPTY keeps a line in scrollback once there: more rows add blank ones under the screen, never pull lines back
     // down. xterm otherwise would, and the shell's cursor moves would land that many rows up.
     windowsPty: hostOs === "windows" ? { backend: "conpty" } : {},
