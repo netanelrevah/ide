@@ -2452,6 +2452,29 @@ test("an agent's get_open_file answers the file, caret, selection (from 1), its 
     ]);
 });
 
+test("the open file and its selection (from 1) are shared for Claude Code", async ({ page }) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\ntwo words\n" } }, { [`last-file:${alpha}`]: file });
+  const shared = async () => (await calls(page, "share_open_file")).at(-1);
+  await page.locator(".cm-content").focus();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Shift+End");
+  const [start, end] = [
+    { line: 2, column: 1 },
+    { line: 2, column: 10 },
+  ];
+  await expect
+    .poll(shared)
+    .toEqual({ project: alpha, openFile: { path: file, selected_text: "two words", start, end } });
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(shared).toEqual({ project: alpha, openFile: { path: file, selected_text: "", start: end, end } });
+});
+
+test("no open file is shared as none", async ({ page }) => {
+  await launch(page, { projects: [alpha] });
+  await expect.poll(() => calls(page, "share_open_file")).toEqual([{ project: alpha, openFile: null }]);
+});
+
 test("an agent's open_file opens a checkout-relative path at its line and column, caret history taking it; a missing file is its error; another project's call isn't this window's", async ({
   page,
 }) => {

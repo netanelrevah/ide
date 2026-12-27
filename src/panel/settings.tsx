@@ -66,6 +66,10 @@ export function Settings({ onBack }: { onBack: () => void }) {
       >
         {agent ?? "Add the editor tools to Claude Code"}
       </button>
+      <p>
+        A Claude Code in the IDE's shells knows your open file and selection. To see its edits in the terminal when it
+        asks to make them, set "Diff tool" to "terminal" in its <code>/config</code>.
+      </p>
       <LanguageServerSettings />
       <h2>About</h2>
       <details class="notices" onToggle={readNotices}>

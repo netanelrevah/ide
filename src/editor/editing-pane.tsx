@@ -2,7 +2,7 @@
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { missing_files, pick_file, read_file, write_file } from "../ipc/files";
-import { onAgentRequest } from "../ipc/mcp";
+import { onAgentRequest, share_open_file } from "../ipc/mcp";
 import { useBinding } from "../keymap";
 import { Search } from "../search/search";
 import { slashed } from "../window/topbar";
@@ -233,6 +233,16 @@ export function EditingPane({
   const latest = useRef<Latest>({ active, cwd, file, view, onOpen, ...tools });
   latest.current = { active, cwd, file, view, onOpen, ...tools };
   useAgentTools(project, latest);
+  // Once the caret rests: a drag moves it many times. `caret` is a new one on each move and selection.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!file || !view) return share_open_file(project, null);
+      const { from, to } = view.state.selection.main;
+      const [start, end] = [positionOf(view.state, from), positionOf(view.state, to)];
+      share_open_file(project, { path: file.path, selected_text: view.state.sliceDoc(from, to), start, end });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [project, file?.path, view, caret]);
   const languageServers = useLanguageServers(project, cwd, onOpen);
   useLanguageServerKeys(active, latest);
   const server = file && languageServers.serverFor(file.path);

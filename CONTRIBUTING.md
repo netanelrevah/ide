@@ -136,6 +136,8 @@ core/                 ide-core: the IDE's Rust without Tauri (a library); build.
                       events; notify drops an overflow silently, so the webview also refreshes on focus
   src/mcp_server.rs   The MCP server the shells' agents call (an endpoint per shell): project and notes tools answered
                       here, editor tools (open, highlight, tour) relayed to the project's window
+  src/claude_code.rs  Claude Code's own IDE connection, a WebSocket on the MCP server's port: a `claude` in a shell finds it
+                      by a lock file and the shell's environment, and is told its project's open file and selection
   src/notes.rs        A project's notes in the app data folder (`projects/<hex>.json`): snippets, bookmarks and each
                       Claude shell's tasks, edited item by item by id under the file's lock; `notes-changed` after each
   src/project.rs      Project detection: the kind (Tauri app, Rust crate, Go service or workspace, Python CLI) from the manifests
