@@ -1,14 +1,20 @@
-/* Typed wrappers for core/src/ipc/modules.rs, same names as the Rust commands. */
+/* Typed wrappers for core/src/ipc/modules.rs, same names as the Rust commands, and its `modules-changed`. */
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export type Kind = "go" | "python";
 /** A workspace's modules, as folders relative to the checkout; `required`: the inactive ones the active ones need. */
 export type Workspace = { kind: Kind; active: string[]; inactive: string[]; required: string[] };
 
 export const workspaces = (root: string) => invoke<Workspace[]>("workspaces", { root });
-/** `modules` null: all, those added later too. */
+/** For the project of `root` and all its worktrees. `modules` null: all, those added later too. */
 export const set_active_modules = (root: string, kind: Kind, modules: string[] | null) =>
   invoke<void>("set_active_modules", { root, kind, modules });
+/** Calls `onChange` on every change of some project's active modules. Gives the function that stops it. */
+export const onModulesChanged = (onChange: () => void) => {
+  const stopping = listen("modules-changed", onChange);
+  return () => void stopping.then((stop) => stop());
+};
 
 /** A list in the project's own `file` that can exclude a path. */
 export type Exclude = { list: "gitignore" | "ignore" | "ty" | "ruff"; file: string; excluded: boolean };

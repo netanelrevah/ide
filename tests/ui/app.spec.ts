@@ -2241,6 +2241,15 @@ test("a module's toggle leaves it out of the searches at once, and of its langua
   await status.getByRole("button", { name: "Restart now" }).click();
   await expect.poll(async () => (await calls(page, "start_language_server")).length).toBe(2);
   await expect(status).not.toContainText("active modules changed");
+
+  // Another window's worktree of the project.
+  await page.evaluate((root) => {
+    const tauri = window as unknown as { __TAURI_INTERNALS__: { invoke(command: string, args: object): unknown } };
+    return tauri.__TAURI_INTERNALS__.invoke("set_active_modules", { root, kind: "go", modules: null });
+  }, alpha);
+  await expect(status).toContainText("active modules changed");
+  await page.keyboard.press("Control+Alt+f");
+  await expect(line).toContainText("2/2 active");
 });
 
 test("a row's menu adds it to the project's exclude lists and removes it", async ({ page }) => {

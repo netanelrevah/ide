@@ -302,6 +302,7 @@ mockIPC(
         const all = [...workspace.active, ...workspace.inactive].sort();
         workspace.active = all.filter((module) => !args.modules || args.modules.includes(module));
         workspace.inactive = all.filter((module) => !workspace.active.includes(module));
+        emit("modules-changed");
         return;
       }
       case "excludes":

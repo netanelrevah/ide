@@ -31,11 +31,13 @@ struct Active {
     modules: Option<Vec<String>>,
 }
 
-/// Searches follow at once; a language server at its next start. `modules` none: all.
+/// For the project and its worktrees: every page hears `modules-changed`. Searches follow at once; a language server at
+/// its next start. `modules` none: all.
 fn set_active_modules(caller: Caller, Active { root, kind, modules }: Active) -> Result<(), String> {
     caller.check_project(&root)?;
     caller.app.modules.set_active(Path::new(&root), kind, modules)?;
-    caller.app.file_lists.forget(&root);
+    caller.app.file_lists.forget_all();
+    caller.app.notify(None, "modules-changed", ());
     Ok(())
 }
 

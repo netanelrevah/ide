@@ -125,8 +125,9 @@ core/                 ide-core: the IDE's Rust without Tauri (a library); build.
   src/search.rs       The search's pipelines, built here and never from the webview: only these programs and
                       flags, the user's text always one option's value; Files runs fd once per project and
                       folder (`FileLists`, cleared by the watcher, a new watch and a window's focus) and fzf filters that list per keystroke
-  src/modules.rs      The active modules of a checkout's go.work and uv workspaces, kept in the app data folder's
-                      `modules/`, never in the project: what the searches leave out, gopls's `GOWORK`, ty's excludes
+  src/modules.rs      The active modules of a project's go.work and uv workspaces, shared by its worktrees, kept in the
+                      app data folder's `modules/`, never in the project: what the searches leave out, gopls's `GOWORK`,
+                      ty's excludes; `modules-changed` after each change
   src/excludes.rs     The project's own exclude lists (.gitignore, .ignore, ty's, Ruff's), edited in place
   src/git.rs          Git's runs, one per operation the IDE uses, built here: paths after `--`, no optional locks
   src/herdr.rs        herdr-core's wire over an `hc connect` child: JSON-RPC calls and framed streams

@@ -1,9 +1,9 @@
 // The modules of a checkout's workspaces (`go.work`, uv) and which are active: the ones its searches and language servers
-// work on. The selection and the files made from it are in the app data, never in the checkout. A module at the checkout's
-// root or outside it is always active, and not listed.
+// work on. The selection, one for a project and its worktrees, and the files made from it, each checkout's own, are in the
+// app data, never in the checkout. A module at the checkout's root or outside it is always active, and not listed.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -34,6 +34,9 @@ pub struct Inactive {
 
 /// A kind without an entry has every module active.
 type Selection = HashMap<Kind, BTreeSet<String>>;
+
+/// By project, which its worktrees share.
+type Selections = BTreeMap<String, Selection>;
 
 pub struct Modules {
     folder: PathBuf,
@@ -71,19 +74,27 @@ impl Modules {
             .collect())
     }
 
-    /// Makes `folders` the active modules of `kind`; none: all, those added to the workspace later too.
+    /// Makes `folders` the active modules of `kind` in every checkout of the project; none: all, those added to the
+    /// workspace later too. The project's modules that `checkout`'s branch doesn't have stay as they were.
     pub fn set_active(&self, checkout: &Path, kind: Kind, folders: Option<Vec<String>>) -> Result<(), String> {
         let _writing = self.writing.lock().unwrap();
         let mut selections = self.load()?;
         let mut selection = select(&selections, checkout);
+        let project = find_project(checkout);
         let modules = module_folders(checkout, kind);
         let active: Option<BTreeSet<String>> =
             folders.map(|folders| folders.into_iter().filter(|folder| modules.contains(folder)).collect());
         match active {
-            Some(active) if active.len() < modules.len() => selection.insert(kind, active),
+            Some(mut active) if active.len() < modules.len() => {
+                let before = selection
+                    .remove(&kind)
+                    .unwrap_or_else(|| module_folders(&project, kind));
+                active.extend(before.difference(&modules).cloned());
+                selection.insert(kind, active)
+            }
             _ => selection.remove(&kind),
         };
-        selections.insert(key(checkout), selection);
+        selections.insert(key(&project), selection);
         let text = serde_json::to_string_pretty(&selections).map_err(|e| e.to_string())?;
         let new = self.folder.join("selections.json.new");
         std::fs::create_dir_all(&self.folder)
@@ -152,13 +163,26 @@ impl Modules {
         self.folder.join("selections.json")
     }
 
-    fn load(&self) -> Result<HashMap<String, Selection>, String> {
+    /// A worktree once had its own selection: it becomes its project's, where that has none.
+    fn load(&self) -> Result<Selections, String> {
         let file = self.selections_file();
-        match std::fs::read_to_string(&file) {
-            Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HashMap::new()),
-            Err(e) => Err(format!("{}: {e}", file.display())),
+        let saved: Selections = match std::fs::read_to_string(&file) {
+            Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Selections::new(),
+            Err(e) => return Err(format!("{}: {e}", file.display())),
+        };
+        let with_project = saved.into_iter().map(|(checkout, selection)| {
+            let project = key(&find_project(Path::new(&checkout)));
+            (project, checkout, selection)
+        });
+        let (mut selections, worktrees): (Vec<_>, Vec<_>) =
+            with_project.partition(|(project, checkout, _)| project == checkout);
+        selections.extend(worktrees);
+        let mut by_project = Selections::new();
+        for (project, _, selection) in selections {
+            by_project.entry(project).or_insert(selection);
         }
+        Ok(by_project)
     }
 
     /// Writes only what changed: a running search may be reading it.
@@ -177,11 +201,9 @@ impl Modules {
     }
 }
 
-/// The checkout's own selection, else its project's (for a worktree).
-fn select(selections: &HashMap<String, Selection>, checkout: &Path) -> Selection {
+fn select(selections: &Selections, checkout: &Path) -> Selection {
     selections
-        .get(&key(checkout))
-        .or_else(|| selections.get(&key(&main_checkout(checkout)?)))
+        .get(&key(&find_project(checkout)))
         .cloned()
         .unwrap_or_default()
 }
@@ -193,11 +215,22 @@ fn key(checkout: &Path) -> String {
         .into_owned()
 }
 
-/// A worktree's `.git` is a file: `gitdir: <main checkout>/.git/worktrees/<name>`.
-fn main_checkout(worktree: &Path) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(worktree.join(".git")).ok()?;
-    let folder = worktree.join(text.strip_prefix("gitdir:")?.trim());
-    folder.ancestors().nth(3).map(Path::to_path_buf)
+/// What a worktree shares with the others: its main checkout, or its bare repository; any other checkout is its own. A
+/// worktree's `.git` is a file: `gitdir: <main checkout>/.git/worktrees/<name>`.
+fn find_project(checkout: &Path) -> PathBuf {
+    let shared = || -> Option<PathBuf> {
+        let text = std::fs::read_to_string(checkout.join(".git")).ok()?;
+        let folder = checkout.join(text.strip_prefix("gitdir:")?.trim());
+        let worktrees = folder.parent().filter(|parent| parent.ends_with("worktrees"))?;
+        let repository = worktrees.parent()?;
+        let project = if repository.ends_with(".git") {
+            repository.parent()?
+        } else {
+            repository
+        };
+        Some(project.into())
+    };
+    shared().unwrap_or_else(|| checkout.into())
 }
 
 /// The inactive modules, less those with an active one inside: a tool never enters an excluded folder.
