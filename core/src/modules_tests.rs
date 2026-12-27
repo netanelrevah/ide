@@ -196,25 +196,66 @@ fn a_folder_with_an_active_module_inside_or_of_two_kinds_stays_searched() {
     assert_eq!(folders.into_iter().collect::<Vec<_>>(), ["alone", "outer/inn"]);
 }
 
+fn add_linked_checkout(fixture: &Fixture, git_folder: &str, go_work: &str) -> PathBuf {
+    let linked = fixture.0.join("linked");
+    let git_folder = fixture.checkout().join(git_folder);
+    std::fs::create_dir_all(&git_folder).unwrap();
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(linked.join("go.work"), go_work).unwrap();
+    std::fs::write(linked.join(".git"), format!("gitdir: {}\n", git_folder.display())).unwrap();
+    linked
+}
+
+fn active_go(modules: &Modules, checkout: &Path) -> Vec<String> {
+    modules.workspaces(checkout).unwrap().remove(0).active
+}
+
 #[test]
-fn a_worktree_starts_with_its_projects_selection() {
+fn a_projects_worktrees_share_its_selection() {
     let fixture = go_fixture("worktree");
     let (modules, checkout) = (fixture.modules(), fixture.checkout());
-    let worktree = fixture.0.join("worktree");
-    std::fs::create_dir_all(checkout.join(".git/worktrees/feature")).unwrap();
-    std::fs::create_dir_all(&worktree).unwrap();
-    std::fs::copy(checkout.join("go.work"), worktree.join("go.work")).unwrap();
-    let git_folder = checkout.join(".git/worktrees/feature");
-    std::fs::write(worktree.join(".git"), format!("gitdir: {}\n", git_folder.display())).unwrap();
-    let active = |checkout: &Path| modules.workspaces(checkout).unwrap().remove(0).active;
+    let worktree = add_linked_checkout(
+        &fixture,
+        ".git/worktrees/feature",
+        "use (\n\t./api\n\t./libs/log\n\t./libs/time\n)\n",
+    );
+
+    // `old` isn't on the worktree's branch: a choice made there leaves it as it was.
+    modules
+        .set_active(&worktree, Kind::Go, Some(strings(&["api"])))
+        .unwrap();
+    assert_eq!(active_go(&modules, &worktree), ["api"]);
+    assert_eq!(active_go(&modules, &checkout), ["api", "old"]);
 
     modules
-        .set_active(&checkout, Kind::Go, Some(strings(&["api"])))
+        .set_active(&checkout, Kind::Go, Some(strings(&["libs/log"])))
         .unwrap();
-    assert_eq!(active(&worktree), ["api"]);
+    assert_eq!(active_go(&modules, &worktree), ["libs/log"]);
     modules.set_active(&worktree, Kind::Go, None).unwrap();
-    assert_eq!(active(&worktree).len(), 4);
-    assert_eq!(active(&checkout), ["api"]);
+    assert_eq!(active_go(&modules, &checkout).len(), 4);
+}
+
+#[test]
+fn a_selection_once_made_for_a_worktree_alone_becomes_its_projects() {
+    let fixture = go_fixture("worktree-alone");
+    let (modules, checkout) = (fixture.modules(), fixture.checkout());
+    let worktree = add_linked_checkout(&fixture, ".git/worktrees/feature", "use ./api\n");
+    std::fs::create_dir_all(fixture.0.join("data")).unwrap();
+    let selections = json!({key(&worktree): {"go": ["api"]}});
+    std::fs::write(modules.selections_file(), selections.to_string()).unwrap();
+    assert_eq!(active_go(&modules, &checkout), ["api"]);
+}
+
+#[test]
+fn a_submodule_has_its_own_selection() {
+    let fixture = go_fixture("submodule");
+    let (modules, checkout) = (fixture.modules(), fixture.checkout());
+    let submodule = add_linked_checkout(&fixture, ".git/modules/linked", "use (\n\t./api\n\t./old\n)\n");
+    modules
+        .set_active(&submodule, Kind::Go, Some(strings(&["old"])))
+        .unwrap();
+    assert_eq!(active_go(&modules, &submodule), ["old"]);
+    assert_eq!(active_go(&modules, &checkout).len(), 4);
 }
 
 #[test]

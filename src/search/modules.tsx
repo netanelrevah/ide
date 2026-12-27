@@ -1,8 +1,9 @@
-/* The checkout's workspace modules in the file tree: each one's toggle, and a line per workspace above the tree. An
-   inactive module is left out of the searches at once, and of its language server at the server's next start. */
+/* The checkout's workspace modules in the file tree: each one's toggle, and a line per workspace above the tree. A
+   project and its worktrees share the active ones. An inactive module is left out of the searches at once, and of its
+   language server at the server's next start. */
 import { useEffect, useRef, useState } from "preact/hooks";
 import { onFileChanged } from "../ipc/watcher";
-import { type Kind, set_active_modules, type Workspace, workspaces } from "../ipc/modules";
+import { type Kind, onModulesChanged, set_active_modules, type Workspace, workspaces } from "../ipc/modules";
 import { TechIcon } from "../shell-icon";
 import "./modules.css";
 
@@ -31,14 +32,17 @@ export function useWorkspaces(cwd: string, onChanged: (language: Kind) => void) 
     for (const kind of ["go", "python"] as const)
       if (givenModules(before, kind) !== givenModules(next, kind)) onChanged(kind);
   };
+  // After the toggles still being written, which it would show undone.
   const read = async () => {
     const turn = ++reads.current;
+    await writes.current.catch(() => undefined);
     const next = await workspaces(cwd);
     if (turn === reads.current) show(next);
   };
   useEffect(() => {
     void read();
     const stops = manifests.map((file) => onFileChanged(cwd, file, () => void read()));
+    stops.push(onModulesChanged(() => void read()));
     return () => {
       for (const stop of stops) stop();
     };
