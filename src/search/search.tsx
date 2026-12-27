@@ -16,6 +16,7 @@ import { kill, programs_on_path, write_terminal } from "../ipc/runner";
 import { type Options, read_search_command_line, searches } from "../ipc/search";
 import { commandKey, platformKeys, useBinding } from "../keymap";
 import { useRemembered } from "../remembered";
+import { placeMenu } from "../menu";
 import { hostOs } from "../web-tauri";
 import { useWorkspaces, WorkspaceLines } from "./modules";
 import { Folder, LineRow, Matches, matchedTree, type Result, rowSelection, type Selection, selectionOf } from "./tree";
@@ -601,13 +602,12 @@ export function Search(props: SearchProps) {
     void write_terminal(shell.dataset.shell, text);
     shell.querySelector("textarea")?.focus();
   };
-  const openMenu = (row: HTMLElement, x: number, y: number) => {
+  const openMenu = async (row: HTMLElement, x: number, y: number) => {
     const selection = rowSelection(row);
     select(selection);
     setMenuRow(selection);
-    menu.current!.style.insetInlineStart = `${x}px`;
-    menu.current!.style.insetBlockStart = `${y}px`;
-    menu.current!.showPopover();
+    await undefined; // the row's items are rendered: the menu is placed by its size
+    placeMenu(menu.current!, x, y);
   };
   const searchFolder = (folderPath: string) => {
     setFolder(folderPath);
@@ -628,8 +628,7 @@ export function Search(props: SearchProps) {
     else if (!shown) return;
     else if (menuKey && selectedRow) {
       const { left, bottom } = selectedRow.getBoundingClientRect();
-      openMenu(selectedRow, left, bottom);
-      menu.current!.querySelector("button")?.focus();
+      void openMenu(selectedRow, left, bottom).then(() => menu.current!.querySelector("button")?.focus());
     } else if (step) stepTo(step);
     else if (event.key === "Enter" && inFile) setSearching(false);
     else if (event.key === "Enter" && selected) {
@@ -705,6 +704,7 @@ export function Search(props: SearchProps) {
           popover={menu}
           cwd={cwd}
           row={menuRow}
+          onOpen={openRow}
           onSearchFolder={searchFolder}
           onHistory={(historyPath) => writeToShell(`git log --follow -- ${quoted(historyPath)}`)}
           onDelete={(deleted) =>

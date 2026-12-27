@@ -7,6 +7,7 @@ import { ask } from "../ask";
 import type { Branch } from "../git/git";
 import { call_git_push, call_git_switch } from "../ipc/git";
 import type { Call } from "../ipc/runner";
+import { copyItem, showMenu } from "../menu";
 
 type Props = {
   list: (remote: boolean) => Promise<Branch[]>;
@@ -52,6 +53,15 @@ export function Branches({ list, refreshed, onGit }: Props) {
         onClick={() => {
           if (!current) run(call_git_switch(name, remote));
         }}
+        onContextMenu={(e) =>
+          showMenu(e, "Branch actions", [
+            !current && { label: "Switch to it", action: () => run(call_git_switch(name, remote)) },
+            current && { label: "Push", action: () => run(call_git_push(false)) },
+            current && { label: "Force push…", danger: true, action: forcePush },
+            "-",
+            copyItem("Copy name", name),
+          ])
+        }
       >
         <span class="stash-message">{name}</span>
         <span class="row-meta">{track}</span>

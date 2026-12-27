@@ -18,6 +18,7 @@ import {
 } from "../ipc/runner";
 import { open_url } from "../ipc/notes";
 import { mac } from "../keymap";
+import { readClipboard, showMenu } from "../menu";
 import { hostOs, tab } from "../web-tauri";
 
 /* An xterm in `host`, 80 columns (views.md), rows fitted to it, drawn with tokens.css and the host's font: xterm draws
@@ -120,6 +121,27 @@ export function openXterm(host: HTMLElement) {
     },
     true,
   );
+  const copySelection = () => {
+    void copyText(term.getSelection());
+    term.clearSelection();
+  };
+  const paste = async () => {
+    const text = await readClipboard();
+    if (text) term.paste(text);
+  };
+  // A program reading the mouse gets the right click too, unless Shift (a Mac's ⌥) keeps it from the program.
+  host.addEventListener("contextmenu", (event) => {
+    if (term.modes.mouseTrackingMode !== "none" && !(mac ? event.altKey : event.shiftKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    showMenu(event, "Terminal actions", [
+      term.hasSelection() && { label: "Copy", keys: "Ctrl+C", action: copySelection },
+      { label: "Paste", keys: "Ctrl+V", action: paste },
+      { label: "Select all", action: () => term.selectAll() },
+    ]);
+  });
   // The last written row (or the cursor's), in the buffer.
   const lastWrittenRow = () => {
     const buffer = term.buffer.active;

@@ -513,6 +513,7 @@ fn build_window(app: &AppHandle, path: &str) -> tauri::Result<WebviewWindow> {
         .visible(false) // shown once placed
         .accept_first_mouse(true) // macOS: else the click that focuses the window is dropped, not sent to the page
         .focused(false) // WebView2 would take focus on creation, over what the user works in on a session restore
+        .enable_clipboard_access() // the right-click menus' Paste reads it: WebView2 would ask each time
         .on_navigation(stay_on_page(app))
         .on_new_window(|url, _| {
             let _ = open_url(url.as_str());

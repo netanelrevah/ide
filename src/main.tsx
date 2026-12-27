@@ -1,10 +1,17 @@
 import { render } from "preact";
 import { App } from "./app";
 import { Keymap, mac } from "./keymap";
+import { showFieldMenu } from "./menu";
 import { connected } from "./web-tauri";
 
 // No WebView menu (Back, Refresh, Print…); our own menus open from their elements' onContextMenu.
-addEventListener("contextmenu", (e) => e.preventDefault());
+addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  const field = (e.target as Element).closest<HTMLInputElement | HTMLTextAreaElement>(
+    "input:not([type=checkbox], [type=radio]), textarea",
+  );
+  if (field) showFieldMenu(e, field);
+});
 // A Mac fires it on the press, and the release would light-dismiss the menu it opens: it waits for the release there.
 addEventListener(
   "contextmenu",

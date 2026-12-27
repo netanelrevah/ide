@@ -4,6 +4,7 @@ import { Component } from "preact";
 import { useEffect, useLayoutEffect, useReducer, useRef } from "preact/hooks";
 import { forgetOldRuns, RUN_LINES_KEPT, trimRunOutput } from "./git";
 import type { Call, Event } from "../ipc/runner";
+import { copyItem, showMenu } from "../menu";
 
 /** `argv`: what Rust runs, known once it started. */
 type Run = { cwd: string; argv: string[]; events: Event[] };
@@ -107,11 +108,23 @@ class RunBlock extends Component<RunBlockProps> {
   }
   render({ run }: RunBlockProps) {
     const exit = exitOf(run);
+    const command = run.argv.join(" ");
     const lines = run.events.filter((e) => "line" in e).slice(-RUN_LINES_KEPT); // a running one isn't trimmed yet
     return (
-      <section class="run">
-        <header title={run.argv.join(" ")}>
-          <b>{run.argv.join(" ")}</b>
+      // biome-ignore lint/a11y/noStaticElementInteractions: the section only catches the right click
+      <section
+        class="run"
+        onContextMenu={(e) => {
+          const selected = getSelection()!.toString();
+          showMenu(e, "Run actions", [
+            !!selected && copyItem("Copy", selected),
+            copyItem("Copy command", command),
+            lines.length > 0 && copyItem("Copy output", lines.map((e) => e.line).join("\n")),
+          ]);
+        }}
+      >
+        <header title={command}>
+          <b>{command}</b>
           <i class={exit && exit.code !== 0 ? "fail" : ""}>{exit ? `exit ${exit.code ?? "killed"}` : "running"}</i>
         </header>
         {lines.length > 0 && (

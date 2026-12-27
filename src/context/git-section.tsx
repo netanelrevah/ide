@@ -19,6 +19,7 @@ import {
 } from "../ipc/git";
 import type { Call } from "../ipc/runner";
 import { commandKey } from "../keymap";
+import { copyItem, showMenu } from "../menu";
 import { indent, toggled } from "./section";
 
 const ROWS_SHOWN = 500; // per list: a lost .gitignore lists tens of thousands, too many rows to render
@@ -162,6 +163,13 @@ export function Git({
       return !e;
     });
   const run = (start: Call) => report(onGit(start));
+  const showStash = (hash: string) => {
+    report(onStash(hash, call_git_stash_show));
+    onShowOutputs();
+  };
+  const runOnStash = async (hash: string, message: string, { label, call }: (typeof stashActions)[number]) => {
+    if (label !== "Drop" || (await ask("Drop the stash", <>Drop “{message}”?</>))) report(onStash(hash, call));
+  };
   const anyChange = typeof status === "object" && status.staged.length + status.changes.length > 0;
   const list = (label: keyof typeof staging, changes: Change[]) => {
     const { label: move, sign, call } = staging[label];
@@ -172,7 +180,20 @@ export function Git({
       </button>
     );
     const row = (c: Change, depth = 0) => (
-      <div key={c.path} class="git-row">
+      // biome-ignore lint/a11y/noStaticElementInteractions: the buttons inside are the controls; the div only catches the right click
+      <div
+        key={c.path}
+        class="git-row"
+        onContextMenu={(e) =>
+          showMenu(e, "Change actions", [
+            { label: "Open", action: () => onOpen(c.path) },
+            { label: move, action: () => run(call(c.path)) },
+            "-",
+            copyItem("Copy name", c.path.split("/").at(-1)!),
+            copyItem("Copy path", c.path),
+          ])
+        }
+      >
         <ChangeRow
           change={c}
           open={c.path === open}
@@ -190,7 +211,16 @@ export function Git({
           const expanded = !collapsed.includes(key);
           return (
             <Fragment key={folder.path}>
-              <div class="git-row">
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: the buttons inside are the controls; the div only catches the right click */}
+              <div
+                class="git-row"
+                onContextMenu={(e) =>
+                  showMenu(e, "Folder actions", [
+                    { label: `${move} all in it`, action: () => run(call(folder.path)) },
+                    copyItem("Copy path", folder.path),
+                  ])
+                }
+              >
                 <button
                   class="section-row"
                   style={indent(depth)}
@@ -290,33 +320,37 @@ export function Git({
               {list("Changes", status.changes)}
               {stashes.length > 0 && <div class="git-list-header">Stashes · {stashes.length}</div>}
               {stashes.map(({ hash, age, message }) => (
-                <div key={hash} class="git-row">
-                  <button
-                    class="section-row"
-                    title={message}
-                    onClick={() => {
-                      report(onStash(hash, call_git_stash_show));
-                      onShowOutputs();
-                    }}
-                  >
+                // biome-ignore lint/a11y/noStaticElementInteractions: the buttons inside are the controls; the div only catches the right click
+                <div
+                  key={hash}
+                  class="git-row"
+                  onContextMenu={(e) =>
+                    showMenu(e, "Stash actions", [
+                      { label: "Show the diff", action: () => showStash(hash) },
+                      ...stashActions.map((action) => ({
+                        label: action.label === "Drop" ? "Drop…" : action.label,
+                        danger: action.label === "Drop",
+                        action: () => runOnStash(hash, message, action),
+                      })),
+                      "-",
+                      copyItem("Copy message", message),
+                    ])
+                  }
+                >
+                  <button class="section-row" title={message} onClick={() => showStash(hash)}>
                     <span class="stash-message">{message}</span>
                     <span class="row-meta">{age}</span>
                   </button>
                   <span class="stash-actions">
-                    {stashActions.map(({ label, sign, call }) => (
+                    {stashActions.map((action) => (
                       <button
-                        key={label}
+                        key={action.label}
                         class="stage"
-                        title={label}
-                        aria-label={`${label} ${message}`}
-                        onClick={() =>
-                          (label === "Drop"
-                            ? ask("Drop the stash", <>Drop “{message}”?</>)
-                            : Promise.resolve(true)
-                          ).then((yes) => yes && report(onStash(hash, call)))
-                        }
+                        title={action.label}
+                        aria-label={`${action.label} ${message}`}
+                        onClick={() => runOnStash(hash, message, action)}
                       >
-                        {sign}
+                        {action.sign}
                       </button>
                     ))}
                   </span>

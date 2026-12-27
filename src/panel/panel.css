@@ -175,11 +175,9 @@
   border-radius: var(--radius-6);
 }
 .row:hover,
-.row.menu-open {
+.row.menu-open,
+.row:has(.menu-open) {
   background: var(--bg-hover);
-}
-.row.menu-open {
-  anchor-name: --row;
 }
 .row-main {
   flex: 1;
@@ -356,12 +354,6 @@
     font-size: 11px;
     white-space: pre-wrap;
   }
-}
-.row-menu {
-  position-anchor: --row;
-  top: calc(anchor(bottom) - 4px);
-  inset-inline-end: calc(anchor(end) + 8px);
-  position-try-fallbacks: flip-block;
 }
 
 .fab {
