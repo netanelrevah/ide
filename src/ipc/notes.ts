@@ -21,10 +21,19 @@ export const forget_notes = (project: string, list: string) => invoke<void>("for
 /** In the default browser; http(s) only. */
 export const open_url = (url: string) => invoke<void>("open_url", { url });
 
-/** Hears every change to project `project`'s list `list`, the user's or an agent's. Gives the function that stops it. */
+/** Calls `onChange` once it hears project `project`'s list `list`, then on every change, the user's or an agent's: a
+    list read before that would miss a change in between. Gives the function that stops it. */
 export const onNotesChanged = (project: string, list: string, onChange: () => void) => {
+  let stopped = false;
+  const hear = () => {
+    if (!stopped) onChange();
+  };
   const stopping = listen<{ project: string; list: string }>("notes-changed", ({ payload }) => {
-    if (payload.project === project && payload.list === list) onChange();
+    if (payload.project === project && payload.list === list) hear();
   });
-  return () => void stopping.then((stop) => stop());
+  void stopping.then(hear);
+  return () => {
+    stopped = true;
+    void stopping.then((stop) => stop());
+  };
 };

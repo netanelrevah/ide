@@ -232,17 +232,50 @@ body:has(.project) {
     color: var(--problem-text);
   }
 }
-.command-text,
-.note {
+.command-text {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.note:not(button) {
-  padding: 2px 6px;
+.notes .note-chip {
+  position: relative;
+  align-items: start;
+  background: var(--bg-section);
+
+  & + & {
+    margin-block-start: 4px;
+  }
+  &:hover {
+    background: var(--bg-hover);
+  }
+  &:has(> button.note:active) {
+    background: var(--bg-selected);
+  }
+  > :is(.task-state, .note-edit, .note-remove) {
+    padding-block: 4px;
+  }
 }
-[data-state="done"] > .note {
+.note {
+  flex-direction: column;
+  gap: 0;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+button.note {
+  cursor: pointer;
+}
+.note-context {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 16px;
+  white-space: pre-wrap;
+}
+[data-state="done"] > .note > .note-title {
   color: var(--text-muted);
   text-decoration: line-through;
 }
@@ -259,7 +292,18 @@ body:has(.project) {
   color: var(--problem-text);
 }
 .note-copied {
+  position: absolute;
+  inset-block-end: 4px;
+  inset-inline-end: 6px;
+  padding-inline: 6px;
+  border-radius: var(--radius-4);
+  background: var(--bg-selected);
   color: var(--passing);
+  pointer-events: none;
+
+  &[data-failed="true"] {
+    color: var(--problem-text);
+  }
 }
 :is(.command-paste, .note-edit, .note-remove, .note-add, .task-state) {
   border: 0;

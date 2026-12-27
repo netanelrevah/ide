@@ -1,5 +1,6 @@
 import type { RefObject } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { copyText } from "../clipboard";
 import { type Exclude, excludes, set_excluded } from "../ipc/modules";
 import { open_with, reveal_path } from "../ipc/projects";
 import { hostOs, tab } from "../web-tauri";
@@ -17,8 +18,6 @@ type TreeMenuProps = {
 
 type Item = [label: string, action: () => unknown];
 
-const copy = (text: string) => navigator.clipboard.writeText(text);
-
 export function TreeMenu({ popover, cwd, row, onSearchFolder, onHistory, onTerminal, onDelete }: TreeMenuProps) {
   const absolute = (path: string) => {
     const joined = path ? `${cwd}/${path}` : cwd;
@@ -35,16 +34,16 @@ export function TreeMenu({ popover, cwd, row, onSearchFolder, onHistory, onTermi
   }, [cwd, row]);
   const item = (label: string, action: () => unknown): Item => [label, action];
   const items: (Item | "-")[] = [];
-  if (row?.at) items.push(item("Copy path", () => copy(`${row.path}:${row.at!.line}`)));
+  if (row?.at) items.push(item("Copy path", () => copyText(`${row.path}:${row.at!.line}`)));
   else if (row) {
     const mac = hostOs === "macos";
     // Rust does these two on its own desktop: a tab's is the server's, and on Linux they do nothing.
     const onDesktop = !tab && hostOs !== "linux";
     const folder = row.folder ? row.path : row.path.split("/").slice(0, -1).join("/");
     items.push(
-      item("Copy name", () => copy(row.path.split("/").at(-1)!)),
-      item("Copy path", () => copy(row.path)),
-      item("Copy absolute path", () => copy(absolute(row.path))),
+      item("Copy name", () => copyText(row.path.split("/").at(-1)!)),
+      item("Copy path", () => copyText(row.path)),
+      item("Copy absolute path", () => copyText(absolute(row.path))),
       "-",
       item("Open terminal here", () => onTerminal(folder)),
     );

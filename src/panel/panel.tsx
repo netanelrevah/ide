@@ -6,6 +6,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ask } from "../ask";
+import { copyText } from "../clipboard";
 import { kill_terminal, restart_terminal_core, terminals, type Terminal, update_terminal_core } from "../ipc/runner";
 import { commandKey } from "../keymap";
 import {
@@ -458,7 +459,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
             <button
               class="menu-item"
               role="menuitem"
-              onClick={item(() => navigator.clipboard.writeText(projectsOfLine(menuFor).join("\n")))}
+              onClick={item(() => copyText(projectsOfLine(menuFor).join("\n")))}
             >
               Copy path
             </button>

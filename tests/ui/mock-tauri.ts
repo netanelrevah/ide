@@ -23,7 +23,7 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     it answers initialize and publishes one error on every opened file's first word; `exitsFirst`: the first server
     started exits with 2 before it answers; `languageServerSettings`: "project:language" → what Rust holds for it
     (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset); `notes`: a list's
-    name → its items, in every project; `filesToOpen`: project → the file `ide desktop open-file` asked for before the
+    name → its items, in every project; `failedNoteReads`: how many read_notes fail first; `filesToOpen`: project → the file `ide desktop open-file` asked for before the
     page was there. */
 export type Scenario = {
   languageServer?: {
@@ -49,6 +49,7 @@ export type Scenario = {
   notOnPath?: string[];
   updateFolder?: string;
   notes?: Record<string, Note[]>;
+  failedNoteReads?: number;
   filesToOpen?: Record<string, FileToOpen>;
 };
 export type Call = { cmd: string; args: Record<string, unknown> };
@@ -91,8 +92,10 @@ const {
   languageServerSettings = {},
   updateFolder,
   notes = {},
+  failedNoteReads = 0,
   filesToOpen = {},
 } = window.scenario;
+let noteReads = 0;
 window.openFileFromCommandLine = (project, file) => {
   filesToOpen[project] = file;
   emit("show-project", project);
@@ -251,6 +254,7 @@ mockIPC(
       case "programs_on_path":
         return args.names.filter((name: string) => !notOnPath.includes(name));
       case "read_notes":
+        if (noteReads++ < failedNoteReads) throw "the notes file is busy";
         return notes[args.list] ?? [];
       case "edit_notes":
         return editNotes(args.project, args.list, args.edit);

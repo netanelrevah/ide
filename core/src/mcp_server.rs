@@ -272,13 +272,13 @@ fn list_note_tools() -> Vec<Value> {
             ),
             "snippet" => (
                 "text",
-                json!({"text": text("The text to copy."), "title": text("Shown instead of it.")}),
+                json!({"text": text("The text to copy."), "title": text("Shown above it.")}),
             ),
             _ => (
                 "target",
                 json!({
                     "target": text("A file (absolute or project-relative, `:line` optional) or an http(s) URL."),
-                    "title": text("Shown instead of it."),
+                    "title": text("Shown above it."),
                 }),
             ),
         };

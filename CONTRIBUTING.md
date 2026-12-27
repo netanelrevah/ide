@@ -65,6 +65,7 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
   index.html          The app's page; design.html: dev-only design system page (design/design.tsx)
   tokens.css          Design tokens (colours, fonts, shapes) + local fonts; linked first
   ask.tsx             ask(): a Yes / No question in a modal <dialog>, styled like the IDE
+  clipboard.ts        copyText: every copy goes through it, as the clipboard's API can refuse or be missing
   remembered.ts       useRemembered: a project's state in localStorage, shared by the windows
   shell-icon.tsx      A shell's tab icon (Devicon plain, Simple Icons, drawn cmd, ">_"), a tech's icon
   ipc/                Typed `invoke` wrappers, one file per core/src/ipc module

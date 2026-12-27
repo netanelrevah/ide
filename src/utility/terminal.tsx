@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { type IMarker, Terminal as XTerm } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { copyText } from "../clipboard";
 import {
   attach_terminal,
   open_terminal,
@@ -98,7 +99,7 @@ export function openXterm(host: HTMLElement) {
     const ctrl = !mac && event.ctrlKey && !event.altKey;
     if (ctrl && event.code === "KeyC" && (event.shiftKey || term.hasSelection())) {
       if (event.type === "keydown" && term.hasSelection()) {
-        navigator.clipboard.writeText(term.getSelection());
+        copyText(term.getSelection());
         term.clearSelection();
       }
       return false;
