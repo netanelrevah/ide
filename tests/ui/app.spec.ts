@@ -287,6 +287,81 @@ test("snippets copy on a click; the user adds, edits and removes one, and sees t
   await expect(snippets.getByRole("listitem")).toHaveText([/status/, /cargo test/]);
 });
 
+test("a snippet copies where the page may not write the clipboard itself; a copy that fails says so on it alone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await launch(page, {
+    projects: [alpha],
+    terminals: { [alpha]: ["t7"] },
+    notes: { snippets: [{ id: "s1", text: "npm run local-release", title: "release" }] },
+  });
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () =>
+      Promise.reject(new DOMException("Document is not focused.", "NotAllowedError"));
+  });
+  const snippets = page.locator(".panes:not([inert])").getByRole("region", { name: "Snippets" });
+  await snippets.getByRole("button", { name: "release" }).first().click();
+  await expect(snippets.getByText("Copied")).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("npm run local-release");
+  await expect(snippets.getByText("Copied")).toHaveCount(0);
+  await page.evaluate(() => {
+    document.execCommand = () => false;
+  });
+  await snippets.getByRole("button", { name: "release" }).first().click();
+  await expect(snippets.getByText("Not copied")).toBeVisible();
+  await expect(snippets.getByText("Not copied")).toHaveCount(0);
+  await expect(snippets.locator(".notes-error")).toHaveCount(0);
+});
+
+test("a list that couldn't be read drops its error once it can", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] }, failedNoteReads: 2 });
+  const snippets = page.locator(".panes:not([inert])").getByRole("region", { name: "Snippets" });
+  await expect(snippets.getByText("the notes file is busy")).toBeVisible();
+  await page.evaluate(
+    (alpha) => window.agentEditsNotes(alpha, "snippets", { operation: "add", fields: { text: "cargo test" } }),
+    alpha,
+  );
+  await expect(snippets.getByRole("listitem")).toHaveText([/cargo test/]);
+  await expect(snippets.getByText("the notes file is busy")).toHaveCount(0);
+});
+
+test("a note shows its title over what it holds, both wrapped", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  const long = "docker run --rm --volume ide-linux-target:/target ".repeat(3).trim();
+  await launch(page, {
+    projects: [alpha],
+    terminals: { [alpha]: ["t7"] },
+    notes: {
+      snippets: [
+        { id: "s1", text: long, title: "build" },
+        { id: "s2", text: "git fetch\ngit status" },
+        { id: "s3", text: "cargo test" },
+      ],
+      bookmarks: [
+        { id: "b1", target: "src/a.ts:2" },
+        { id: "b2", target: "https://example.com/docs/", title: "the docs" },
+      ],
+    },
+  });
+  const utility = page.locator(".panes:not([inert])");
+  const lines = (name: string) =>
+    utility
+      .getByRole("region", { name })
+      .locator(".note")
+      .evaluateAll((notes) => notes.map((note) => [...note.children].map((line) => line.textContent)));
+  await expect.poll(() => lines("Snippets")).toEqual([["build", long], ["git fetch", "git status"], ["cargo test"]]);
+  expect(await lines("Bookmarks")).toEqual([
+    ["a.ts:2", "src/a.ts:2"],
+    ["the docs", "https://example.com/docs/"],
+  ]);
+  const context = utility.locator(".note-context").first();
+  expect(await context.evaluate((line) => line.scrollWidth <= line.clientWidth)).toBe(true);
+  expect((await context.boundingBox())!.height).toBeGreaterThan(30);
+});
+
 test("a bookmark opens its file at its line in the editor, or its URL in the browser", async ({ page }) => {
   await page.setViewportSize({ width: 2400, height: 1080 });
   const bookmarks: Note[] = [
@@ -300,7 +375,7 @@ test("a bookmark opens its file at its line in the editor, or its URL in the bro
     notes: { bookmarks },
   });
   const list = page.locator(".panes:not([inert])").getByRole("region", { name: "Bookmarks" });
-  await list.getByRole("button", { name: "a", exact: true }).click();
+  await list.getByRole("button", { name: "src/a.ts:2" }).click();
   await expect
     .poll(() => calls(page, "read_file"))
     .toContainEqual(expect.objectContaining({ path: `${alpha}/src/a.ts` }));
@@ -322,7 +397,7 @@ test("a shell running Claude shows its tasks in the commands' place; a glyph ste
   await expect(utility.getByRole("region", { name: "Commands" })).toBeVisible();
   await page.evaluate(() => window.reportStatus("t7", "claude-code"));
   const tasks = utility.getByRole("region", { name: "Tasks" });
-  await expect(tasks.getByRole("listitem")).toHaveText(["◐write tests✎×"]);
+  await expect(tasks.getByRole("listitem")).toHaveText(["◐write testsin progress✎×"]);
   await tasks.getByRole("button", { name: "write tests: in progress" }).click();
   await expect(tasks.getByRole("button", { name: "write tests: done" })).toHaveText("●");
   await page.evaluate(() => window.reportStatus("t7", null));

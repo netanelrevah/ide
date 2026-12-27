@@ -2,6 +2,7 @@
    sidebar, the shells are its rows and Context's tabs its bottom half instead. One view shows at a time; all stay mounted, so hidden shells keep running. */
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { copyText } from "../clipboard";
 import { absolutePath } from "../editor/editing-pane";
 import { QuickLook } from "../editor/editor";
 import { GitOutput, GitOutputLabel } from "../git/git-output";
@@ -208,34 +209,41 @@ function Commands({ commands, style }: { commands: Command[]; style?: Record<str
   );
 }
 
-/* Project `project`'s list `list` (none: nothing to show), as it changes on either side. */
+/* Project `project`'s list `list` (none: nothing to show), as it changes on either side. Only the last request's answer
+   shows, a slower one before it is stale; the list arriving drops an earlier error. */
 function useNotes(project: string, list?: string) {
   const [items, setItems] = useState<Note[]>([]);
   const [error, setError] = useState("");
-  useEffect(() => {
-    setItems([]);
-    if (!list) return;
-    const load = () => read_notes(project, list).then(setItems, (e) => setError(String(e)));
-    load();
-    return onNotesChanged(project, list, load);
-  }, [project, list]);
-  const edit = (change: NoteEdit) =>
-    list &&
-    edit_notes(project, list, change).then(
-      (after) => {
-        setItems(after);
-        setError("");
-      },
-      (e) => setError(String(e)),
+  const lastRequest = useRef<Promise<Note[]>>(undefined);
+  const show = (request: Promise<Note[]>) => {
+    lastRequest.current = request;
+    const ifLast = (update: () => void) => lastRequest.current === request && update();
+    request.then(
+      (after) =>
+        ifLast(() => {
+          setItems(after);
+          setError("");
+        }),
+      (error) => ifLast(() => setError(String(error))),
     );
+  };
+  useEffect(() => {
+    lastRequest.current = undefined;
+    setItems([]);
+    setError("");
+    if (list) return onNotesChanged(project, list, () => show(read_notes(project, list)));
+  }, [project, list]);
+  const edit = (change: NoteEdit) => list && show(edit_notes(project, list, change));
   return { list, items, error, setError, edit };
 }
 type Notes = ReturnType<typeof useNotes>;
 
 type NoteListProps = {
   name: string;
-  /** The form's fields, the required one first: an item shows its title, else that one. */
+  /** The form's fields, the required one first. */
   fields: string[];
+  /** An item's two lines: what it's called, and what it holds or its state. */
+  lines: (note: Note) => { title: string; context?: string };
   notes: Notes;
   empty: string;
   /** What a click on an item does, its hint in the item's title. */
@@ -247,7 +255,7 @@ type NoteListProps = {
 
 /* A list the user edits as the agents do: + adds an item, ✎ edits one in place, × removes it; in the form Ctrl+Enter
    saves, Esc cancels. */
-function NoteList({ name, fields, notes, empty, pick, mark, style }: NoteListProps) {
+function NoteList({ name, fields, lines, notes, empty, pick, mark, style }: NoteListProps) {
   // The item in the form: its id, "" for a new one.
   const [editing, setEditing] = useState<string | null>(null);
   const section = useRef<HTMLElement>(null);
@@ -279,7 +287,38 @@ function NoteList({ name, fields, notes, empty, pick, mark, style }: NoteListPro
       <button>Save</button>
     </form>
   );
-  const shown = (note: Note) => note.title || note[fields[0]!] || "";
+  const row = (note: Note) => {
+    const { title, context } = lines(note);
+    const text = (
+      <>
+        <span class="note-title">{title}</span>
+        {context && <span class="note-context">{context}</span>}
+      </>
+    );
+    return (
+      <>
+        {mark?.(note)}
+        {pick ? (
+          <button class="note" title={`${note[fields[0]!]}\n${pick.hint}`} onClick={() => pick.action(note)}>
+            {text}
+          </button>
+        ) : (
+          <span class="note">{text}</span>
+        )}
+        <button class="note-edit" aria-label={`Edit ${title}`} title="Edit" onClick={() => setEditing(note.id)}>
+          ✎
+        </button>
+        <button
+          class="note-remove"
+          aria-label={`Remove ${title}`}
+          title="Remove"
+          onClick={() => notes.edit({ operation: "remove", id: note.id })}
+        >
+          ×
+        </button>
+      </>
+    );
+  };
   return (
     <section ref={section} aria-label={name} style={style}>
       <header class="pane-header">
@@ -295,39 +334,8 @@ function NoteList({ name, fields, notes, empty, pick, mark, style }: NoteListPro
       {notes.items.length ? (
         <ol>
           {notes.items.map((note) => (
-            <li key={note.id} data-state={note.state}>
-              {editing === note.id ? (
-                form(note)
-              ) : (
-                <>
-                  {mark?.(note)}
-                  {pick ? (
-                    <button class="note" title={`${note[fields[0]!]}\n${pick.hint}`} onClick={() => pick.action(note)}>
-                      {shown(note)}
-                    </button>
-                  ) : (
-                    <span class="note" title={note[fields[0]!]}>
-                      {shown(note)}
-                    </span>
-                  )}
-                  <button
-                    class="note-edit"
-                    aria-label={`Edit ${shown(note)}`}
-                    title="Edit"
-                    onClick={() => setEditing(note.id)}
-                  >
-                    ✎
-                  </button>
-                  <button
-                    class="note-remove"
-                    aria-label={`Remove ${shown(note)}`}
-                    title="Remove"
-                    onClick={() => notes.edit({ operation: "remove", id: note.id })}
-                  >
-                    ×
-                  </button>
-                </>
-              )}
+            <li key={note.id} class="note-chip" data-state={note.state}>
+              {editing === note.id ? form(note) : row(note)}
             </li>
           ))}
         </ol>
@@ -343,6 +351,17 @@ const taskStates = [
   ["in_progress", "◐"],
   ["done", "●"],
 ] as const;
+const stateName = (state = "pending") => state.replace("_", " ");
+
+/* Without a title: a snippet goes by its first line, a bookmark by its file's or page's name. */
+function snippetLines({ text = "", title }: Note) {
+  const [first = "", ...rest] = text.trim().split("\n");
+  return title ? { title, context: text } : { title: first, context: rest.join("\n") };
+}
+const bookmarkLines = ({ target = "", title }: Note) => ({
+  title: title || target.split(/[\\/]/).filter(Boolean).at(-1) || target,
+  context: target,
+});
 
 type NotesProps = {
   cwd: string;
@@ -365,16 +384,18 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
   const tasks = useNotes(cwd, claude && shellKey ? `tasks/${shellKey}` : undefined);
   const snippets = useNotes(cwd, "snippets");
   const bookmarks = useNotes(cwd, "bookmarks");
-  const [copied, setCopied] = useState<string>();
-  const copy = (note: Note) =>
-    navigator.clipboard.writeText(note.text ?? "").then(
-      () => {
-        setCopied(note.id);
-        setTimeout(() => setCopied((shown) => (shown === note.id ? undefined : shown)), 1500);
-      },
-      (e) => snippets.setError(String(e)),
+  const [copy, setCopy] = useState<{ id: string; failed: boolean }>();
+  const copySnippet = async ({ id, text = "" }: Note) => {
+    const failed = await copyText(text).then(
+      () => false,
+      () => true,
     );
+    const ended = { id, failed };
+    setCopy(ended);
+    setTimeout(() => setCopy((shown) => (shown === ended ? undefined : shown)), 1500);
+  };
   const openBookmark = ({ target = "" }: Note) => {
+    bookmarks.setError("");
     if (/^https?:\/\//.test(target)) return void open_url(target).catch((e) => bookmarks.setError(String(e)));
     const [, path = "", line] = target.match(/^(.*?)(?::(\d+))?$/)!;
     onOpen(absolutePath(cwd, path), line ? { line: Number(line), column: 1 } : undefined);
@@ -389,6 +410,7 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
         <NoteList
           name="Tasks"
           fields={["text"]}
+          lines={({ text = "", state }) => ({ title: text, context: stateName(state) })}
           notes={tasks}
           empty={
             shellKey
@@ -400,7 +422,7 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
             return (
               <button
                 class="task-state"
-                aria-label={`${task.text}: ${state.replace("_", " ")}`}
+                aria-label={`${task.text}: ${stateName(state)}`}
                 title="Next state"
                 onClick={() => stepState(task)}
               >
@@ -417,16 +439,24 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
       <NoteList
         name="Snippets"
         fields={["text", "title"]}
+        lines={snippetLines}
         notes={snippets}
         empty="Text to copy, yours or the agent's, shows here."
-        pick={{ hint: "Click to copy", action: copy }}
-        mark={(note) => copied === note.id && <span class="note-copied">Copied</span>}
+        pick={{ hint: "Click to copy", action: copySnippet }}
+        mark={({ id }) =>
+          copy?.id === id && (
+            <span class="note-copied" data-failed={copy.failed}>
+              {copy.failed ? "Not copied" : "Copied"}
+            </span>
+          )
+        }
         style={sized(snippetsHeight)}
       />
       <div class="notes-split" onPointerDown={dragHeight(setSnippetsHeight)} />
       <NoteList
         name="Bookmarks"
         fields={["target", "title"]}
+        lines={bookmarkLines}
         notes={bookmarks}
         empty="Files and links, yours or the agent's, show here."
         pick={{ hint: "Click to open", action: openBookmark }}
