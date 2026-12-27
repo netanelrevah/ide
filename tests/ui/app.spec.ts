@@ -406,6 +406,23 @@ test("a shell running Claude shows its tasks in the commands' place; a glyph ste
   await expect.poll(() => calls(page, "forget_notes")).toEqual([{ project: alpha, list: "tasks/k7" }]);
 });
 
+test("Claude finishing and needing input each sound once; a reattached shell's first status doesn't", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    HTMLMediaElement.prototype.play = async function () {
+      document.documentElement.dataset.played = `${document.documentElement.dataset.played ?? ""} ${this.src.split("/").at(-1)}`;
+    };
+  });
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  await expect.poll(() => calls(page, "attach_terminal")).toHaveLength(1);
+  await page.evaluate(() => {
+    for (const state of ["blocked", "working", "blocked", "blocked", "working", "idle", "idle"])
+      window.reportStatus("t7", "claude-code", state);
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-played", " needs-input.mp3 finished.mp3");
+});
+
 test("each new shell gets its own key for its agent's endpoint", async ({ page }) => {
   await launch(page, { projects: [alpha] });
   const utility = page.locator(".panes:not([inert])");

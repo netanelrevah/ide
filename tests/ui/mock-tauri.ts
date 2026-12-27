@@ -65,7 +65,7 @@ declare global {
     /** Shell `id` prints `text`. */
     printTerminal: (id: string, text: string) => void;
     /** Shell `id`'s program reports itself (`app`, as Claude Code's "claude-code"), or none: it left. */
-    reportStatus: (id: string, app: string | null) => void;
+    reportStatus: (id: string, app: string | null, state?: string) => void;
     /** An agent edits project `project`'s list `list`, as through the MCP server. */
     agentEditsNotes: (project: string, list: string, edit: NoteEdit) => Note[];
     openFileFromCommandLine: (project: string, file: FileToOpen) => void;
@@ -109,8 +109,8 @@ const terminalEvents: Record<string, Channel<unknown>> = {};
 window.exitTerminal = (id) => terminalEvents[id]!.onmessage({ kind: "exit", code: 0 });
 window.giveUpReconnecting = (id) => terminalEvents[id]!.onmessage({ kind: "unreachable" });
 window.printTerminal = (id, text) => terminalEvents[id]!.onmessage([...new TextEncoder().encode(text)]);
-window.reportStatus = (id, app) =>
-  terminalEvents[id]!.onmessage({ kind: "status", status: app && { state: "idle", kind: null, app } });
+window.reportStatus = (id, app, state = "idle") =>
+  terminalEvents[id]!.onmessage({ kind: "status", status: app && { state, kind: null, app } });
 // As notes.rs, without its checks (notes_tests.rs): a change is heard by every window.
 function editNotes(project: string, list: string, edit: NoteEdit) {
   notes[list] ??= [];

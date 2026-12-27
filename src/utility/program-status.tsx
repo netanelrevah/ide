@@ -1,5 +1,17 @@
-/* A program's status in its shell's tab and its project's (Claude Code's, OSC 7501 via herdr-core): a dot. */
+/* A program's status in its shell's tab and its project's (Claude Code's, OSC 7501 via herdr-core): a dot, and a sound
+   when it finishes or needs input. The sounds are NotificationSounds.com's "Relax" and "That Was Quick", CC BY 4.0. */
 import type { ProgramStatus } from "../ipc/runner";
+
+const finished = new URL("../sounds/finished.mp3", import.meta.url).href;
+const needsInput = new URL("../sounds/needs-input.mp3", import.meta.url).href;
+
+/** Sounds a change of state. The first one heard is silent: a reattached shell repeats its last. */
+export function playStatusChange(before?: ProgramStatus["state"], after?: ProgramStatus["state"]) {
+  if (!before || !after || before === after) return;
+  const sound = after === "blocked" ? needsInput : before === "working" && finished;
+  // A browser refuses until the page is first clicked.
+  if (sound) new Audio(sound).play().catch(() => undefined);
+}
 
 const urgency: ProgramStatus["state"][] = ["idle", "working", "done", "error", "blocked"];
 const said = { idle: "idle", working: "working", done: "done", error: "failed", blocked: "needs input" };
