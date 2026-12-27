@@ -928,6 +928,33 @@ test("Alt+← in a terminal goes to the shell, not to caret history", async ({ p
   await expect.poll(() => calls(page, "write_terminal")).toEqual([{ id: "t1", data: "\x1b[1;3D" }]);
 });
 
+test("a terminal's link opens once: a program reading the mouse opens its own, Shift+click opens it here", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha] });
+  await page.locator(".panes:not([inert])").getByText("Click to open Terminal").click();
+  await expect.poll(() => calls(page, "open_terminal")).toHaveLength(1);
+  const url = "https://example.com/docs";
+  await page.evaluate(
+    (url) => window.printTerminal("t1", `\x1b[2J\x1b[H\x1b]8;;${url}\x1b\\documentation\x1b]8;;\x1b\\`),
+    url,
+  );
+  const link = page.locator(".xterm-rows > div").first().getByText("documentation");
+  // xterm's screen, which takes the mouse, lies over its rows: hence `force`.
+  await link.click({ force: true });
+  await expect.poll(() => calls(page, "open_url")).toEqual([{ url }]);
+
+  await page.evaluate(() => window.printTerminal("t1", "\x1b[?1000h\x1b[?1006h"));
+  await expect(page.locator(".enable-mouse-events")).toHaveCount(1);
+  await link.click({ force: true });
+  await expect
+    .poll(async () => (await calls(page, "write_terminal")).map(({ data }) => data))
+    .toContainEqual(expect.stringContaining("\x1b[<0;"));
+  expect(await calls(page, "open_url")).toEqual([{ url }]);
+  await link.click({ force: true, modifiers: ["Shift"] });
+  await expect.poll(() => calls(page, "open_url")).toEqual([{ url }, { url }]);
+});
+
 test("F1 lists the focused pane's keys", async ({ page }) => {
   await launch(page, { projects: [alpha] });
   await page.keyboard.press("F1");
