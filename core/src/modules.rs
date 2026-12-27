@@ -424,18 +424,16 @@ fn build_replace(folder: &Path, directive: &[String]) -> (String, String) {
     (line, target)
 }
 
-/// Go reads a quoted `\` as an escape, and takes `/` on Windows.
+/// Go compares an absolute `use` with a module's folder as text: the system's separators, and no `..`.
 fn quote_path(path: &Path) -> String {
-    let path: PathBuf = path.components().collect();
-    let path = path.to_string_lossy();
-    format!(
-        "{:?}",
-        if cfg!(windows) {
-            path.replace('\\', "/")
-        } else {
-            path.into_owned()
+    let mut cleaned = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => drop(cleaned.pop()),
+            component => cleaned.push(component),
         }
-    )
+    }
+    format!("{:?}", cleaned.to_string_lossy())
 }
 
 #[cfg(test)]

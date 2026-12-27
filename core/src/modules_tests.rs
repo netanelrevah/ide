@@ -124,13 +124,23 @@ fn the_generated_go_work_replaces_the_inactive_modules() {
         "replace example.com/both => example.com/pinned v1.2.3".into(),
         format!("replace example.com/log => {}", fixture.quoted("libs/log")),
         format!("replace example.com/time => {}", fixture.quoted("libs/time")),
-        format!("replace example.com/clock => {}", fixture.quoted("libs/time/../clock")),
+        format!("replace example.com/clock => {}", fixture.quoted("libs/clock")),
         format!("replace example.com/old => {}", fixture.quoted("old")),
     ];
     assert_eq!(
         std::fs::read_to_string(file).unwrap().lines().collect::<Vec<_>>(),
         expected
     );
+}
+
+#[test]
+fn quoted_paths_are_as_go_writes_a_folder() {
+    let (path, quoted) = if cfg!(windows) {
+        (r"C:\work\repo\../outside/api", r#""C:\\work\\outside\\api""#)
+    } else {
+        ("/work/repo/../outside/api", r#""/work/outside/api""#)
+    };
+    assert_eq!(quote_path(Path::new(path)), quoted);
 }
 
 #[test]
