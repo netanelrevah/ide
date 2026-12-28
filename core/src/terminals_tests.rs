@@ -119,6 +119,55 @@ fn a_program_asking_the_cell_size_gets_the_one_the_window_showed() {
 }
 
 #[test]
+fn a_shell_two_ides_show_takes_the_size_of_the_one_in_use_and_tells_the_other() {
+    let project = std::env::temp_dir();
+    let project = project.to_str().unwrap();
+    with_core("size", async |terminals| {
+        let other = Arc::new(Terminals {
+            session: terminals.session.clone(),
+            ..Terminals::default()
+        });
+        let record = || {
+            let messages = Arc::new(Mutex::new(Vec::new()));
+            let json = messages.clone();
+            let events = Channel::new(move |body| {
+                if let Body::Json(message) = body {
+                    json.lock()
+                        .unwrap()
+                        .push(serde_json::from_str::<Value>(&message).unwrap());
+                }
+            });
+            (messages, events)
+        };
+        let hear_size = async |messages: &Mutex<Vec<Value>>, cols: u16, rows: u16| {
+            let size = json!({"kind": "size", "cols": cols, "rows": rows});
+            let heard = async {
+                while messages.lock().unwrap().last() != Some(&size) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            };
+            let heard = tokio::time::timeout(Duration::from_secs(10), heard).await;
+            assert!(heard.is_ok(), "no {size} in {:?}", messages.lock().unwrap());
+        };
+        let (messages, events) = record();
+        let id = terminals
+            .open(project, project, project, "k1", None, json!({}), 80, 24, "w1", events)
+            .await
+            .unwrap();
+        let (other_messages, other_events) = record();
+        other.attach(&id, 100, 30, "w1", other_events).await.unwrap();
+        // The core reads a connection in order: by the list's answer it has taken the reply.
+        terminals.write_reply(&id, b"\x1b[O").unwrap();
+        let listed = terminals.herdr().await.unwrap().call("terminal.list", json!({})).await;
+        assert_eq!(listed.unwrap()["terminals"][0]["cols"], 100);
+        hear_size(&messages, 100, 30).await;
+        terminals.resize(&id, 80, 24).unwrap();
+        hear_size(&other_messages, 80, 24).await;
+        terminals.kill(&id).await.unwrap();
+    });
+}
+
+#[test]
 fn a_core_restart_reattaches_the_shown_shell_without_an_exit() {
     let project = std::env::temp_dir();
     let project = project.to_str().unwrap();

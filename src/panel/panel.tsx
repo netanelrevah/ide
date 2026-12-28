@@ -6,22 +6,22 @@ import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ask } from "../ask";
-import { kill_terminal, restart_terminal_core, terminals, type Terminal, update_terminal_core } from "../ipc/runner";
-import { commandKey, platformKeys } from "../keymap";
-import { copyItem, folderLabel, onDesktop, showMenu } from "../menu";
 import {
   detect_project,
   forget_project,
   open_project,
+  type Project,
   pick_project,
   project_windows,
   quit,
   recent_projects,
   reveal_path,
-  type Project,
 } from "../ipc/projects";
+import { kill_terminal, restart_terminal_core, type Terminal, terminals, update_terminal_core } from "../ipc/runner";
 import { check_for_updates, install_update, pending_update } from "../ipc/updater";
-import { ShellIcon, shellName, TechIcon, type Tech } from "../shell-icon";
+import { commandKey, platformKeys } from "../keymap";
+import { copyItem, folderLabel, onDesktop, showMenu } from "../menu";
+import { ShellIcon, shellName, type Tech, TechIcon } from "../shell-icon";
 import { Settings } from "./settings";
 
 /** A kind's main tech: its badge icon and --badge-* colour token; "none" for an unknown or undetected project. */
@@ -38,9 +38,9 @@ export const techOf = (project?: Project | null): Tech | "none" =>
       )[project.kind]
     : "none";
 
-export const badge = (tech: Tech | "none") => (tech === "none" ? "?" : <TechIcon name={tech} />);
+export const renderBadge = (tech: Tech | "none") => (tech === "none" ? "?" : <TechIcon name={tech} />);
 
-export const icon = (d: string, size = 12) => (
+export const renderIcon = (strokes: string, size = 12) => (
   <svg
     width={size}
     height={size}
@@ -50,12 +50,12 @@ export const icon = (d: string, size = 12) => (
     stroke-width="1.5"
     aria-hidden="true"
   >
-    <path d={d} />
+    <path d={strokes} />
   </svg>
 );
 
 /* The front two rects are filled with --logo-fill, the surface under the logo (the top bar's by default). */
-export const logo = (size: number) => (
+export const renderLogo = (size: number) => (
   <svg
     width={size}
     height={size}
@@ -81,7 +81,7 @@ export const logo = (size: number) => (
 
 /** A recents line's projects: one, or those a window had together (tab-separated, as tray.rs writes them). */
 const projectsOfLine = (line: string) => line.split("\t");
-const name = (line: string) =>
+const projectNames = (line: string) =>
   projectsOfLine(line)
     .map((path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path)
     .join(", ");
@@ -98,9 +98,9 @@ type PanelTab = (typeof tabs)[number];
 
 export const PanelTabs = ({ tab, onSelect }: { tab: PanelTab; onSelect: (tab: PanelTab) => void }) => (
   <div class="panel-tabs" role="tablist">
-    {tabs.map((t) => (
-      <button key={t} role="tab" aria-selected={tab === t} onClick={() => onSelect(t)}>
-        {t}
+    {tabs.map((title) => (
+      <button key={title} role="tab" aria-selected={tab === title} onClick={() => onSelect(title)}>
+        {title}
       </button>
     ))}
   </div>
@@ -108,13 +108,13 @@ export const PanelTabs = ({ tab, onSelect }: { tab: PanelTab; onSelect: (tab: Pa
 
 /** The Terminals tab. `windows`: window label → its projects, for "In …". `error`: herdr-core's (not installed, say). */
 export function TerminalList({
-  terminals,
+  shells,
   windows,
   error,
   onShow,
   onKill,
 }: {
-  terminals: Terminal[];
+  shells: Terminal[];
   windows: Record<string, string[]>;
   error: string;
   onShow: (cwd: string) => void;
@@ -122,40 +122,45 @@ export function TerminalList({
 }) {
   return (
     <ul class="project-list">
-      {terminals.map((t) => (
+      {shells.map((shell) => (
         <li
-          key={t.id}
+          key={shell.id}
           class="row"
-          onContextMenu={(e) =>
-            showMenu(e, `${shellName(t.shell)} ${t.id} actions`, [
-              { label: "Show", action: () => onShow(t.cwd) },
-              copyItem("Copy path", t.cwd),
+          onContextMenu={(event) =>
+            showMenu(event, `${shellName(shell.shell)} ${shell.id} actions`, [
+              { label: "Show", action: () => onShow(shell.cwd) },
+              copyItem("Copy path", shell.cwd),
               "-",
-              { label: "Kill", danger: true, action: () => onKill(t) },
+              { label: "Kill", danger: true, action: () => onKill(shell) },
             ])
           }
         >
-          <button class="row-main" title={`Show ${name(t.cwd)}`} onClick={() => onShow(t.cwd)}>
+          <button class="row-main" title={`Show ${projectNames(shell.cwd)}`} onClick={() => onShow(shell.cwd)}>
             <span class="badge">
-              <ShellIcon name={shellName(t.shell)} />
-              {t.window && <span class="live" role="img" aria-label="Shown in a window" />}
+              <ShellIcon name={shellName(shell.shell)} />
+              {shell.window && <span class="live" role="img" aria-label="Shown in a window" />}
             </span>
             <span class="text">
-              <span class="name">{name(t.cwd)}</span>
+              <span class="name">{projectNames(shell.cwd)}</span>
               <span class="meta">
-                {shellName(t.shell)} · {t.id}
+                {shellName(shell.shell)} · {shell.id}
               </span>
               <span class="path">
-                {t.window ? `In ${name(windows[t.window]?.join("\t") ?? t.window)}` : "Detached"}
+                {shell.window ? `In ${projectNames(windows[shell.window]?.join("\t") ?? shell.window)}` : "Detached"}
               </span>
             </span>
           </button>
-          <button class="more" aria-label={`Kill ${shellName(t.shell)} ${t.id}`} title="Kill" onClick={() => onKill(t)}>
-            {icon("M4 4l8 8M12 4l-8 8", 14)}
+          <button
+            class="more"
+            aria-label={`Kill ${shellName(shell.shell)} ${shell.id}`}
+            title="Kill"
+            onClick={() => onKill(shell)}
+          >
+            {renderIcon("M4 4l8 8M12 4l-8 8", 14)}
           </button>
         </li>
       ))}
-      {!terminals.length && !error && <li class="empty">No terminals running.</li>}
+      {!shells.length && !error && <li class="empty">No terminals running.</li>}
       {error && <li class="empty problem">{error}</li>}
     </ul>
   );
@@ -178,8 +183,8 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
   const checkForUpdates = () => {
     setChecked("Checking…");
     check_for_updates().then(
-      (version) => setChecked(version ? `Version ${version} is ready` : "Up to date"),
-      (error) => setChecked(String(error)),
+      (newVersion) => setChecked(newVersion ? `Version ${newVersion} is ready` : "Up to date"),
+      (failure) => setChecked(String(failure)),
     );
   };
   const search = useRef<HTMLInputElement>(null);
@@ -189,32 +194,37 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
     setHostError(problem);
   };
   const load = () => {
-    if (tray) terminals().then(showShells, (e) => showShells([], String(e)));
+    if (tray) {
+      terminals().then(showShells, (failure) => showShells([], String(failure)));
+    }
     return Promise.all([recent_projects(), project_windows()]).then(
-      ([r, w]) => {
-        setRecent(r);
-        setWindows(w);
-        for (const p of new Set([...Object.values(w).flat(), ...r.flatMap(projectsOfLine)]))
-          detect_project(p).then((k) => setKinds((x) => ({ ...x, [p]: k })));
+      ([recentLines, openWindows]) => {
+        setRecent(recentLines);
+        setWindows(openWindows);
+        for (const path of new Set([...Object.values(openWindows).flat(), ...recentLines.flatMap(projectsOfLine)])) {
+          detect_project(path).then((project) => setKinds((all) => ({ ...all, [path]: project })));
+        }
       },
-      (e) => setError(String(e)),
+      (failure) => setError(String(failure)),
     );
   };
-  const killShell = async (t: Terminal) => {
-    if (t.window && !(await ask("Kill the shell", `${shellName(t.shell)} in ${name(t.cwd)} is open in a window.`)))
+  const killShell = async (killed: Terminal) => {
+    const question = `${shellName(killed.shell)} in ${projectNames(killed.cwd)} is open in a window.`;
+    if (killed.window && !(await ask("Kill the shell", question))) {
       return;
-    kill_terminal(t.id).then(
-      () => setShells((all) => all.filter((s) => s.id !== t.id)),
-      (e) => setHostError(String(e)),
+    }
+    kill_terminal(killed.id).then(
+      () => setShells((all) => all.filter((shell) => shell.id !== killed.id)),
+      (failure) => setHostError(String(failure)),
     );
   };
   // herdr-core's answer under the buttons: `working` until it comes.
   const callCore = (call: Promise<string>, working: string) => {
     setCoreAnswer(working);
     setHostError("");
-    call.then(setCoreAnswer, (e) => {
+    call.then(setCoreAnswer, (failure) => {
       setCoreAnswer("");
-      setHostError(String(e));
+      setHostError(String(failure));
     });
   };
   const run = (call: Promise<unknown>) =>
@@ -232,8 +242,10 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
     return () => removeEventListener("focus", load);
   }, []);
   useEffect(() => {
-    if (!tray) return;
-    pending_update().then((v) => setUpdate(v ?? null));
+    if (!tray) {
+      return;
+    }
+    pending_update().then((pending) => setUpdate(pending ?? null));
     const unlisten = getCurrentWindow().listen<string | null>("update-ready", ({ payload }) => setUpdate(payload));
     return () => void unlisten.then((stop) => stop());
   }, []);
@@ -247,57 +259,64 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
       openFolder();
     }
   };
-  const q = query.toLowerCase();
+  const searched = query.toLowerCase();
   const matches = (line: string) =>
-    projectsOfLine(line).some((p) => [p, kinds[p]?.kind ?? ""].some((x) => x.toLowerCase().includes(q)));
+    projectsOfLine(line).some((path) => `${path}\n${kinds[path]?.kind ?? ""}`.toLowerCase().includes(searched));
   const groups: [string, string[]][] = [
     ["Open now", open.filter(matches)],
-    ["Recent", recent.filter((line) => !projectsOfLine(line).every((p) => open.includes(p)) && matches(line))],
+    ["Recent", recent.filter((line) => !projectsOfLine(line).every((path) => open.includes(path)) && matches(line))],
   ];
-  // A line of several projects: the first one's badge, "N projects" for a kind, every path.
-  const row = (p: string) => {
-    const projects = projectsOfLine(p);
-    const kind =
-      projects.length > 1
-        ? `${projects.length} projects`
-        : kinds[p] === null
-          ? "No manifest this IDE knows"
-          : kinds[p]?.kind;
+  const describeKind = (projects: string[]) => {
+    if (projects.length > 1) {
+      return `${projects.length} projects`;
+    }
+    const project = kinds[projects[0]!];
+    return project === null ? "No manifest this IDE knows" : project?.kind;
+  };
+  const renderProjectLine = (line: string) => {
+    const projects = projectsOfLine(line);
     const tech = techOf(kinds[projects[0]!]);
     const isOpen = projects.every((project) => open.includes(project));
     const openMenu = (event: MouseEvent) =>
-      showMenu(event, `${name(p)} actions`, [
-        { label: isOpen ? "Switch to window" : "Open", keys: "Enter", action: () => openProject(p) },
-        { label: "Open in new window", keys: "Ctrl+Enter", action: () => openProject(p, true) },
+      showMenu(event, `${projectNames(line)} actions`, [
+        { label: isOpen ? "Switch to window" : "Open", keys: "Enter", action: () => openProject(line) },
+        { label: "Open in new window", keys: "Ctrl+Enter", action: () => openProject(line, true) },
         "-",
-        projects.length === 1 && onDesktop() && { label: folderLabel(), action: () => run(reveal_path(p)) },
+        projects.length === 1 && onDesktop() && { label: folderLabel(), action: () => run(reveal_path(line)) },
         copyItem(projects.length > 1 ? "Copy paths" : "Copy path", projects.join("\n")),
         "-",
-        { label: "Remove from list", danger: true, action: () => run(forget_project(p)) },
+        { label: "Remove from list", danger: true, action: () => run(forget_project(line)) },
       ]);
     return (
-      <li key={p} class="row" onContextMenu={openMenu}>
+      <li key={line} class="row" onContextMenu={openMenu}>
         <button
           class="row-main"
-          title={`${isOpen ? "Switch to" : "Open"} ${name(p)}`}
-          onClick={() => openProject(p)}
+          title={`${isOpen ? "Switch to" : "Open"} ${projectNames(line)}`}
+          onClick={() => openProject(line)}
           onKeyDown={(event) => {
-            if (!commandKey(event) || event.key !== "Enter") return;
+            if (!commandKey(event) || event.key !== "Enter") {
+              return;
+            }
             event.preventDefault();
-            openProject(p, true);
+            openProject(line, true);
           }}
         >
           <span class="badge">
-            {badge(tech)}
+            {renderBadge(tech)}
             {isOpen && <span class="live" role="img" aria-label="Open now" />}
           </span>
           <span class="text">
-            <span class="name">{name(p)}</span>
-            <span class="meta">{kind}</span>
+            <span class="name">{projectNames(line)}</span>
+            <span class="meta">{describeKind(projects)}</span>
             <span class="path">{projects.join(", ")}</span>
           </span>
         </button>
-        <button class="more" aria-label={`More actions for ${name(p)}`} aria-haspopup="menu" onClick={openMenu}>
+        <button
+          class="more"
+          aria-label={`More actions for ${projectNames(line)}`}
+          aria-haspopup="menu"
+          onClick={openMenu}
+        >
           {dots}
         </button>
       </li>
@@ -307,7 +326,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
     <main class="panel" onKeyDown={onKey}>
       {tray && (
         <header class="panel-header">
-          {logo(20)}
+          {renderLogo(20)}
           <div class="title">
             <b>IDE</b>
             <small>
@@ -349,7 +368,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
                 setSettingsOpen(true);
               }}
             >
-              {icon("M3 5h10M3 8h10M3 11h10", 14)}Settings…
+              {renderIcon("M3 5h10M3 8h10M3 11h10", 14)}Settings…
             </button>
             <button
               class="menu-item"
@@ -358,23 +377,22 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
               title={checked}
               onClick={checkForUpdates}
             >
-              {icon("M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3", 14)}
+              {renderIcon("M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3", 14)}
               {checked ?? "Check for updates"}
             </button>
             <hr />
             <button class="menu-item danger" role="menuitem" onClick={quit}>
-              {icon("M6 2.5H3v11h3M10 5l3 3-3 3M13 8H6", 14)}Quit IDE
+              {renderIcon("M6 2.5H3v11h3M10 5l3 3-3 3M13 8H6", 14)}Quit IDE
             </button>
           </div>
         </header>
       )}
       {tray && !settingsOpen && <PanelTabs tab={tab} onSelect={setTab} />}
-      {settingsOpen ? (
-        <Settings onBack={() => setSettingsOpen(false)} />
-      ) : tab === "Terminals" ? (
+      {settingsOpen && <Settings onBack={() => setSettingsOpen(false)} />}
+      {!settingsOpen && tab === "Terminals" && (
         <>
           <TerminalList
-            terminals={shells}
+            shells={shells}
             windows={windows}
             error={hostError}
             onShow={(cwd) => openProject(cwd)}
@@ -390,10 +408,10 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
                 )
               }
             >
-              {icon("M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3", 14)}Restart core
+              {renderIcon("M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3", 14)}Restart core
             </button>
             <button class="menu-item" onClick={() => callCore(update_terminal_core(), "Updating herdr-core…")}>
-              {icon("M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10", 14)}Update core
+              {renderIcon("M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10", 14)}Update core
             </button>
             {coreAnswer && (
               <small class="core-answer" role="status">
@@ -402,10 +420,11 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
             )}
           </footer>
         </>
-      ) : (
+      )}
+      {!settingsOpen && tab === "Projects" && (
         <>
           <label class="search">
-            {icon("M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M10.5 10.5 14 14", 14)}
+            {renderIcon("M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0M10.5 10.5 14 14", 14)}
             <input
               ref={search}
               type="search"
@@ -413,7 +432,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
               aria-label="Search projects"
               autofocus
               value={query}
-              onInput={(e) => setQuery(e.currentTarget.value)}
+              onInput={(event) => setQuery(event.currentTarget.value)}
             />
             <kbd>/</kbd>
           </label>
@@ -425,7 +444,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
                   {title}
                   <span>{paths.length}</span>
                 </li>,
-                ...paths.map(row),
+                ...paths.map(renderProjectLine),
               ])}
             {!groups.some(([, paths]) => paths.length) && (
               <li class="empty">{query ? `No projects match “${query}”.` : "No projects yet."}</li>
@@ -433,7 +452,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
             {error && <li class="empty problem">{error}</li>}
           </ul>
           <button class="fab" aria-label="Add a project" aria-haspopup="menu" popovertarget="add-menu">
-            {icon("M8 3v10M3 8h10", 20)}
+            {renderIcon("M8 3v10M3 8h10", 20)}
           </button>
           <div id="add-menu" class="menu add-menu" popover="auto" role="menu" aria-label="Add a project">
             <button
@@ -444,7 +463,7 @@ export function Panel({ tray, onOpened }: { tray?: boolean; onOpened?: () => voi
                 openFolder();
               }}
             >
-              {icon("M2 4.5h4l1.5 1.5H14v6.5H2z", 14)}Open folder…<kbd>{platformKeys("Ctrl+O")}</kbd>
+              {renderIcon("M2 4.5h4l1.5 1.5H14v6.5H2z", 14)}Open folder…<kbd>{platformKeys("Ctrl+O")}</kbd>
             </button>
           </div>
         </>

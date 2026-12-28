@@ -25,7 +25,9 @@ const onChange = <Payload>(event: string, concerns: (payload: Payload) => boolea
     );
   };
   const stopping = listen<Payload>(event, ({ payload }) => {
-    if (concerns(payload)) later();
+    if (concerns(payload)) {
+      later();
+    }
   });
   addEventListener("focus", later);
   return () => {
@@ -43,8 +45,10 @@ export const onGitChanged = (cwd: string, refresh: () => void) =>
     global rule (""). No focus refresh: `onFilesChanged`'s re-lists the folder already. Gives the function that stops it. */
 export const onIgnoreChanged = (cwd: string, folder: string, refresh: () => void) => {
   const stopping = listen<{ cwd: string; folders: string[] }>("ignore-changed", ({ payload }) => {
-    if (payload.cwd === cwd && payload.folders.some((f) => f === "" || f === folder || folder.startsWith(`${f}/`)))
+    const affects = (changed: string) => changed === "" || changed === folder || folder.startsWith(`${changed}/`);
+    if (payload.cwd === cwd && payload.folders.some(affects)) {
       refresh();
+    }
   });
   return () => void stopping.then((stop) => stop());
 };

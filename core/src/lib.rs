@@ -9,6 +9,7 @@ pub mod file_to_open;
 pub mod files;
 pub mod git;
 pub mod git_config;
+pub mod github;
 pub mod herdr;
 pub mod ipc;
 pub mod language_servers;

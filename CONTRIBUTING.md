@@ -30,11 +30,16 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 
 ### TypeScript (Biome)
 
-- Formatting is Biome's (`biome.json`, 120 columns): run `npm run format`, never hand-align.
+- Formatting is Biome's (`biome.json`, 120 columns), the order of the imports too: run `npm run check -- --write`, never
+  hand-align.
 - Biome lints with its recommended rules, minus `noNonNullAssertion` (`ref.current!` is the idiom) and
   `useButtonType` (only a `<form>` needs it), plus:
   - no comma operator: `() => { a(); b(); }`, never `() => (a(), b())`;
-  - no `&&` / ternary as a statement: `if (ready) start();`.
+  - no `&&` / ternary as a statement: `if (ready) { start(); }`, the braces always;
+  - no ternary in a ternary: a function with early returns, or an `&&` block per case in JSX;
+  - no name that hides an outer one (except in `tests/ui`), no assignment to a parameter;
+  - `type`, never `interface`; `string[]`, never `Array<string>`.
+- No rule on a function's length or complexity: that's for the reader to judge.
 
 ### Rust (rustfmt)
 
@@ -74,8 +79,9 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       settings.tsx: its Settings page (update lane and folder, Claude Code registration);
                       language-server-settings.tsx: its per-project language servers (on / off, command, environment, JSON)
   window/             Project window: topbar.tsx (project tabs, "+", own buttons, drag strip), project.css (layout, panes)
-  context/            Context's utility tabs (context.tsx): git-section.tsx, branches-section.tsx (switch, push), and
-                      section.tsx (the rows it shares with the search tree); watches its project (ipc/watcher.ts);
+  context/            Context's utility tabs (context.tsx): git-section.tsx, compared-files.tsx ("Compare with"),
+                      branches-section.tsx, pull-requests-section.tsx (through `gh`), change-list.tsx (files that open
+                      their diff, editor/diff-view.tsx) and section.tsx (the rows it shares with the search tree); watches its project (ipc/watcher.ts);
                       caret-history.tsx (the held-Alt box)
   editor/             Editing pane (editing-pane.tsx): the editor (editor.tsx: CodeMirror 6, 120 columns, save,
                       highlighting, git change bars and diff against the branch's base, search match marks) and its status line
@@ -86,7 +92,7 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       (lines, a diagram's elements, a tooltip above) stay until a click or a key there, or their timeout,
                       then blink and go; its tour steps through them under a bar (editing-pane.tsx)
   utility/            Utility pane: one tab bar over Context's tabs, the shells and git outputs (utility.tsx;
-                      with the sidebar, the shown shell's header leads it; its card: the shell's commands, newest
+                      with the sidebar, the shown shell's header leads it; its cards: the shell's commands, newest
                       last, pasted back on click, or its tasks while Claude runs there; snippets, copied on click;
                       bookmarks, files or URLs); terminal.tsx: xterm.js; program-status.tsx: Claude's dot and sounds
   sounds/             Claude finished, Claude needs input (NotificationSounds.com, CC BY 4.0: keep the credit)
@@ -256,7 +262,9 @@ drops, comes back, and every shown tab reattaches; after 5 minutes of failed tri
 Reconnect (`reconnect_terminals`), which tries for 5 minutes again. Shells start with `keep: true`, so a shell lost
 with its holder (or a machine restart) gets a fresh one in its last folder and the tab reattaches on `restarted`. Only
 an exit, a shell tab's × or the tray's Kill end a tab. Stopping the core is hc's business (`hc server stop`), as it ends
-the herdr app's terminals too. Rust tests run their own core (`HC_SESSION=ide-test-…`), never the user's.
+the herdr app's terminals too. A shell several IDEs (or `hc attach`) show has the size of the one used last: typed in,
+focused or resized. The others draw at that size, cut or with room left, until they're focused. Rust tests run
+their own core (`HC_SESSION=ide-test-…`), never the user's.
 
 ## Adding / bumping dependencies
 

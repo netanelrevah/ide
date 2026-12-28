@@ -6,7 +6,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { uriOf } from "../../src/editor/file-uri";
 import type { LanguageServerEvent, LanguageServerSettings } from "../../src/ipc/language-servers";
-import type { Exclude, Workspace } from "../../src/ipc/modules";
+import type { ExcludeList, Workspace } from "../../src/ipc/modules";
 import type { Note, NoteEdit } from "../../src/ipc/notes";
 import type { FileToOpen, Project } from "../../src/ipc/projects";
 import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
@@ -21,7 +21,8 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     what detect_project finds in every project (none when unset); `notOnPath`: programs programs_on_path leaves out;
     `languageServer`: the mocked server's stderr lines and its definition's place (a file and 0-based line, character);
     it answers initialize and publishes one error on every opened file's first word; `exitsFirst`: the first server
-    started exits with 2 before it answers; `languageServerSettings`: "project:language" → what Rust holds for it
+    started exits with 2 before it answers; `messages`: what it asks to show the user (window/showMessage) once a file
+    opens; `languageServerSettings`: "project:language" → what Rust holds for it
     (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset); `notes`: a list's
     name → its items, in every project; `failedNoteReads`: how many read_notes fail first; `filesToOpen`: project → the file `ide desktop open-file` asked for before the
     page was there. */
@@ -30,11 +31,12 @@ export type Scenario = {
     stderr?: string[];
     definition?: { path: string; line: number; character: number };
     exitsFirst?: boolean;
+    messages?: { type: number; message: string }[];
   };
   languageServerSettings?: Record<string, LanguageServerSettings>;
   projects: string[];
   workspaces?: Workspace[];
-  excludes?: Exclude[];
+  excludes?: ExcludeList[];
   detected?: Project;
   files?: Record<string, string>;
   recent?: string[];
@@ -54,6 +56,7 @@ export type Scenario = {
 };
 export type Call = { cmd: string; args: Record<string, unknown> };
 declare global {
+  // biome-ignore lint/style/useConsistentTypeDefinitions: only an interface merges into the DOM's Window
   interface Window {
     scenario: Scenario;
     calls: Call[];
@@ -64,6 +67,8 @@ declare global {
     giveUpReconnecting: (id: string) => void;
     /** Shell `id` prints `text`. */
     printTerminal: (id: string, text: string) => void;
+    /** Another window, used last, gives shell `id` its size. */
+    resizeFromElsewhere: (id: string, cols: number, rows: number) => void;
     /** Shell `id`'s program reports itself (`app`, as Claude Code's "claude-code"), or none: it left. */
     reportStatus: (id: string, app: string | null, state?: string) => void;
     /** An agent edits project `project`'s list `list`, as through the MCP server. */
@@ -109,6 +114,7 @@ const terminalEvents: Record<string, Channel<unknown>> = {};
 window.exitTerminal = (id) => terminalEvents[id]!.onmessage({ kind: "exit", code: 0 });
 window.giveUpReconnecting = (id) => terminalEvents[id]!.onmessage({ kind: "unreachable" });
 window.printTerminal = (id, text) => terminalEvents[id]!.onmessage([...new TextEncoder().encode(text)]);
+window.resizeFromElsewhere = (id, cols, rows) => terminalEvents[id]!.onmessage({ kind: "size", cols, rows });
 window.reportStatus = (id, app, state = "idle") =>
   terminalEvents[id]!.onmessage({ kind: "status", status: app && { state, kind: null, app } });
 // As notes.rs, without its checks (notes_tests.rs): a change is heard by every window.
@@ -117,11 +123,21 @@ function editNotes(project: string, list: string, edit: NoteEdit) {
   const items = notes[list];
   const { operation, id, index, fields } = edit as NoteEdit & { id: string; index?: number; fields: Note };
   const at = items.findIndex((item) => item.id === id);
-  if (operation !== "add" && at < 0) throw `no item "${id}": it may have been removed`;
-  if (operation === "add") items.splice(index ?? items.length, 0, { ...fields, id: `n${nextNote++}` });
-  if (operation === "update") Object.assign(items[at]!, fields);
-  if (operation === "move") items.splice(index!, 0, ...items.splice(at, 1));
-  if (operation === "remove") items.splice(at, 1);
+  if (operation !== "add" && at < 0) {
+    throw `no item "${id}": it may have been removed`;
+  }
+  if (operation === "add") {
+    items.splice(index ?? items.length, 0, { ...fields, id: `n${nextNote++}` });
+  }
+  if (operation === "update") {
+    Object.assign(items[at]!, fields);
+  }
+  if (operation === "move") {
+    items.splice(index!, 0, ...items.splice(at, 1));
+  }
+  if (operation === "remove") {
+    items.splice(at, 1);
+  }
   emit("notes-changed", { project, list });
   return [...items];
 }
@@ -129,7 +145,9 @@ window.agentEditsNotes = editNotes;
 // As Rust: the file commands take only a project open in this window.
 const open = new Set(projects);
 function checkProject(root: string) {
-  if (!open.has(root)) throw `${root}: not a project of this window`;
+  if (!open.has(root)) {
+    throw `${root}: not a project of this window`;
+  }
 }
 function emitOutput(key: string, payload: unknown) {
   const { events } = payload as { events: Channel<Event[]> };
@@ -151,6 +169,9 @@ function answerLanguageServer(events: Channel<LanguageServerEvent>, { id, method
     case "textDocument/didOpen": {
       const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } };
       const diagnostics = [{ range, severity: 1, message: "mocked problem" }];
+      for (const message of languageServer.messages ?? []) {
+        send({ method: "window/showMessage", params: message });
+      }
       return send({
         method: "textDocument/publishDiagnostics",
         params: { uri: params?.textDocument?.uri, diagnostics },
@@ -162,7 +183,9 @@ function answerLanguageServer(events: Channel<LanguageServerEvent>, { id, method
         result: definition && { uri: uriOf(definition.path), range: { start: definition, end: definition } },
       });
   }
-  if (id !== undefined) send({ id, result: null });
+  if (id !== undefined) {
+    send({ id, result: null });
+  }
 }
 mockWindows(listed ? "main" : "project-1");
 mockIPC(
@@ -183,8 +206,9 @@ mockIPC(
         "excludes",
         "set_excluded",
       ].includes(cmd)
-    )
+    ) {
       checkProject(args.root);
+    }
     // Rust builds a call's pipeline (search_tests.rs, git_tests.rs check it); here it's the command and its values, a
     // true option by its name, a false one left out.
     if (cmd.startsWith("call_")) {
@@ -193,8 +217,11 @@ mockIPC(
         ([name, value]) => !["cwd", "events"].includes(name) && value !== null && value !== false,
       );
       const argv = [cmd, ...values.flatMap(([name, value]) => (value === true ? name : value)).map(String)];
-      if (slowGit) setTimeout(() => emitOutput(argv.join(" "), payload), 300);
-      else emitOutput(argv.join(" "), payload);
+      if (slowGit) {
+        setTimeout(() => emitOutput(argv.join(" "), payload), 300);
+      } else {
+        emitOutput(argv.join(" "), payload);
+      }
       return { id: 1, pipeline: [argv] };
     }
     switch (cmd) {
@@ -202,14 +229,22 @@ mockIPC(
       case "read_search_command_line": {
         const [[program, query, ...flags] = [], ...more]: string[][] = args.pipeline;
         const options = ["matchCase", "wholeWord", "regex", "allModules"];
-        if (more.length || program !== args.command || query === undefined || flags.some((f) => !options.includes(f)))
+        if (
+          more.length ||
+          program !== args.command ||
+          query === undefined ||
+          flags.some((flag) => !options.includes(flag))
+        ) {
           return null;
+        }
         return { query, ...Object.fromEntries(options.map((option) => [option, flags.includes(option)])) };
       }
       case "start_language_server": {
         const { events } = payload as { events: Channel<LanguageServerEvent> };
         const id = languageServers.push(events);
-        if (languageServer.exitsFirst && id === 1) setTimeout(() => events.onmessage({ kind: "exit", code: 2 }), 50);
+        if (languageServer.exitsFirst && id === 1) {
+          setTimeout(() => events.onmessage({ kind: "exit", code: 2 }), 50);
+        }
         return id;
       }
       // As Rust: the defaults where nothing was saved (gopls's directory filters are Rust's own, tested there).
@@ -254,7 +289,9 @@ mockIPC(
       case "programs_on_path":
         return args.names.filter((name: string) => !notOnPath.includes(name));
       case "read_notes":
-        if (noteReads++ < failedNoteReads) throw "the notes file is busy";
+        if (noteReads++ < failedNoteReads) {
+          throw "the notes file is busy";
+        }
         return notes[args.list] ?? [];
       case "edit_notes":
         return editNotes(args.project, args.list, args.edit);
@@ -276,19 +313,23 @@ mockIPC(
           ...new TextEncoder().encode(`shell ${args.id}`),
         ]);
       case "project_terminals": {
-        const shells = (terminals[args.cwd] ?? []).map((t) =>
-          typeof t === "string" ? { id: t, checkout: args.cwd } : t,
+        const shells = (terminals[args.cwd] ?? []).map((shell) =>
+          typeof shell === "string" ? { id: shell, checkout: args.cwd } : shell,
         );
         return new Promise((done) => setTimeout(() => done(shells), slowTerminals ? 500 : 0));
       }
       case "read_file":
-        if (!(args.path in files)) throw "The system cannot find the file specified. (os error 2)";
+        if (!(args.path in files)) {
+          throw "The system cannot find the file specified. (os error 2)";
+        }
         return files[args.path];
       case "missing_files":
         return args.paths.filter((path: string) => !(path in files));
       case "write_file": {
         const write = () => {
-          if (args.expected !== null && files[args.path] !== args.expected) throw "changed on disk, not saved";
+          if (args.expected !== null && files[args.path] !== args.expected) {
+            throw "changed on disk, not saved";
+          }
           files[args.path] = args.text;
         };
         return slowWrites ? new Promise((done) => setTimeout(done, 300)).then(write) : write();
@@ -311,8 +352,8 @@ mockIPC(
         const prefix = args.path ? `${args.root}/${args.path}/` : `${args.root}/`;
         const entries = new Map(
           Object.keys(files)
-            .filter((f) => f.startsWith(prefix))
-            .map((f) => f.slice(prefix.length).split("/"))
+            .filter((path) => path.startsWith(prefix))
+            .map((path) => path.slice(prefix.length).split("/"))
             .map(([name = "", ...rest]) => [name, rest.length > 0]),
         );
         return [...entries]
@@ -321,8 +362,9 @@ mockIPC(
       }
       case "open_checkout":
         checkProject(args.cwd);
-        if (!stdout.call_git_worktree_list?.includes(`worktree ${args.checkout}`))
+        if (!stdout.call_git_worktree_list?.includes(`worktree ${args.checkout}`)) {
           throw `${args.checkout}: not a worktree of ${args.cwd}`;
+        }
         open.add(args.checkout);
         return;
       // Rust shows a project opened from a project window in that window.

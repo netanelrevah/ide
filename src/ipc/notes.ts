@@ -6,7 +6,6 @@ import { listen } from "@tauri-apps/api/event";
 /** Mirrors `notes::Item`: its id and its list's fields: a snippet's text and title, a bookmark's target and title, a
     task's text and state. */
 export type Note = { id: string; [field: string]: string };
-/** Mirrors `notes::Edit`. */
 export type NoteEdit =
   | { operation: "add"; fields: Record<string, string>; index?: number }
   | { operation: "update"; id: string; fields: Record<string, string> }
@@ -26,10 +25,14 @@ export const open_url = (url: string) => invoke<void>("open_url", { url });
 export const onNotesChanged = (project: string, list: string, onChange: () => void) => {
   let stopped = false;
   const hear = () => {
-    if (!stopped) onChange();
+    if (!stopped) {
+      onChange();
+    }
   };
   const stopping = listen<{ project: string; list: string }>("notes-changed", ({ payload }) => {
-    if (payload.project === project && payload.list === list) hear();
+    if (payload.project === project && payload.list === list) {
+      hear();
+    }
   });
   void stopping.then(hear);
   return () => {

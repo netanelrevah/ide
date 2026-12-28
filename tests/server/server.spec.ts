@@ -1,9 +1,10 @@
 /* A tab of `ide server run` (playwright.server.config.ts): the real Rust, with shells in its own herdr-core. */
-import { expect, test, type Page } from "@playwright/test";
+
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expect, type Page, test } from "@playwright/test";
 
 // ponytail: the temporary projects, and their shells in the test's herdr-core, outlive the run.
 /** A new project, `prepare`d before its page opens. */
@@ -67,9 +68,9 @@ test("git starts a repository, and lists its new file", async ({ page }) => {
 });
 
 test("a file written beside the IDE shows in git's list, no reload", async ({ page }) => {
-  const project = await openProject(page, (project) => {
-    execFileSync("git", ["init"], { cwd: project });
-    writeFileSync(join(project, "early.txt"), "a line\n");
+  const project = await openProject(page, (folder) => {
+    execFileSync("git", ["init"], { cwd: folder });
+    writeFileSync(join(folder, "early.txt"), "a line\n");
   });
   const pane = page.getByRole("region", { name: "Utility pane" });
   await expect(pane).toContainText("early.txt");
@@ -86,7 +87,7 @@ test.describe("in another OS's browser", () => {
   test("a file's absolute path is the server's, and its menu opens nothing on the server's desktop", async ({
     page,
   }) => {
-    const project = await openProject(page, (project) => writeFileSync(join(project, "notes.txt"), "a line\n"));
+    const project = await openProject(page, (folder) => writeFileSync(join(folder, "notes.txt"), "a line\n"));
     await page.locator(".search-tree .section-row", { hasText: "notes.txt" }).click({ button: "right" });
     const items = page.getByRole("menu", { name: "Row actions" }).getByRole("menuitem");
     await expect(items.filter({ hasText: /Show in|Open with|Quick Look/ })).toHaveCount(0);
@@ -103,8 +104,9 @@ test("a slow watch doesn't hold the tab's other calls", async ({ page }) => {
     ),
   );
   await openProject(page, (project) => {
-    for (let folder = 0; folder < 20_000; folder++)
+    for (let folder = 0; folder < 20_000; folder++) {
       mkdirSync(join(project, `${folder % 100}`, `${folder}`), { recursive: true });
+    }
   });
   await watching;
   // A quick call right after it: held until the watch had walked the tree (over 700ms) when the watch ran inline.

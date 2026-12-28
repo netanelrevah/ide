@@ -3,50 +3,61 @@
    checkouts. */
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { answerYesOnEnter, ask } from "../ask";
 import { coalesce, parseWorktrees, type Worktree } from "../git/git";
 import { git } from "../git/git-output";
-import { answerYesOnEnter, ask } from "../ask";
 import { call_git_worktree_add, call_git_worktree_list, call_git_worktree_remove } from "../ipc/git";
 import { onGitChanged } from "../ipc/watcher";
 import { copyItem, pathItems, showMenu } from "../menu";
-import { badge, icon, techOf } from "../panel/panel";
+import { renderBadge, renderIcon, techOf } from "../panel/panel";
 import { StatusDot } from "../utility/program-status";
 import type { Shells } from "../utility/utility";
-import { dragProject, type MoveProject, name, projectItems, slashed, type Statuses, type Tab } from "./topbar";
+import {
+  dragProject,
+  folderName,
+  type MoveProject,
+  projectItems,
+  type Statuses,
+  type Tab,
+  withForwardSlashes,
+} from "./topbar";
 
 // localStorage, per project, so the opened ones go along when the project moves to another window.
 const openedKey = (cwd: string) => `opened-worktrees:${cwd}`;
 const readOpened = (cwd: string): string[] => JSON.parse(localStorage.getItem(openedKey(cwd)) ?? "[]");
-const worktreeName = (w: Worktree) => w.branch ?? w.head.slice(0, 7);
-const branchIcon = icon(
+const worktreeName = (worktree: Worktree) => worktree.branch ?? worktree.head.slice(0, 7);
+const branchIcon = renderIcon(
   "M5 2.5v7M5 9.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3M11 3a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3M11 6c0 3-6 2-6 3.5",
 );
-const shellIcon = icon("M2.5 4l3.5 4-3.5 4M8 12h5.5");
+const shellIcon = renderIcon("M2.5 4l3.5 4-3.5 4M8 12h5.5");
 
 /* Asks for a new branch until git takes it, git's error under the name; its checkout in a folder beside the project's,
    `<project>-worktrees/<branch>` (git makes the folder). Resolves to its path, undefined on No. */
-function createWorktree(cwd: string, branch = "", error = ""): Promise<string | undefined> {
+function createWorktree(cwd: string, refusedBranch = "", refusal = ""): Promise<string | undefined> {
+  let branch = refusedBranch;
   return ask(
     "New worktree",
     <>
-      A new branch from HEAD, checked out in <code>{name(cwd)}-worktrees</code>.
+      A new branch from HEAD, checked out in <code>{folderName(cwd)}-worktrees</code>.
       <input
         type="text"
         aria-label="Branch"
         placeholder="Branch"
         value={branch}
         autofocus
-        onInput={(e) => (branch = e.currentTarget.value.trim())}
+        onInput={(event) => (branch = event.currentTarget.value.trim())}
         onKeyDown={answerYesOnEnter}
       />
-      {error && <span class="question-error">{error}</span>}
+      {refusal && <span class="question-error">{refusal}</span>}
     </>,
   ).then((yes) => {
-    if (!yes || !branch) return undefined;
-    const path = `${slashed(cwd)}-worktrees/${branch.replaceAll("/", "-")}`;
+    if (!yes || !branch) {
+      return undefined;
+    }
+    const path = `${withForwardSlashes(cwd)}-worktrees/${branch.replaceAll("/", "-")}`;
     return git(cwd, call_git_worktree_add(path, branch)).then(
       () => path,
-      (e: Error) => createWorktree(cwd, branch, e.message),
+      (error: Error) => createWorktree(cwd, branch, error.message),
     );
   });
 }
@@ -64,11 +75,11 @@ const removeWorktree = (cwd: string, path: string) =>
       yes &&
       git(cwd, call_git_worktree_remove(path, false)).then(
         () => true,
-        (e: Error) =>
+        (error: Error) =>
           ask(
             "Remove it anyway",
             <>
-              {e.message}
+              {error.message}
               <br />
               Remove it with its changes, losing them?
             </>,
@@ -104,7 +115,7 @@ export function useWorktrees(cwds: string[]) {
             setListed((all) => ({ ...all, [cwd]: worktrees }));
             setOpenedOf(
               cwd,
-              readOpened(cwd).filter((path) => worktrees.some((w) => w.path === path)),
+              readOpened(cwd).filter((path) => worktrees.some((worktree) => worktree.path === path)),
             );
           },
           () => setListed((all) => ({ ...all, [cwd]: [] })),
@@ -114,25 +125,28 @@ export function useWorktrees(cwds: string[]) {
       return onGitChanged(cwd, refresh);
     });
     return () => {
-      for (const stop of stops) stop();
+      for (const stop of stops) {
+        stop();
+      }
     };
   }, [cwds]);
   return {
     // `running`: checkouts with shells, shown as opened ones; `gone` those of them git no longer lists (removed under
     // a running shell, as Linux allows).
     of: (cwd: string, running: string[] = []) => {
-      const main = slashed(cwd).toLowerCase();
-      const others = (listed[cwd] ?? []).filter((w) => w.path.toLowerCase() !== main);
-      const isOpened = (w: Worktree) => [...(opened[cwd] ?? []), ...running].includes(w.path);
-      const gone = running.filter((path) => path !== cwd && !others.some((w) => w.path === path));
+      const main = withForwardSlashes(cwd).toLowerCase();
+      const others = (listed[cwd] ?? []).filter((worktree) => worktree.path.toLowerCase() !== main);
+      const isOpened = (worktree: Worktree) => [...(opened[cwd] ?? []), ...running].includes(worktree.path);
+      const gone = running.filter((path) => path !== cwd && !others.some((worktree) => worktree.path === path));
       const repository = (listed[cwd] ?? []).length > 0;
-      return { opened: others.filter(isOpened), closed: others.filter((w) => !isOpened(w)), gone, repository };
+      const closed = others.filter((worktree) => !isOpened(worktree));
+      return { opened: others.filter(isOpened), closed, gone, repository };
     },
     open: (cwd: string, path: string) => setOpenedOf(cwd, [...readOpened(cwd), path]),
     forget: (cwd: string, path: string) =>
       setOpenedOf(
         cwd,
-        readOpened(cwd).filter((p) => p !== path),
+        readOpened(cwd).filter((openedPath) => openedPath !== path),
       ),
   };
 }
@@ -159,7 +173,6 @@ export function ProjectList({
   current: string;
   worktrees: Worktrees;
   shells: Shells;
-  /** Each project's editor checkout. */
   checkouts: Record<string, string>;
   onCheckout: (cwd: string, checkout: string) => void;
   onMove: MoveProject;
@@ -180,9 +193,13 @@ export function ProjectList({
   };
   const newWorktree = (cwd: string) => createWorktree(cwd).then((path) => path && worktrees.open(cwd, path));
   const remove = async (cwd: string, path: string) => {
-    if (!(await removeWorktree(cwd, path))) return;
+    if (!(await removeWorktree(cwd, path))) {
+      return;
+    }
     worktrees.forget(cwd, path);
-    if (checkouts[cwd] === path) onCheckout(cwd, cwd);
+    if (checkouts[cwd] === path) {
+      onCheckout(cwd, cwd);
+    }
   };
   const newShell = (checkout: string, label: string) => (
     <button
@@ -196,26 +213,26 @@ export function ProjectList({
   );
   return (
     <section class="sidebar-section" aria-label="Projects">
-      {tabs.map((t) => {
-        const { opened, gone, repository } = worktreesOf(t.cwd);
+      {tabs.map(({ cwd, project }) => {
+        const { opened, gone, repository } = worktreesOf(cwd);
         const rows = [
-          ...opened.map((w) => ({ path: w.path, label: worktreeName(w), gone: false })),
-          ...gone.map((path) => ({ path, label: name(path), gone: true })),
+          ...opened.map((worktree) => ({ path: worktree.path, label: worktreeName(worktree), gone: false })),
+          ...gone.map((path) => ({ path, label: folderName(path), gone: true })),
         ];
-        const own = t.cwd === shells.cwd;
-        const marked = (checkout: string) => (t.cwd === current && checkouts[t.cwd] === checkout ? "page" : undefined);
+        const own = cwd === shells.cwd;
+        const marked = (checkout: string) => (cwd === current && checkouts[cwd] === checkout ? "page" : undefined);
         return (
-          <Fragment key={t.cwd}>
+          <Fragment key={cwd}>
             {/* biome-ignore lint/a11y/noStaticElementInteractions: the buttons inside are the controls; the div only catches the right click */}
             <div
-              class={t.cwd === menuFor ? "sidebar-project-row menu-open" : "sidebar-project-row"}
-              onContextMenu={(e) =>
+              class={cwd === menuFor ? "sidebar-project-row menu-open" : "sidebar-project-row"}
+              onContextMenu={(event) =>
                 showMenu(
-                  e,
-                  `${name(t.cwd)} actions`,
-                  projectItems(t.cwd, onMove, onClose && (() => onClose(t.cwd))).then((items) => [
-                    own && { label: "New shell", action: () => shells.add(t.cwd) },
-                    repository && { label: "New worktree…", action: () => newWorktree(t.cwd) },
+                  event,
+                  `${folderName(cwd)} actions`,
+                  projectItems(cwd, onMove, onClose && (() => onClose(cwd))).then((items) => [
+                    own && { label: "New shell", action: () => shells.add(cwd) },
+                    repository && { label: "New worktree…", action: () => newWorktree(cwd) },
                     "-",
                     ...items,
                   ]),
@@ -224,22 +241,22 @@ export function ProjectList({
             >
               <button
                 class="sidebar-row sidebar-project"
-                aria-current={marked(t.cwd)}
-                onClick={() => pickCheckout(t.cwd, t.cwd)}
-                onPointerDown={(e) => dragProject(e, t.cwd, onMove)}
+                aria-current={marked(cwd)}
+                onClick={() => pickCheckout(cwd, cwd)}
+                onPointerDown={(event) => dragProject(event, cwd, onMove)}
               >
-                <span class="badge">{badge(techOf(t.project))}</span>
-                <span class="name">{name(t.cwd)}</span>
-                <StatusDot status={statuses[t.cwd]} />
+                <span class="badge">{renderBadge(techOf(project))}</span>
+                <span class="name">{folderName(cwd)}</span>
+                <StatusDot status={statuses[cwd]} />
               </button>
-              {own && newShell(t.cwd, name(t.cwd))}
+              {own && newShell(cwd, folderName(cwd))}
               {repository && (
                 <button
                   class="sidebar-add"
-                  aria-label={`Open a worktree of ${name(t.cwd)}`}
+                  aria-label={`Open a worktree of ${folderName(cwd)}`}
                   title="Open or create a worktree"
                   onClick={() => {
-                    setMenuFor(t.cwd);
+                    setMenuFor(cwd);
                     menu.current!.showPopover();
                   }}
                 >
@@ -247,57 +264,57 @@ export function ProjectList({
                 </button>
               )}
             </div>
-            {own && <div class="sidebar-checkout">{shells.of(t.cwd, name(t.cwd), () => onCheckout(t.cwd, t.cwd))}</div>}
-            {rows.map((w) => (
-              <Fragment key={w.path}>
+            {own && <div class="sidebar-checkout">{shells.of(cwd, folderName(cwd), () => onCheckout(cwd, cwd))}</div>}
+            {rows.map((row) => (
+              <Fragment key={row.path}>
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: the buttons inside are the controls; the div only catches the right click */}
                 <div
                   class="sidebar-worktree-row"
-                  onContextMenu={(e) => {
-                    const idle = !shells.checkouts.includes(w.path);
-                    showMenu(e, `${w.label} actions`, [
-                      own && !w.gone && { label: "New shell", action: () => shells.add(w.path) },
+                  onContextMenu={(event) => {
+                    const idle = !shells.checkouts.includes(row.path);
+                    showMenu(event, `${row.label} actions`, [
+                      own && !row.gone && { label: "New shell", action: () => shells.add(row.path) },
                       "-",
-                      !w.gone && copyItem("Copy branch", w.label),
-                      ...(w.gone ? [copyItem("Copy path", w.path)] : pathItems(w.path)),
+                      !row.gone && copyItem("Copy branch", row.label),
+                      ...(row.gone ? [copyItem("Copy path", row.path)] : pathItems(row.path)),
                       "-",
-                      idle && { label: "Close", action: () => worktrees.forget(t.cwd, w.path) },
-                      idle && { label: "Remove…", danger: true, action: () => remove(t.cwd, w.path) },
+                      idle && { label: "Close", action: () => worktrees.forget(cwd, row.path) },
+                      idle && { label: "Remove…", danger: true, action: () => remove(cwd, row.path) },
                     ]);
                   }}
                 >
                   <button
                     class="sidebar-row sidebar-worktree"
-                    title={w.gone ? `${w.path}: git no longer lists it` : w.path}
-                    aria-current={marked(w.path)}
-                    aria-disabled={w.gone || undefined}
-                    onClick={() => !w.gone && pickCheckout(t.cwd, w.path)}
+                    title={row.gone ? `${row.path}: git no longer lists it` : row.path}
+                    aria-current={marked(row.path)}
+                    aria-disabled={row.gone || undefined}
+                    onClick={() => !row.gone && pickCheckout(cwd, row.path)}
                   >
-                    {w.gone ? (
+                    {row.gone ? (
                       <span role="img" aria-label="Gone">
-                        {icon("M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M3.4 3.4l9.2 9.2")}
+                        {renderIcon("M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M3.4 3.4l9.2 9.2")}
                       </span>
                     ) : (
                       branchIcon
                     )}
-                    <span class="name">{w.label}</span>
+                    <span class="name">{row.label}</span>
                   </button>
-                  {own && !w.gone && newShell(w.path, w.label)}
-                  {!shells.checkouts.includes(w.path) && (
+                  {own && !row.gone && newShell(row.path, row.label)}
+                  {!shells.checkouts.includes(row.path) && (
                     <>
                       <button
                         class="sidebar-close"
-                        aria-label={`Remove ${w.label}`}
+                        aria-label={`Remove ${row.label}`}
                         title="Remove the worktree (git worktree remove)"
-                        onClick={() => remove(t.cwd, w.path)}
+                        onClick={() => remove(cwd, row.path)}
                       >
-                        {icon("M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5")}
+                        {renderIcon("M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5")}
                       </button>
                       <button
                         class="sidebar-close"
-                        aria-label={`Close ${w.label}`}
+                        aria-label={`Close ${row.label}`}
                         title="Close (the worktree stays)"
-                        onClick={() => worktrees.forget(t.cwd, w.path)}
+                        onClick={() => worktrees.forget(cwd, row.path)}
                       >
                         ×
                       </button>
@@ -305,7 +322,7 @@ export function ProjectList({
                   )}
                 </div>
                 {own && (
-                  <div class="sidebar-checkout">{shells.of(w.path, w.label, () => onCheckout(t.cwd, w.path))}</div>
+                  <div class="sidebar-checkout">{shells.of(row.path, row.label, () => onCheckout(cwd, row.path))}</div>
                 )}
               </Fragment>
             ))}
@@ -318,20 +335,20 @@ export function ProjectList({
         ref={menu}
         role="menu"
         aria-label="Worktrees"
-        onToggle={(e) => e.newState === "closed" && setMenuFor("")}
+        onToggle={(event) => event.newState === "closed" && setMenuFor("")}
       >
-        {worktreesOf(menuFor).closed.map((w) => (
+        {worktreesOf(menuFor).closed.map((worktree) => (
           <button
-            key={w.path}
+            key={worktree.path}
             class="menu-item"
             role="menuitem"
-            title={w.path}
+            title={worktree.path}
             onClick={() => {
               menu.current!.hidePopover();
-              worktrees.open(menuFor, w.path);
+              worktrees.open(menuFor, worktree.path);
             }}
           >
-            {worktreeName(w)}
+            {worktreeName(worktree)}
           </button>
         ))}
         <button

@@ -1,47 +1,58 @@
 import { render } from "preact";
 import { App } from "./app";
-import { Keymap, mac } from "./keymap";
+import { isMac, Keymap } from "./keymap";
 import { showFieldMenu } from "./menu";
-import { connected } from "./web-tauri";
+import { serverConnection } from "./web-tauri";
 
 // No WebView menu (Back, Refresh, Print…); our own menus open from their elements' onContextMenu.
-addEventListener("contextmenu", (e) => {
-  e.preventDefault();
-  const field = (e.target as Element).closest<HTMLInputElement | HTMLTextAreaElement>(
+addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+  const field = (event.target as Element).closest<HTMLInputElement | HTMLTextAreaElement>(
     "input:not([type=checkbox], [type=radio]), textarea",
   );
-  if (field) showFieldMenu(e, field);
+  if (field) {
+    showFieldMenu(event, field);
+  }
 });
 // A Mac fires it on the press, and the release would light-dismiss the menu it opens: it waits for the release there.
 addEventListener(
   "contextmenu",
-  (e) => {
-    if (!mac || !e.buttons) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    const released = { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY };
-    addEventListener("pointerup", () => setTimeout(() => e.target!.dispatchEvent(new MouseEvent(e.type, released))), {
-      once: true,
-    });
+  (event) => {
+    if (!isMac || !event.buttons) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const { target, type, clientX, clientY } = event;
+    const openOnRelease = () =>
+      setTimeout(() =>
+        target!.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY })),
+      );
+    addEventListener("pointerup", openOnRelease, { once: true });
   },
   true,
 );
-addEventListener("keydown", (e) => Keymap.press(e), true);
+addEventListener("keydown", (event) => Keymap.press(event), true);
 
 /* The wheel scrolls half of WebView2's distance, smoothly, toward a target that keeps growing while the scroll runs.
    Terminals keep xterm's own scrolling. */
 const wheelTargets = new WeakMap<Element, number>();
 addEventListener(
   "wheel",
-  (e) => {
-    if (e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-    for (let element = e.target as Element | null; element; element = element.parentElement) {
-      if (element.classList.contains("xterm")) return;
-      if (element.scrollHeight <= element.clientHeight || !/auto|scroll/.test(getComputedStyle(element).overflowY))
+  (event) => {
+    if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+      return;
+    }
+    for (let element = event.target as Element | null; element; element = element.parentElement) {
+      if (element.classList.contains("xterm")) {
+        return;
+      }
+      if (element.scrollHeight <= element.clientHeight || !/auto|scroll/.test(getComputedStyle(element).overflowY)) {
         continue;
-      e.preventDefault();
+      }
+      event.preventDefault();
       const bottom = element.scrollHeight - element.clientHeight;
-      const top = Math.min(Math.max((wheelTargets.get(element) ?? element.scrollTop) + e.deltaY / 2, 0), bottom);
+      const top = Math.min(Math.max((wheelTargets.get(element) ?? element.scrollTop) + event.deltaY / 2, 0), bottom);
       wheelTargets.set(element, top);
       element.addEventListener("scrollend", () => wheelTargets.delete(element), { once: true });
       element.scrollTo({ top, behavior: "smooth" });
@@ -50,5 +61,5 @@ addEventListener(
   },
   { passive: false },
 );
-await connected;
+await serverConnection;
 render(<App />, document.getElementById("app")!);

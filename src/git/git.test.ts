@@ -1,20 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Event } from "../ipc/runner.ts";
 import {
   changeBarLines,
   changedLines,
   changeTree,
   coalesce,
+  explainGhError,
   folderStatuses,
   forgetOldRuns,
   lastCommitReader,
   parseBranches,
+  parseComparison,
   parseStatus,
   parseWorktrees,
   relativeTime,
   trimRunOutput,
 } from "./git.ts";
-import type { Event } from "../ipc/runner.ts";
 
 test("a folder is modified when any changed path is under it, whatever the path's own status", () => {
   const statuses = new Map([
@@ -24,9 +26,12 @@ test("a folder is modified when any changed path is under it, whatever the path'
     ["ab/f.ts", "M"],
   ]);
   const paths = ["a", "a/b", "ab", "e.ts", "a/b/c.ts", "x", "a/d.ts/y"];
-  const perRow = (folder: string) => ([...statuses.keys()].some((p) => p.startsWith(`${folder}/`)) ? "M" : undefined);
+  const perRow = (folder: string) =>
+    [...statuses.keys()].some((changed) => changed.startsWith(`${folder}/`)) ? "M" : undefined;
   const byFolder = folderStatuses(statuses);
-  for (const path of paths) assert.equal(byFolder.get(path), perRow(path), path);
+  for (const path of paths) {
+    assert.equal(byFolder.get(path), perRow(path), path);
+  }
   assert.deepEqual([...byFolder.keys()].sort(), ["a", "a/b", "ab"]);
 });
 
@@ -140,6 +145,7 @@ test("splits staged and unstaged with their counts", () => {
   const unstaged = ["2\t2\tsrc/app.tsx", "0\t9\told.txt"];
   assert.deepEqual(parseStatus(status, staged, unstaged), {
     branch: "main",
+    upstream: { ahead: 1, behind: 0 },
     staged: [
       { status: "M", path: "src/app.tsx", added: 3, deleted: 1 },
       { status: "A", path: "src/git.ts", added: 20, deleted: 0 },
@@ -166,6 +172,17 @@ test("change tree: folders by name, a folder holding only one folder merged into
   });
 });
 
+test("upstream: ahead / behind, null without one or with it gone, undefined with nothing to push", () => {
+  const upstream = (head: string) => parseStatus([head], [], []).upstream;
+  assert.deepEqual(upstream("## fix...origin/fix [ahead 1, behind 12]"), { ahead: 1, behind: 12 });
+  assert.deepEqual(upstream("## fix...origin/fix [behind 2]"), { ahead: 0, behind: 2 });
+  assert.deepEqual(upstream("## fix...origin/fix"), { ahead: 0, behind: 0 });
+  assert.equal(upstream("## fix...origin/fix [gone]"), null);
+  assert.equal(upstream("## fix"), null);
+  assert.equal(upstream("## HEAD (no branch)"), undefined);
+  assert.equal(upstream("## No commits yet on main...origin/main [gone]"), undefined);
+});
+
 test("a new repository and binary files", () => {
   const { branch, staged } = parseStatus(["## No commits yet on main", "A  icon.png"], ["-\t-\ticon.png"], []);
   assert.equal(branch, "main");
@@ -175,18 +192,44 @@ test("a new repository and binary files", () => {
 test("branches: local and remote with how far they are from their upstream; a remote's HEAD and a detached HEAD left out", () => {
   assert.deepEqual(
     parseBranches([
-      "*\trefs/heads/main\tahead 1, behind 2",
-      " \trefs/heads/fix/login\t",
-      " \trefs/remotes/origin/HEAD\t",
-      " \trefs/remotes/origin/main\t",
-      "*\t(HEAD detached at 1a2b3c4)\t",
+      "*\trefs/heads/main\tahead 1, behind 2\t1700000000",
+      " \trefs/heads/fix/login\t\t1600000000",
+      " \trefs/remotes/origin/HEAD\t\t1600000000",
+      " \trefs/remotes/origin/main\t\t1600000000",
+      "*\t(HEAD detached at 1a2b3c4)\t\t1600000000",
     ]),
     [
-      { name: "main", current: true, remote: false, track: "ahead 1, behind 2" },
-      { name: "fix/login", current: false, remote: false, track: "" },
-      { name: "origin/main", current: false, remote: true, track: "" },
+      { name: "main", current: true, remote: false, track: "ahead 1, behind 2", time: 1700000000000 },
+      { name: "fix/login", current: false, remote: false, track: "", time: 1600000000000 },
+      { name: "origin/main", current: false, remote: true, track: "", time: 1600000000000 },
     ],
   );
+});
+
+test("a comparison: each file's status with its counts, a quoted path, a binary file without counts", () => {
+  assert.deepEqual(
+    parseComparison([
+      ":100644 100644 1a2b3c4 0000000 M\tsrc/a.ts",
+      ':000000 100644 0000000 1a2b3c4 A\t"tab\\there.txt"',
+      ":100644 000000 1a2b3c4 0000000 D\ticon.png",
+      "3\t1\tsrc/a.ts",
+      '2\t0\t"tab\\there.txt"',
+      "-\t-\ticon.png",
+    ]),
+    [
+      { status: "M", path: "src/a.ts", added: 3, deleted: 1 },
+      { status: "A", path: "tab\there.txt", added: 2, deleted: 0 },
+      { status: "D", path: "icon.png" },
+    ],
+  );
+});
+
+test("gh missing, logged out, without a GitHub remote or a pull request says what to do; else its own words", () => {
+  assert.match(explainGhError('[["gh","pr","list"]]: program not found'), /install it/);
+  assert.match(explainGhError("To get started with GitHub CLI, please run:  gh auth login"), /Not logged in/);
+  assert.match(explainGhError("none of the git remotes configured for this repository"), /no remote on GitHub/);
+  assert.match(explainGhError('no pull requests found for branch "fix"'), /no pull request/);
+  assert.equal(explainGhError("HTTP 502"), "HTTP 502");
 });
 
 test("worktrees: the main one, a detached one, a path with a space; bare and prunable ones left out", () => {

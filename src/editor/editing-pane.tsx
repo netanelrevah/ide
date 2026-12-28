@@ -5,10 +5,12 @@ import { missing_files, pick_file, read_file, write_file } from "../ipc/files";
 import { onAgentRequest, share_open_file } from "../ipc/mcp";
 import { useBinding } from "../keymap";
 import { Search } from "../search/search";
-import { slashed } from "../window/topbar";
+import { withForwardSlashes } from "../window/topbar";
 import { Diagram, type DiagramHighlight, isDiagram } from "./diagram";
 import {
+  type Caret,
   Editor,
+  type EditorSnapshot,
   endHighlight,
   Header,
   type Highlight,
@@ -17,8 +19,6 @@ import {
   loadLanguage,
   positionOf,
   StatusLine,
-  type Caret,
-  type EditorSnapshot,
 } from "./editor";
 import { LanguageServerStatus, useLanguageServerKeys, useLanguageServers } from "./language-servers";
 
@@ -31,11 +31,12 @@ type TourStop = { path: string; start_line?: number; end_line?: number; elements
 type StartTourArguments = { stops: TourStop[]; seconds: number };
 type Tour = StartTourArguments & { at: number; paused: boolean; shows: number };
 
-/** `path` as is when absolute, else under `cwd`. */
 export const absolutePath = (cwd: string, path: string) => (/^([a-z]:)?[\\/]/i.test(path) ? path : `${cwd}/${path}`);
 
 const checkDiagram = (path: string) => {
-  if (!isDiagram(path)) throw `${path}: not a mermaid file (.mmd, .mermaid)`;
+  if (!isDiagram(path)) {
+    throw `${path}: not a mermaid file (.mmd, .mermaid)`;
+  }
 };
 
 type Latest = {
@@ -60,12 +61,16 @@ function useAgentTools(project: string, latest: { current: Latest }) {
           latest.current;
         const existing = async (asked: string) => {
           const path = absolutePath(cwd, asked);
-          if ((await missing_files(cwd, [path])).length) throw `${path}: no such file`;
+          if ((await missing_files(cwd, [path])).length) {
+            throw `${path}: no such file`;
+          }
           return path;
         };
         switch (tool) {
           case "get_open_file": {
-            if (!file || !view) throw "no file is open";
+            if (!file || !view) {
+              throw "no file is open";
+            }
             const { from, to, head } = view.state.selection.main;
             return {
               path: file.path,
@@ -101,7 +106,11 @@ function useAgentTools(project: string, latest: { current: Latest }) {
           case "start_tour": {
             const { stops: asked, seconds } = args as StartTourArguments;
             const stops = await Promise.all(asked.map(async (stop) => ({ ...stop, path: await existing(stop.path) })));
-            for (const stop of stops) if (stop.elements) checkDiagram(stop.path);
+            for (const stop of stops) {
+              if (stop.elements) {
+                checkDiagram(stop.path);
+              }
+            }
             startTour({ stops, seconds });
             return { paths: stops.map((stop) => stop.path) };
           }
@@ -112,12 +121,18 @@ function useAgentTools(project: string, latest: { current: Latest }) {
           // tasks, or the project's notes), or null.
           case "notes_hidden_reason": {
             const { shell } = args as { shell?: string };
-            if (document.hidden || !latest.current.active) return "the IDE window is hidden or shows another project";
+            if (document.hidden || !latest.current.active) {
+              return "the IDE window is hidden or shows another project";
+            }
             const card = [...document.querySelectorAll<HTMLElement>(".notes")].find((notes) =>
               notes.checkVisibility({ visibilityProperty: true }),
             );
-            if (!card) return "the window is too narrow for the notes card (2352 px)";
-            if (shell && card.dataset.tasksShell !== shell) return "the terminal shows another shell";
+            if (!card) {
+              return "the window is too narrow for the notes card (2352 px)";
+            }
+            if (shell && card.dataset.tasksShell !== shell) {
+              return "the terminal shows another shell";
+            }
             return null;
           }
         }
@@ -133,7 +148,6 @@ type PaneProps = {
   cwd: string;
   /** The project is on screen. */
   active: boolean;
-  /** The editor shows its minimap. */
   minimap: boolean;
   path: string;
   restore?: EditorSnapshot;
@@ -142,9 +156,7 @@ type PaneProps = {
   onCaret: (caret: Caret) => void;
   onEdit: (path: string, update: ViewUpdate) => void;
   onNewShell: (folder: string) => void;
-  /** Each changed path's git status letter, for the search tree. */
   statuses: Map<string, string>;
-  /** The open file's git state, for the status line. */
   fileGitState: string;
 };
 
@@ -174,58 +186,79 @@ export function EditingPane({
   // Counts the file's edits, so a previewed diagram is drawn again after one from outside the editor (the disk's).
   const [, setDiagramEdits] = useState(0);
   const [diagramHighlight, setDiagramHighlight] = useState<{ path: string; highlight: DiagramHighlight }>();
-  const shows = (path: string) => !!file && slashed(file.path) === slashed(path);
+  const shows = (filePath: string) => !!file && withForwardSlashes(file.path) === withForwardSlashes(filePath);
   // A highlight on a file not shown yet, for its editor once it opens.
   const pendingHighlight = useRef<{ path: string; highlight: Highlight }>(undefined);
-  const showHighlight = (path: string, highlight: Highlight) => {
-    if (view && shows(path)) return highlightLines(view, highlight);
-    pendingHighlight.current = { path, highlight };
-    onOpen(path);
+  const showHighlight = (filePath: string, highlight: Highlight) => {
+    if (view && shows(filePath)) {
+      return highlightLines(view, highlight);
+    }
+    pendingHighlight.current = { path: filePath, highlight };
+    onOpen(filePath);
   };
-  const showDiagramHighlight = (path: string, highlight: DiagramHighlight) => {
+  const showDiagramHighlight = (filePath: string, highlight: DiagramHighlight) => {
     setPreviewing(true);
-    setDiagramHighlight({ path, highlight });
-    if (!shows(path)) onOpen(path);
+    setDiagramHighlight({ path: filePath, highlight });
+    if (!shows(filePath)) {
+      onOpen(filePath);
+    }
   };
   // `shows` counts the moves to a stop, each showing it again (resuming too: a focus that paused cleared it).
   const [tour, setTour] = useState<Tour>();
   const startTour = (started: StartTourArguments) => setTour({ ...started, at: 0, paused: false, shows: 0 });
   const moveTour = (at: number, paused: boolean) =>
-    setTour((tour) => tour && { ...tour, at, paused, shows: tour.shows + 1 });
-  const pauseTour = () => setTour((tour) => tour && { ...tour, paused: true });
+    setTour((running) => running && { ...running, at, paused, shows: running.shows + 1 });
+  const pauseTour = () => setTour((running) => running && { ...running, paused: true });
   const endTour = () => {
     setTour(undefined);
     setDiagramHighlight(undefined);
-    if (latest.current.view) endHighlight(latest.current.view);
+    if (latest.current.view) {
+      endHighlight(latest.current.view);
+    }
   };
   useEffect(() => {
-    if (!tour) return;
-    const { path, start_line = 1, end_line, elements, tooltip } = tour.stops[tour.at]!;
+    if (!tour) {
+      return;
+    }
+    const { path: stopPath, start_line = 1, end_line, elements, tooltip } = tour.stops[tour.at]!;
     // A stop stays until the tour moves on (a day: an Infinity timeout would fire at once).
     const seconds = 86400;
-    if (elements) showDiagramHighlight(path, { elements, tooltip, seconds });
-    else showHighlight(path, { startLine: start_line, endLine: end_line, tooltip, seconds });
+    if (elements) {
+      showDiagramHighlight(stopPath, { elements, tooltip, seconds });
+    } else {
+      showHighlight(stopPath, { startLine: start_line, endLine: end_line, tooltip, seconds });
+    }
   }, [tour?.stops, tour?.shows]);
   useEffect(() => {
-    if (!tour || tour.paused) return;
+    if (!tour || tour.paused) {
+      return;
+    }
     const last = tour.at + 1 === tour.stops.length;
     const timer = setTimeout(() => (last ? endTour() : moveTour(tour.at + 1, false)), tour.seconds * 1000);
     return () => clearTimeout(timer);
   }, [tour]);
   // Esc ends the tour; looking closer at a stop pauses it (a click or a key there clears its highlight).
   useEffect(() => {
-    if (!active || !tour) return;
+    if (!active || !tour) {
+      return;
+    }
     const onUser = (event: Event) => {
       if (event instanceof KeyboardEvent && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         endTour();
-      } else if ((event.target as Element).closest(".cm-editor, .diagram")) pauseTour();
+      } else if ((event.target as Element).closest(".cm-editor, .diagram")) {
+        pauseTour();
+      }
     };
     const types = ["keydown", "pointerdown"];
-    for (const type of types) addEventListener(type, onUser, true);
+    for (const type of types) {
+      addEventListener(type, onUser, true);
+    }
     return () => {
-      for (const type of types) removeEventListener(type, onUser, true);
+      for (const type of types) {
+        removeEventListener(type, onUser, true);
+      }
     };
   }, [active, !tour]);
   // A call can come before an effect would re-register its listener with the new file.
@@ -236,7 +269,9 @@ export function EditingPane({
   // Once the caret rests: a drag moves it many times. `caret` is a new one on each move and selection.
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (!file || !view) return share_open_file(project, null);
+      if (!file || !view) {
+        return share_open_file(project, null);
+      }
       const { from, to } = view.state.selection.main;
       const [start, end] = [positionOf(view.state, from), positionOf(view.state, to)];
       share_open_file(project, { path: file.path, selected_text: view.state.sliceDoc(from, to), start, end });
@@ -248,33 +283,45 @@ export function EditingPane({
   const server = file && languageServers.serverFor(file.path);
   // A failed or exited server gets another try when the next file opens: its environment may have been fixed.
   useEffect(() => {
-    if (server?.state.kind === "failed" || server?.state.kind === "exited") server.restart();
+    if (server?.state.kind === "failed" || server?.state.kind === "exited") {
+      server.restart();
+    }
   }, [file?.path]);
   // Used once: the first editor on its file takes it (children's effects run first), later ones read the file.
   const restoring = useRef(restore);
   useEffect(() => {
-    if (file) restoring.current = undefined;
+    if (file) {
+      restoring.current = undefined;
+    }
   }, [file]);
   // Another file's diagram highlight is over: coming back to its file doesn't show it again. By the asked path, not
   // the read file: the read of the file before may land after the highlight came.
   useEffect(() => {
-    setDiagramHighlight((shown) => (shown && path && slashed(path) === slashed(shown.path) ? shown : undefined));
+    setDiagramHighlight((shown) =>
+      shown && path && withForwardSlashes(path) === withForwardSlashes(shown.path) ? shown : undefined,
+    );
   }, [path]);
   useEffect(() => {
-    if (!path) return setFile(undefined);
+    if (!path) {
+      return setFile(undefined);
+    }
     // A slower read of the file before (its language loading) doesn't replace this one.
     let current = true;
     // With its language, so the file opens coloured.
     Promise.all([read_file(cwd, path), loadLanguage(path)?.catch(() => undefined)]).then(
       ([text]) => {
-        if (!current) return;
+        if (!current) {
+          return;
+        }
         setFile({ path, text });
         setError("");
       },
-      (error) => {
-        if (!current) return;
+      (failure) => {
+        if (!current) {
+          return;
+        }
         setFile(undefined);
-        setError(String(error));
+        setError(String(failure));
         onOpen("");
       },
     );
@@ -282,20 +329,20 @@ export function EditingPane({
       current = false;
     };
   }, [cwd, path]);
-  const open = () =>
+  const pickFile = () =>
     pick_file(cwd).then(
-      (path) => path && onOpen(path),
-      (e) => setError(String(e)),
+      (picked) => picked && onOpen(picked),
+      (failure) => setError(String(failure)),
     );
   const save = (text: string, expected: string | null) =>
     write_file(cwd, file!.path, text, expected).then(
       () => setError(""),
-      (error) => {
-        setError(String(error));
-        return Promise.reject(error);
+      (failure) => {
+        setError(String(failure));
+        return Promise.reject(failure);
       },
     );
-  useBinding(active, { keys: "Ctrl+KeyO", where: "editing", name: "Open a file", action: open });
+  useBinding(active, { keys: "Ctrl+KeyO", where: "editing", name: "Open a file", action: pickFile });
   return (
     <div class="layer">
       <Search
@@ -323,12 +370,12 @@ export function EditingPane({
                 restore={restoring.current?.path === file.path ? restoring.current : undefined}
                 onSave={save}
                 goTo={goTo?.path === file.path ? goTo : undefined}
-                onCaret={(caret) => {
-                  setCaret(caret);
-                  onCaret(caret);
+                onCaret={(moved) => {
+                  setCaret(moved);
+                  onCaret(moved);
                 }}
-                onEdit={(path, update) => {
-                  onEdit(path, update);
+                onEdit={(editedPath, update) => {
+                  onEdit(editedPath, update);
                   setDiagramEdits((edits) => edits + 1);
                 }}
                 onGone={() => {
@@ -338,10 +385,12 @@ export function EditingPane({
                 onDiskTextLoaded={() => setError("")}
                 onView={(shown) => {
                   setView(shown);
-                  if (!shown) return;
+                  if (!shown) {
+                    return;
+                  }
                   languageServers.viewShown(file.path, shown);
                   const pending = pendingHighlight.current;
-                  if (pending && slashed(pending.path) === slashed(file.path)) {
+                  if (pending && withForwardSlashes(pending.path) === withForwardSlashes(file.path)) {
                     pendingHighlight.current = undefined;
                     highlightLines(shown, pending.highlight);
                   }

@@ -23,8 +23,8 @@ export function Settings({ onBack }: { onBack: () => void }) {
       )
       .then(setNotices);
   useEffect(() => {
-    update_lane().then((l) => setLane(l ?? "stable"));
-    update_folder().then((f) => setUpdateFolder(f ?? null));
+    update_lane().then((saved) => setLane(saved ?? "stable"));
+    update_folder().then((folder) => setUpdateFolder(folder ?? null));
     agent_registered().then((registered) => registered && setAgent(agentRegistered));
   }, []);
   const registerAgent = () => {
@@ -40,18 +40,18 @@ export function Settings({ onBack }: { onBack: () => void }) {
         Back
       </button>
       <h2>Updates</h2>
-      {lanes.map((l) => (
-        <label key={l} class="menu-item">
+      {lanes.map((choice) => (
+        <label key={choice} class="menu-item">
           <input
             type="radio"
             name="update-lane"
-            checked={lane === l}
+            checked={lane === choice}
             onChange={() => {
-              setLane(l);
-              set_update_lane(l);
+              setLane(choice);
+              set_update_lane(choice);
             }}
           />
-          {l[0]!.toUpperCase() + l.slice(1)} updates
+          {choice[0]!.toUpperCase() + choice.slice(1)} updates
         </label>
       ))}
       <p title="[updates] folder in ~/.config/ide/config.toml: the newer of it and the lane wins">

@@ -7,11 +7,22 @@
   "linter": {
     "rules": {
       "preset": "recommended",
-      "complexity": { "noCommaOperator": "error" },
-      "suspicious": { "noUnusedExpressions": "error" },
-      "style": { "noNonNullAssertion": "off" },
+      "complexity": { "noCommaOperator": "error", "useArrowFunction": "error" },
+      "suspicious": { "noUnusedExpressions": "error", "noShadow": "error" },
+      "style": {
+        "noNestedTernary": "error",
+        "noNonNullAssertion": "off",
+        "noParameterAssign": "error",
+        "useBlockStatements": "error",
+        "useCollapsedElseIf": "error",
+        "useConsistentArrayType": "error",
+        "useConsistentTypeDefinitions": { "level": "error", "options": { "style": "type" } },
+        "useImportType": "error",
+        "useTemplate": "error"
+      },
       "a11y": { "useButtonType": "off" }
     }
   },
-  "assist": { "enabled": false }
+  "overrides": [{ "includes": ["tests/ui/**"], "linter": { "rules": { "suspicious": { "noShadow": "off" } } } }],
+  "assist": { "actions": { "source": { "organizeImports": "on" } } }
 }

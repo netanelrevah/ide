@@ -7,27 +7,36 @@ import { EditorView } from "@codemirror/view";
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ask } from "../ask";
-import { toggled } from "../context/section";
-import { type At, Preview, setSearchMatches } from "../editor/editor";
+import { toggleItem } from "../context/section";
+import { type MatchPosition, Preview, setSearchMatches } from "../editor/editor";
 import { folderStatuses } from "../git/git";
 import { delete_file, searched_folders, set_searched } from "../ipc/files";
-import type { Kind, Workspace } from "../ipc/modules";
+import type { Workspace, WorkspaceKind } from "../ipc/modules";
 import { kill, programs_on_path, write_terminal } from "../ipc/runner";
-import { type Options, read_search_command_line, searches } from "../ipc/search";
+import { read_search_command_line, type SearchOptions, searches } from "../ipc/search";
 import { commandKey, platformKeys, useBinding } from "../keymap";
-import { useRemembered } from "../remembered";
 import { placeMenu } from "../menu";
+import { useRemembered } from "../remembered";
 import { hostOs } from "../web-tauri";
 import { useWorkspaces, WorkspaceLines } from "./modules";
-import { Folder, LineRow, Matches, matchedTree, type Result, rowSelection, type Selection, selectionOf } from "./tree";
+import {
+  FolderRows,
+  LineRow,
+  MatchTree,
+  matchedTree,
+  rowSelection,
+  type SearchResult,
+  type Selection,
+  selectionOf,
+} from "./tree";
 import { TreeMenu } from "./tree-menu";
 
 /** `command`: Rust's search for it, which builds the pipeline; `install`: each program the pipeline runs → the command
     that installs it, per OS; `result`: an output line's row. */
-export type Tool = {
+export type SearchTool = {
   command: keyof typeof searches;
-  install: Record<string, ReturnType<typeof install>>;
-  result: (line: string) => Result | undefined;
+  install: Record<string, ReturnType<typeof installCommands>>;
+  result: (line: string) => SearchResult | undefined;
 };
 
 type RgMatch = {
@@ -42,9 +51,11 @@ type RgMatch = {
 
 /* rg's `match` events; its columns count bytes, the editor's count characters. Non-UTF-8 paths and lines come as
    base64 `bytes`, and are left out. */
-function rgResult(line: string): Result | undefined {
+function rgResult(line: string): SearchResult | undefined {
   const { type, data }: RgMatch = JSON.parse(line);
-  if (type !== "match" || data.path.text === undefined || data.lines.text === undefined) return;
+  if (type !== "match" || data.path.text === undefined || data.lines.text === undefined) {
+    return;
+  }
   const bytes = new TextEncoder().encode(data.lines.text);
   const characters = (byte: number) => new TextDecoder().decode(bytes.slice(0, byte)).length;
   const marks = data.submatches.map(({ start, end }): [number, number] => [characters(start), characters(end)]);
@@ -64,7 +75,7 @@ type AstGrepMatch = {
 };
 
 /* ast-grep's matches: lines and columns from 0, columns in characters; the row shows the first line. */
-function astGrepResult(line: string): Result {
+function astGrepResult(line: string): SearchResult {
   const { file, lines, range }: AstGrepMatch = JSON.parse(line);
   const text = lines.split("\n")[0]!.trimEnd();
   const { start, end } = range;
@@ -72,27 +83,36 @@ function astGrepResult(line: string): Result {
   return { path: file.replaceAll("\\", "/"), line: start.line + 1, column: start.column + 1, text, marks };
 }
 
-/** A program's install command per OS: winget's package, Homebrew's formula, and Linux's whole command. */
-const install = (winget: string, brew: string, linux = `sudo apt install ${brew}`) => ({
-  windows: `winget install ${winget}`,
-  macos: `brew install ${brew}`,
-  linux,
+const installCommands = (
+  wingetPackage: string,
+  brewFormula: string,
+  linuxCommand = `sudo apt install ${brewFormula}`,
+) => ({
+  windows: `winget install ${wingetPackage}`,
+  macos: `brew install ${brewFormula}`,
+  linux: linuxCommand,
 });
 
-const filesTool: Tool = {
+const filesTool: SearchTool = {
   command: "call_fd_fzf",
   install: {
-    fd: install("sharkdp.fd", "fd", "sudo apt install fd-find"),
-    fzf: install("junegunn.fzf", "fzf"),
+    fd: installCommands("sharkdp.fd", "fd", "sudo apt install fd-find"),
+    fzf: installCommands("junegunn.fzf", "fzf"),
   },
   // Ubuntu 22.04's fd (8.3) starts each path with `./`.
   result: (line) => ({ path: line.replace(/^\.\//, "") }),
 };
 
 /** `tool`: what runs the search, none for In file's own; `options`: the toggles it takes. */
-export type Mode = { name: string; keys: string; placeholder: string; options: (keyof Options)[]; tool?: Tool };
-const textOptions: (keyof Options)[] = ["matchCase", "wholeWord", "regex"];
-export const modes: Mode[] = [
+export type SearchMode = {
+  name: string;
+  keys: string;
+  placeholder: string;
+  options: (keyof SearchOptions)[];
+  tool?: SearchTool;
+};
+const textOptions: (keyof SearchOptions)[] = ["matchCase", "wholeWord", "regex"];
+export const searchModes: SearchMode[] = [
   { name: "In file", keys: "Ctrl+F", placeholder: "Search the file", options: textOptions },
   {
     name: "Files",
@@ -106,7 +126,11 @@ export const modes: Mode[] = [
     keys: "Shift Shift Tab, Ctrl+Shift+F",
     placeholder: "Search the text",
     options: [...textOptions, "allModules"],
-    tool: { command: "call_rg", install: { rg: install("BurntSushi.ripgrep.MSVC", "ripgrep") }, result: rgResult },
+    tool: {
+      command: "call_rg",
+      install: { rg: installCommands("BurntSushi.ripgrep.MSVC", "ripgrep") },
+      result: rgResult,
+    },
   },
   {
     name: "Structure",
@@ -115,28 +139,28 @@ export const modes: Mode[] = [
     options: ["allModules"],
     tool: {
       command: "call_ast_grep",
-      install: { "ast-grep": install("ast-grep.ast-grep", "ast-grep", "npm install --global @ast-grep/cli") },
+      install: { "ast-grep": installCommands("ast-grep.ast-grep", "ast-grep", "npm install --global @ast-grep/cli") },
       result: astGrepResult,
     },
   },
 ];
 const [IN_FILE, FILES, IN_FILES] = [0, 1, 2];
-const programs = modes.flatMap((mode) => Object.keys(mode.tool?.install ?? {}));
-const missingPrograms = (tool?: Tool, onPath?: string[]) =>
+const programs = searchModes.flatMap((mode) => Object.keys(mode.tool?.install ?? {}));
+const missingPrograms = (tool?: SearchTool, onPath?: string[]) =>
   tool && onPath ? Object.keys(tool.install).filter((program) => !onPath.includes(program)) : [];
 const RESULTS_KEPT = 200;
-/** The listener Search puts on the open view to see its document change. */
 const docListener = new Compartment();
-const optionButtons: [keyof Options, string, string, string][] = [
+const optionButtons: [keyof SearchOptions, string, string, string][] = [
   ["matchCase", "Aa", "Match case", "C"],
   ["wholeWord", "W", "Whole word", "W"],
   ["regex", ".*", "Regex", "R"],
   ["allModules", "All modules", "Search the inactive modules too", "M"],
 ];
 
-// PowerShell's quoting, the default shell: single quotes, a quote inside doubled.
-const quoted = (argument: string) => (/^[\w./:=-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "''")}'`);
-const commandLine = (pipeline: string[][]) => pipeline.map((argv) => argv.map(quoted).join(" ")).join(" | ");
+const quoteForPowerShell = (argument: string) =>
+  /^[\w./:=-]+$/.test(argument) ? argument : `'${argument.replaceAll("'", "''")}'`;
+const commandLine = (pipeline: string[][]) =>
+  pipeline.map((argv) => argv.map(quoteForPowerShell).join(" ")).join(" | ");
 
 /* An edited command line as PowerShell splits it: spaces between arguments, `|` between commands, an argument's
    parts in single quotes (a quote inside doubled), double quotes (taken as they are) or bare. */
@@ -144,22 +168,28 @@ function splitCommandLine(line: string) {
   const pipeline: string[][] = [[]];
   let argument: string | undefined;
   const end = () => {
-    if (argument !== undefined) pipeline.at(-1)!.push(argument);
+    if (argument !== undefined) {
+      pipeline.at(-1)!.push(argument);
+    }
     argument = undefined;
   };
   for (const [part, space, pipe, single, double] of line.matchAll(
     /(\s+)|(\|)|'((?:[^']|'')*)'?|"([^"]*)"?|[^\s|'"]+/g,
   )) {
-    if (space || pipe) end();
-    else argument = (argument ?? "") + (single?.replaceAll("''", "'") ?? double ?? part);
-    if (pipe) pipeline.push([]);
+    if (space || pipe) {
+      end();
+    } else {
+      argument = (argument ?? "") + (single?.replaceAll("''", "'") ?? double ?? part);
+    }
+    if (pipe) {
+      pipeline.push([]);
+    }
   }
   end();
   return pipeline;
 }
 
-/* What to install for `tool`'s `missing` programs. */
-function Install({ tool, missing }: { tool: Tool; missing: string[] }) {
+function MissingPrograms({ tool, missing }: { tool: SearchTool; missing: string[] }) {
   return (
     <div class="install">
       Not on PATH: {missing.join(", ")}. To install:
@@ -173,40 +203,58 @@ function Install({ tool, missing }: { tool: Tool; missing: string[] }) {
 /* `tool`'s search for `query`: the pipeline Rust runs for it, the results and error lines, with the output lines the
    tool can't read; a new search kills the previous run, and so does the RESULTS_KEPT-th result. The pipeline stays
    shown until the next one starts. A change of `workspaces` searches again: Rust leaves their inactive modules out. */
-function useRun(cwd: string, tool: Tool, options: Options, folder: string, workspaces: Workspace[], query?: string) {
+function useRun(
+  cwd: string,
+  tool: SearchTool,
+  options: SearchOptions,
+  folder: string,
+  workspaces: Workspace[],
+  query?: string,
+) {
   const [pipeline, setPipeline] = useState<string[][]>();
-  const [results, setResults] = useState<Result[]>([]);
+  const [results, setResults] = useState<SearchResult[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
   useEffect(() => {
     setResults([]);
     setErrors([]);
-    if (query === undefined) return setPipeline(undefined);
+    if (query === undefined) {
+      return setPipeline(undefined);
+    }
     let [done, replaced] = [false, false];
-    const kept: Result[] = [];
+    const kept: SearchResult[] = [];
     const stop = () => {
-      if (done) return;
+      if (done) {
+        return;
+      }
       done = true;
       void started.then(({ id }) => kill(id));
     };
     const started = searches[tool.command](cwd, query, options, folder, (event) => {
-      if (done || event.kind === "progress") return;
+      if (done || event.kind === "progress") {
+        return;
+      }
       if (event.kind === "exit") {
         done = true;
         return;
       }
       const unread = () => setErrors((all) => [...all, event.line]);
-      if (event.kind === "stderr") unread();
-      else {
-        let result: Result | undefined;
+      if (event.kind === "stderr") {
+        unread();
+      } else {
+        let result: SearchResult | undefined;
         try {
           result = tool.result(event.line);
         } catch {
           return unread();
         }
-        if (!result) return;
+        if (!result) {
+          return;
+        }
         kept.push(result);
         setResults([...kept]);
-        if (kept.length === RESULTS_KEPT) stop();
+        if (kept.length === RESULTS_KEPT) {
+          stop();
+        }
       }
     });
     started.then(
@@ -227,8 +275,10 @@ function useRun(cwd: string, tool: Tool, options: Options, folder: string, works
 type Range = { from: number; to: number };
 
 /* In file's own search: the query as the options read it, an invalid regex matching nothing. */
-function findMatches(doc: Text, query: string, { matchCase, wholeWord, regex }: Options) {
-  if (!query) return [];
+function findMatches(doc: Text, query: string, { matchCase, wholeWord, regex }: SearchOptions) {
+  if (!query) {
+    return [];
+  }
   let pattern: RegExp;
   try {
     const source = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -238,26 +288,29 @@ function findMatches(doc: Text, query: string, { matchCase, wholeWord, regex }: 
   }
   const ranges: Range[] = [];
   for (const match of doc.toString().matchAll(pattern)) {
-    if (match[0] === "") continue;
+    if (match[0] === "") {
+      continue;
+    }
     ranges.push({ from: match.index, to: match.index + match[0].length });
-    if (ranges.length === RESULTS_KEPT) break;
+    if (ranges.length === RESULTS_KEPT) {
+      break;
+    }
   }
   return ranges;
 }
 
-/* A match's row: its first line, the match marked up to the line's end. */
-function resultOf(doc: Text, path: string, { from, to }: Range): Result {
+function showMatchOnFirstLine(doc: Text, path: string, { from, to }: Range): SearchResult {
   const line = doc.lineAt(from);
   const [start, end] = [from - line.from, Math.min(to, line.to) - line.from];
   return { path, line: line.number, column: start + 1, text: line.text, marks: [[start, end]] };
 }
 
 type BarProps = {
-  mode: Mode;
+  mode: SearchMode;
   hasFile: boolean;
   onPath?: string[];
   query: string;
-  options: Options;
+  options: SearchOptions;
   /** Some module is inactive: the toggle that searches them too shows. */
   hasInactive: boolean;
   /** The project-relative folder the tools search in; "" for the whole project. */
@@ -277,11 +330,11 @@ type BarProps = {
   onFocus: () => void;
   onBlur: () => void;
   onMode: (index: number) => void;
-  onOption: (option: keyof Options) => void;
+  onOption: (option: keyof SearchOptions) => void;
 };
 
 /* The query field and the command line keep the focus and the keys: the buttons don't take it. */
-export function Bar(props: BarProps) {
+export function SearchBar(props: BarProps) {
   const {
     mode,
     hasFile,
@@ -354,7 +407,7 @@ export function Bar(props: BarProps) {
         ))}
         {open && (
           <div class="modes" role="tablist" aria-label="Search in">
-            {modes.map((each, index) => (
+            {searchModes.map((each, index) => (
               <button
                 key={each.name}
                 role="tab"
@@ -387,14 +440,11 @@ type SearchProps = {
   view?: EditorView;
   /** Why the last file closed. */
   error: string;
-  /** Each changed path's git status letter: the tree colours its rows by it. */
   statuses: Map<string, string>;
-  onOpen: (path: string, at?: At) => void;
+  onOpen: (path: string, at?: MatchPosition) => void;
   /** A new shell in the project, starting in this project-relative folder ("" for the project's). */
   onNewShell: (folder: string) => void;
-  /** The active modules changed for this language's server. */
-  onModulesChanged: (language: Kind) => void;
-  /** The editor. */
+  onModulesChanged: (language: WorkspaceKind) => void;
   children: ComponentChildren;
 };
 
@@ -407,10 +457,10 @@ export function Search(props: SearchProps) {
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState("");
   const [menuRow, setMenuRow] = useState<Selection>();
-  const [modeIndex, setModeIndex] = useRemembered(`search-mode:${cwd}`, FILES, (index) =>
-    modes[index] ? index : FILES,
+  const [modeIndex, setModeIndex] = useRemembered(`search-mode:${cwd}`, FILES, (stored) =>
+    searchModes[stored] ? stored : FILES,
   );
-  const [options, setOptions] = useState<Options>({
+  const [options, setOptions] = useState<SearchOptions>({
     matchCase: false,
     wholeWord: false,
     regex: false,
@@ -427,11 +477,10 @@ export function Search(props: SearchProps) {
   const input = useRef<HTMLInputElement>(null);
   const rows = useRef<HTMLElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  // Where the editor was when the search opened, for Esc.
-  const before = useRef<{ selection: EditorSelection; scrollTop: number }>(undefined);
+  const placeBeforeSearch = useRef<{ selection: EditorSelection; scrollTop: number }>(undefined);
   const shown = searching || !path;
-  const mode = modes[modeIndex === IN_FILE && !view ? FILES : modeIndex]!;
-  const inFile = shown && mode === modes[IN_FILE];
+  const mode = searchModes[modeIndex === IN_FILE && !view ? FILES : modeIndex]!;
+  const inFile = shown && mode === searchModes[IN_FILE];
   const missing = missingPrograms(mode.tool, onPath);
   const ready = shown && query !== "" && onPath !== undefined && missing.length === 0 && !edited?.unsupported;
   const toolQuery = ready && mode.tool ? query : undefined;
@@ -442,7 +491,9 @@ export function Search(props: SearchProps) {
   const [doc, setDoc] = useState<Text>();
   useEffect(() => {
     setDoc(view?.state.doc);
-    if (!view) return;
+    if (!view) {
+      return;
+    }
     const listener = EditorView.updateListener.of((update) => update.docChanged && setDoc(update.state.doc));
     view.dispatch({
       effects: docListener.get(view.state)
@@ -453,14 +504,18 @@ export function Search(props: SearchProps) {
     return () => view.dispatch({ effects: docListener.reconfigure([]) });
   }, [view]);
   const found = useMemo(() => {
-    if (!inFile || !view) return { ranges: [], results: [] };
+    if (!inFile || !view) {
+      return { ranges: [], results: [] };
+    }
     const ranges = findMatches(view.state.doc, query, options);
-    return { ranges, results: ranges.map((range) => resultOf(view.state.doc, relative(path), range)) };
+    return { ranges, results: ranges.map((range) => showMatchOnFirstLine(view.state.doc, relative(path), range)) };
   }, [inFile, view, doc, query, options]);
   const results = inFile ? found.results : run.results;
 
   const start = () => {
-    if (!shown && view) before.current = { selection: view.state.selection, scrollTop: view.scrollDOM.scrollTop };
+    if (!shown && view) {
+      placeBeforeSearch.current = { selection: view.state.selection, scrollTop: view.scrollDOM.scrollTop };
+    }
     setSearching(true);
   };
   const openSearch = (index: number) => {
@@ -477,16 +532,20 @@ export function Search(props: SearchProps) {
   };
   const cancel = () => {
     setFolder("");
-    if (!path) return editQuery("");
-    if (inFile && before.current) {
-      view!.dispatch({ selection: before.current.selection });
-      view!.scrollDOM.scrollTop = before.current.scrollTop;
+    if (!path) {
+      return editQuery("");
+    }
+    if (inFile && placeBeforeSearch.current) {
+      view!.dispatch({ selection: placeBeforeSearch.current.selection });
+      view!.scrollDOM.scrollTop = placeBeforeSearch.current.scrollTop;
     }
     setSearching(false);
   };
   const select = (selection: Selection, move = true) => {
     setSelected(selection);
-    if (!move || !inFile || !selection.at) return;
+    if (!move || !inFile || !selection.at) {
+      return;
+    }
     const line = view!.state.doc.line(selection.at.line);
     const from = line.from + selection.at.column - 1;
     view!.dispatch({
@@ -498,9 +557,11 @@ export function Search(props: SearchProps) {
   const openRow = (selection: Selection) => {
     setSearching(false);
     const first = results.find((result) => result.path === selection.path && result.line !== undefined);
-    if (!inFile) onOpen(`${cwd}/${selection.path}`, selection.at ?? (first && selectionOf(first).at));
+    if (!inFile) {
+      onOpen(`${cwd}/${selection.path}`, selection.at ?? (first && selectionOf(first).at));
+    }
   };
-  const toggle = (folder: string) => query || setExpanded((all) => toggled(all, folder));
+  const toggle = (folderPath: string) => query || setExpanded((all) => toggleItem(all, folderPath));
   const show = (absolute: string) => {
     const parts = relative(absolute).split("/");
     const folders = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
@@ -532,16 +593,23 @@ export function Search(props: SearchProps) {
   useEffect(() => setSearching(false), [path, goTo]);
   useEffect(() => setEdited(undefined), [mode, shown]);
   useEffect(() => {
-    if (path) show(path);
+    if (path) {
+      show(path);
+    }
   }, [path]);
   // An editor arriving (its file read) takes the keys, but not from a shell: a restored one took them back.
   useLayoutEffect(() => {
-    if (shown) input.current!.focus();
-    else if (!document.activeElement?.closest(".xterm")) view?.focus();
+    if (shown) {
+      input.current!.focus();
+    } else if (!document.activeElement?.closest(".xterm")) {
+      view?.focus();
+    }
   }, [shown, view]);
   const firstKey = results[0] && selectionOf(results[0]).key;
   useEffect(() => {
-    if (results[0] && !inFile) setSelected(selectionOf(results[0]));
+    if (results[0] && !inFile) {
+      setSelected(selectionOf(results[0]));
+    }
   }, [firstKey]);
   // Before the paint, so a key right after the query steps from the new first match. An edit only re-finds the match
   // at the caret: the caret and the scroll stay.
@@ -549,13 +617,17 @@ export function Search(props: SearchProps) {
   useLayoutEffect(() => {
     const docChanged = searchedDoc.current !== doc;
     searchedDoc.current = doc;
-    if (!inFile) return;
-    const from = docChanged ? view!.state.selection.main.from : (before.current?.selection.main.from ?? 0);
+    if (!inFile) {
+      return;
+    }
+    const from = docChanged ? view!.state.selection.main.from : (placeBeforeSearch.current?.selection.main.from ?? 0);
     const index = Math.max(
       0,
       found.ranges.findIndex((range) => range.from >= from),
     );
-    if (found.results[index]) select(selectionOf(found.results[index]), !docChanged);
+    if (found.results[index]) {
+      select(selectionOf(found.results[index]), !docChanged);
+    }
   }, [found]);
   useEffect(() => view?.dispatch({ effects: setSearchMatches.of(found.ranges) }), [view, found]);
 
@@ -563,34 +635,43 @@ export function Search(props: SearchProps) {
     const all = [...rows.current!.querySelectorAll<HTMLElement>("[data-key]")];
     const index = all.findIndex((row) => row.dataset.key === selected?.key);
     const next = all[Math.min(Math.max(index + step, 0), all.length - 1)];
-    if (!next) return;
+    if (!next) {
+      return;
+    }
     select(rowSelection(next));
     next.scrollIntoView({ block: "nearest" });
   };
   const cycle = (step: number) => {
-    let index = modes.indexOf(mode);
-    do index = (index + step + modes.length) % modes.length;
-    while (index === IN_FILE && !view);
+    let index = searchModes.indexOf(mode);
+    do {
+      index = (index + step + searchModes.length) % searchModes.length;
+    } while (index === IN_FILE && !view);
     setModeIndex(index);
   };
-  const toggleOption = (option: keyof Options) => {
+  const toggleOption = (option: keyof SearchOptions) => {
     setEdited(undefined);
     setOptions((all) => ({ ...all, [option]: !all[option] }));
   };
   const editQuery = (text: string) => {
     setEdited(undefined);
     setQuery(text);
-    if (!text) setFolder("");
+    if (!text) {
+      setFolder("");
+    }
   };
   // Rust reads the line back into the query and the mode's options; the last answer to the last line counts.
   const editing = useRef("");
   const editCommand = (line: string) => {
     editing.current = line;
-    setEdited((before) => ({ line, unsupported: before?.unsupported ?? false }));
+    setEdited((previous) => ({ line, unsupported: previous?.unsupported ?? false }));
     void read_search_command_line(cwd, mode.tool!.command, splitCommandLine(line), folder).then((values) => {
-      if (editing.current !== line) return;
+      if (editing.current !== line) {
+        return;
+      }
       setEdited({ line, unsupported: !values });
-      if (!values) return;
+      if (!values) {
+        return;
+      }
       setQuery(values.query);
       setOptions((all) => ({ ...all, ...Object.fromEntries(mode.options.map((option) => [option, values[option]])) }));
     });
@@ -598,7 +679,9 @@ export function Search(props: SearchProps) {
   // Into the shell shown in the utility pane, without Enter: the user runs it there.
   const writeToShell = (text?: string) => {
     const shell = input.current!.closest(".panes")?.querySelector<HTMLElement>(".layer[data-shell]:not([hidden])");
-    if (!text || !shell?.dataset.shell) return;
+    if (!text || !shell?.dataset.shell) {
+      return;
+    }
     void write_terminal(shell.dataset.shell, text);
     shell.querySelector("textarea")?.focus();
   };
@@ -612,7 +695,9 @@ export function Search(props: SearchProps) {
   const searchFolder = (folderPath: string) => {
     setFolder(folderPath);
     setEdited(undefined);
-    if (mode === modes[IN_FILE]) setModeIndex(FILES);
+    if (mode === searchModes[IN_FILE]) {
+      setModeIndex(FILES);
+    }
     input.current!.focus();
   };
   const onKeyDown = (event: KeyboardEvent) => {
@@ -622,26 +707,41 @@ export function Search(props: SearchProps) {
     const foldingFrom = { ArrowRight: "false", ArrowLeft: "true" }[event.key];
     const folderOpen = selectedRow?.getAttribute("aria-expanded");
     const option = event.altKey ? optionButtons.find(([, , , key]) => event.code === `Key${key}`)?.[0] : undefined;
-    if (event.key === "Tab") cycle(event.shiftKey ? -1 : 1);
-    else if (event.key === "Enter" && commandKey(event)) writeToShell(command);
-    else if (event.key === "Escape") cancel();
-    else if (!shown) return;
-    else if (menuKey && selectedRow) {
+    if (event.key === "Tab") {
+      cycle(event.shiftKey ? -1 : 1);
+    } else if (event.key === "Enter" && commandKey(event)) {
+      writeToShell(command);
+    } else if (event.key === "Escape") {
+      cancel();
+    } else if (!shown) {
+      return;
+    } else if (menuKey && selectedRow) {
       const { left, bottom } = selectedRow.getBoundingClientRect();
       void openMenu(selectedRow, left, bottom).then(() => menu.current!.querySelector("button")?.focus());
-    } else if (step) stepTo(step);
-    else if (event.key === "Enter" && inFile) setSearching(false);
-    else if (event.key === "Enter" && selected) {
-      if (selected.folder) toggle(selected.path);
-      else openRow(selected);
-    } else if (foldingFrom && foldingFrom === folderOpen && !query) toggle(selected!.path);
-    else if (option && mode.options.includes(option) && (option !== "allModules" || hasInactive)) toggleOption(option);
-    else return;
+    } else if (step) {
+      stepTo(step);
+    } else if (event.key === "Enter" && inFile) {
+      setSearching(false);
+    } else if (event.key === "Enter" && selected) {
+      if (selected.folder) {
+        toggle(selected.path);
+      } else {
+        openRow(selected);
+      }
+    } else if (foldingFrom && foldingFrom === folderOpen && !query) {
+      toggle(selected!.path);
+    } else if (option && mode.options.includes(option) && (option !== "allModules" || hasInactive)) {
+      toggleOption(option);
+    } else {
+      return;
+    }
     event.preventDefault();
   };
 
-  const toggleSearched = (folder: string) =>
-    set_searched(cwd, folder, !searched.includes(folder)).then(() => setSearched((all) => toggled(all, folder)));
+  const toggleSearched = (folderPath: string) =>
+    set_searched(cwd, folderPath, !searched.includes(folderPath)).then(() =>
+      setSearched((all) => toggleItem(all, folderPath)),
+    );
   const tree = {
     cwd,
     expanded,
@@ -656,7 +756,35 @@ export function Search(props: SearchProps) {
     folderStatuses: useMemo(() => folderStatuses(statuses), [statuses]),
     openMenu,
   };
-  const index = results.findIndex((result) => selectionOf(result).key === selected?.key);
+  const describeCount = () => {
+    if (!inFile || !query) {
+      return undefined;
+    }
+    if (!results.length) {
+      return "No results";
+    }
+    const selectedIndex = results.findIndex((result) => selectionOf(result).key === selected?.key);
+    return `${selectedIndex + 1} / ${results.length}${results.length === RESULTS_KEPT ? "+" : ""}`;
+  };
+  const renderResults = () => {
+    if (mode.tool && missing.length > 0) {
+      return <MissingPrograms tool={mode.tool} missing={missing} />;
+    }
+    if (inFile) {
+      return results.map((result) => (
+        <LineRow key={`${result.line}:${result.column}`} result={result} depth={0} tree={tree} />
+      ));
+    }
+    if (query) {
+      return <MatchTree folder={matchedTree(results)} path="" depth={0} tree={tree} />;
+    }
+    return (
+      <>
+        <WorkspaceLines {...modules} />
+        <FolderRows path="" depth={0} tree={tree} ignored={false} />
+      </>
+    );
+  };
   return (
     <div class={inFile ? "layer search-pane in-file" : "layer search-pane"}>
       <div class="layer" hidden={shown && !inFile} onFocusIn={() => setSearching(false)}>
@@ -680,20 +808,7 @@ export function Search(props: SearchProps) {
         {shown && error && <p class="section-note problem">{error}</p>}
         {shown && (
           <section class="search-tree" ref={rows} aria-label="Results">
-            {mode.tool && missing.length > 0 ? (
-              <Install tool={mode.tool} missing={missing} />
-            ) : inFile ? (
-              results.map((result) => (
-                <LineRow key={`${result.line}:${result.column}`} result={result} depth={0} tree={tree} />
-              ))
-            ) : !query ? (
-              <>
-                <WorkspaceLines {...modules} />
-                <Folder path="" depth={0} tree={tree} ignored={false} />
-              </>
-            ) : (
-              <Matches folder={matchedTree(results)} path="" depth={0} tree={tree} />
-            )}
+            {renderResults()}
             {query && results.length === RESULTS_KEPT && (
               <p class="section-note">The first {RESULTS_KEPT} only: narrow the search for the rest.</p>
             )}
@@ -706,7 +821,7 @@ export function Search(props: SearchProps) {
           row={menuRow}
           onOpen={openRow}
           onSearchFolder={searchFolder}
-          onHistory={(historyPath) => writeToShell(`git log --follow -- ${quoted(historyPath)}`)}
+          onHistory={(historyPath) => writeToShell(`git log --follow -- ${quoteForPowerShell(historyPath)}`)}
           onDelete={(deleted) =>
             ask(
               "Delete the file",
@@ -720,7 +835,7 @@ export function Search(props: SearchProps) {
           }
           onTerminal={onNewShell}
         />
-        <Bar
+        <SearchBar
           mode={mode}
           hasFile={!!view}
           onPath={onPath}
@@ -728,13 +843,7 @@ export function Search(props: SearchProps) {
           options={options}
           hasInactive={hasInactive}
           folder={folder}
-          count={
-            inFile && query
-              ? results.length
-                ? `${index + 1} / ${results.length}${results.length === RESULTS_KEPT ? "+" : ""}`
-                : "No results"
-              : undefined
-          }
+          count={describeCount()}
           open={focused && shown}
           command={command}
           unsupported={!!edited?.unsupported}

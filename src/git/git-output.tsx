@@ -2,9 +2,9 @@
    and logs one. */
 import { Component } from "preact";
 import { useEffect, useLayoutEffect, useReducer, useRef } from "preact/hooks";
-import { forgetOldRuns, RUN_LINES_KEPT, trimRunOutput } from "./git";
 import type { Call, Event } from "../ipc/runner";
 import { copyItem, showMenu } from "../menu";
+import { forgetOldRuns, RUN_LINES_KEPT, trimRunOutput } from "./git";
 
 /** `argv`: what Rust runs, known once it started. */
 type Run = { cwd: string; argv: string[]; events: Event[] };
@@ -12,32 +12,42 @@ type Run = { cwd: string; argv: string[]; events: Event[] };
 const runs: Run[] = [];
 const listeners = new Set<() => void>();
 const rerenderAll = () => {
-  for (const rerender of listeners) rerender();
+  for (const rerender of listeners) {
+    rerender();
+  }
 };
 
 /** Runs a git operation (ipc/git.ts) in `cwd`: resolves to its stdout lines, rejects with its stderr when it fails. */
 export function git(cwd: string, start: Call) {
-  const r: Run = { cwd, argv: [], events: [] };
-  runs.push(r);
+  const run: Run = { cwd, argv: [], events: [] };
+  runs.push(run);
   return new Promise<string[]>((resolve, reject) => {
-    const lines = (kind: Event["kind"]) => r.events.flatMap((e) => ("line" in e && e.kind === kind ? [e.line] : []));
-    const push = (e: Event) => {
-      if (e.kind !== "exit" && r.events.at(-1)?.kind === "progress") r.events.pop();
-      r.events.push(e);
+    const linesOf = (kind: Event["kind"]) =>
+      run.events.flatMap((event) => ("line" in event && event.kind === kind ? [event.line] : []));
+    const push = (event: Event) => {
+      if (event.kind !== "exit" && run.events.at(-1)?.kind === "progress") {
+        run.events.pop();
+      }
+      run.events.push(event);
       rerenderAll();
-      if (e.kind !== "exit") return;
-      if (e.code === 0) resolve(lines("stdout"));
-      else reject(new Error(lines("stderr").join("\n") || `exit ${e.code ?? "killed"}`));
-      trimRunOutput(r.events);
+      if (event.kind !== "exit") {
+        return;
+      }
+      if (event.code === 0) {
+        resolve(linesOf("stdout"));
+      } else {
+        reject(new Error(linesOf("stderr").join("\n") || `exit ${event.code ?? "killed"}`));
+      }
+      trimRunOutput(run.events);
       forgetOldRuns(runs);
     };
     start(cwd, push).then(
       ({ pipeline: [argv = []] }) => {
-        r.argv = argv;
+        run.argv = argv;
         rerenderAll();
       },
-      (err) => {
-        push({ kind: "stderr", line: String(err) });
+      (error) => {
+        push({ kind: "stderr", line: String(error) });
         push({ kind: "exit", code: null });
       },
     );
@@ -45,7 +55,7 @@ export function git(cwd: string, start: Call) {
 }
 
 function useRerenderOnRuns() {
-  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
     const listener = () => rerender(0);
     listeners.add(listener);
@@ -53,12 +63,12 @@ function useRerenderOnRuns() {
   }, []);
 }
 
-const exitOf = (r: Run) => r.events.find((e) => e.kind === "exit");
+const exitOf = (run: Run) => run.events.find((event) => event.kind === "exit");
 
 /* The tab's label: a red dot while the project's last finished run failed. */
 export function GitOutputLabel({ cwd }: { cwd: string }) {
   useRerenderOnRuns();
-  const last = runs.findLast((r) => r.cwd === cwd && exitOf(r));
+  const last = runs.findLast((run) => run.cwd === cwd && exitOf(run));
   return (
     <>
       git outputs
@@ -78,21 +88,23 @@ export function GitOutput({ cwd, shown }: { cwd: string; shown: boolean }) {
     following.current = true;
   }, [shown]);
   useLayoutEffect(() => {
-    if (shown && following.current) box.current!.scrollTop = box.current!.scrollHeight;
+    if (shown && following.current) {
+      box.current!.scrollTop = box.current!.scrollHeight;
+    }
   });
   // A block per run: its command line with the exit code (or "running") at the right, its output under it.
   return (
     <div
       class="output"
       ref={box}
-      onScroll={({ currentTarget: o }) => {
-        following.current = o.scrollTop + o.clientHeight >= o.scrollHeight - 1;
+      onScroll={({ currentTarget }) => {
+        following.current = currentTarget.scrollTop + currentTarget.clientHeight >= currentTarget.scrollHeight - 1;
       }}
     >
       {runs
-        .filter((r) => shown && r.cwd === cwd)
-        .map((r) => (
-          <RunBlock key={r} run={r} argv={r.argv} events={r.events.length} last={r.events.at(-1)} />
+        .filter((run) => shown && run.cwd === cwd)
+        .map((run) => (
+          <RunBlock key={run} run={run} argv={run.argv} events={run.events.length} last={run.events.at(-1)} />
         ))}
     </div>
   );
@@ -109,17 +121,17 @@ class RunBlock extends Component<RunBlockProps> {
   render({ run }: RunBlockProps) {
     const exit = exitOf(run);
     const command = run.argv.join(" ");
-    const lines = run.events.filter((e) => "line" in e).slice(-RUN_LINES_KEPT); // a running one isn't trimmed yet
+    const lines = run.events.filter((event) => "line" in event).slice(-RUN_LINES_KEPT); // a running one isn't trimmed yet
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: the section only catches the right click
       <section
         class="run"
-        onContextMenu={(e) => {
+        onContextMenu={(event) => {
           const selected = getSelection()!.toString();
-          showMenu(e, "Run actions", [
+          showMenu(event, "Run actions", [
             !!selected && copyItem("Copy", selected),
             copyItem("Copy command", command),
-            lines.length > 0 && copyItem("Copy output", lines.map((e) => e.line).join("\n")),
+            lines.length > 0 && copyItem("Copy output", lines.map(({ line }) => line).join("\n")),
           ]);
         }}
       >
@@ -129,8 +141,8 @@ class RunBlock extends Component<RunBlockProps> {
         </header>
         {lines.length > 0 && (
           <pre>
-            {lines.map((e) => (
-              <span class={e.kind}>{e.line}</span>
+            {lines.map(({ kind, line }) => (
+              <span class={kind}>{line}</span>
             ))}
           </pre>
         )}

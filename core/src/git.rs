@@ -148,13 +148,13 @@ pub fn build_stash_pipeline(arguments: &[&str], index: u32) -> Vec<Vec<String>> 
         .chain([stash.as_str()]))
 }
 
-/// A branch per line, the local or the `remote` ones: `*` or a space for the checked-out one, its full ref name and how
-/// far it is ahead of / behind its upstream, tab-separated.
+/// A branch per line, the local or the `remote` ones, the latest commit's first: `*` or a space for the checked-out one,
+/// its full ref name, how far it is ahead of / behind its upstream and its last commit's time, tab-separated.
 pub fn build_branch_list_pipeline(remote: bool) -> Vec<Vec<String>> {
-    git(["branch"]
+    git(["branch", "--sort=-committerdate"]
         .into_iter()
         .chain(remote.then_some("--remotes"))
-        .chain(["--format=%(HEAD)%09%(refname)%09%(upstream:track,nobracket)"]))
+        .chain(["--format=%(HEAD)%09%(refname)%09%(upstream:track,nobracket)%09%(committerdate:unix)"]))
 }
 
 /// `track`: a remote branch gets a local one that follows it.
@@ -165,9 +165,83 @@ pub fn build_switch_pipeline(branch: &str, track: bool) -> Vec<Vec<String>> {
         .chain(["--end-of-options", branch]))
 }
 
-/// Pushes the checked-out branch to its upstream; `force` only where the remote still holds what was last fetched.
+/// Switches to a new branch `branch` made from `start`, HEAD when none; it follows no other.
+pub fn build_branch_create_pipeline(branch: &str, start: Option<&str>) -> Vec<Vec<String>> {
+    git(["switch", "--no-track", "--create", branch, "--end-of-options"]
+        .into_iter()
+        .chain(start))
+}
+
+/// Deletes a local branch: git refuses one not merged unless `force`, which loses its commits.
+pub fn build_branch_delete_pipeline(branch: &str, force: bool) -> Vec<Vec<String>> {
+    git(["branch", "--delete"]
+        .into_iter()
+        .chain(force.then_some("--force"))
+        .chain(["--end-of-options", branch]))
+}
+
+/// Deletes `branch` ("origin/fix") on its remote.
+pub fn build_remote_branch_delete_pipeline(branch: &str) -> Vec<Vec<String>> {
+    let (remote, name) = branch.split_once('/').unwrap_or(("origin", branch));
+    let name = format!("refs/heads/{name}");
+    git(["push", "--delete", "--end-of-options", remote, &name])
+}
+
+/// Fetches every remote, dropping what was deleted there.
+pub fn build_fetch_pipeline() -> Vec<Vec<String>> {
+    git(["fetch", "--all", "--prune"])
+}
+
+/// Merges or rebases as the user's git is set to, never opening an editor.
+pub fn build_pull_pipeline() -> Vec<Vec<String>> {
+    git(["pull", "--no-edit"])
+}
+
+/// Where `head` left `against` (a branch, any revision); `read_branch_base`'s when none.
+pub fn read_compare_base(cwd: &Path, against: Option<&str>, head: &str) -> Result<String, String> {
+    let Some(against) = against else {
+        return Ok(read_branch_base(cwd));
+    };
+    read_output(cwd, &["merge-base", "--end-of-options", head, against])
+        .map(|base| base.trim_end().to_string())
+        .ok_or_else(|| format!("{against}: not found, or it shares no commit with this branch"))
+}
+
+/// Prints `revision`'s hash.
+pub fn build_hash_pipeline(revision: &str) -> Vec<Vec<String>> {
+    git(["rev-parse", "--verify", "--end-of-options", revision])
+}
+
+/// The files changed from `base` to `head`, the worktree when none: a `:… <status>\t<path>` line each, then a
+/// `<added>\t<deleted>\t<path>` line each.
+pub fn build_compare_pipeline(base: &str, head: Option<&str>) -> Vec<Vec<String>> {
+    git(["diff", "--raw", "--numstat", "--no-renames", "--relative", base]
+        .into_iter()
+        .chain(head)
+        .chain(["--"]))
+}
+
+/// Gets commits by their hashes (a pull request's base and head) with no branch or ref made for them.
+pub fn build_fetch_commits_pipeline(hashes: &[&str]) -> Vec<Vec<String>> {
+    git(["fetch", "--no-tags", "--no-write-fetch-head", "origin"]
+        .into_iter()
+        .chain(hashes.iter().copied()))
+}
+
+/// `hash` when it's one: the webview's goes where git would read an option or another revision.
+pub fn check_hash(hash: &str) -> Result<&str, String> {
+    match hash.len() >= 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        true => Ok(hash),
+        false => Err(format!("{hash}: not a commit's hash")),
+    }
+}
+
+/// Pushes the checked-out branch to its upstream, set by the first push; `force` only where the remote still holds what
+/// was last fetched.
 pub fn build_push_pipeline(force: bool) -> Vec<Vec<String>> {
-    git(["push"].into_iter().chain(force.then_some("--force-with-lease")))
+    git(["-c", "push.autoSetupRemote=true", "push"]
+        .into_iter()
+        .chain(force.then_some("--force-with-lease")))
 }
 
 /// The repository's checkouts, the main one first: a `worktree <path>` line opens each, then `HEAD <hash>` and
@@ -179,6 +253,11 @@ pub fn build_worktree_list_pipeline() -> Vec<Vec<String>> {
 /// A new checkout at `path` on a new branch `branch`, made from HEAD.
 pub fn build_worktree_add_pipeline(path: &str, branch: &str) -> Vec<Vec<String>> {
     git(["worktree", "add", "-b", branch, "--", path])
+}
+
+/// A new checkout at `path` of the commit `hash`, on no branch.
+pub fn build_worktree_add_detached_pipeline(path: &str, hash: &str) -> Vec<Vec<String>> {
+    git(["worktree", "add", "--detach", "--", path, hash])
 }
 
 /// git refuses a checkout with changes unless `force`, which loses them.

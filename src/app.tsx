@@ -4,14 +4,14 @@ import type { ViewUpdate } from "@codemirror/view";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { CaretHistoryBox, mapCarets, reachableCaret, recordCaret, type CaretHistory } from "./context/caret-history";
+import { type CaretHistory, CaretHistoryBox, mapCarets, reachableCaret, recordCaret } from "./context/caret-history";
 import { useContextPages } from "./context/context";
 import { outputIcon } from "./context/git-section";
+import type { Diff } from "./editor/diff-view";
 import { EditingPane } from "./editor/editing-pane";
-import { Header, liveEditors, saveAllEditors, type Caret, type EditorSnapshot } from "./editor/editor";
+import { type Caret, type EditorSnapshot, Header, liveEditors, saveAllEditors } from "./editor/editor";
 import { missing_files } from "./ipc/files";
 import { open_checkout } from "./ipc/git";
-import { onGitChanged } from "./ipc/watcher";
 import {
   close_project,
   detect_project,
@@ -20,14 +20,15 @@ import {
   take_file_to_open,
   window_projects,
 } from "./ipc/projects";
-import { projectPage, tab } from "./web-tauri";
 import type { ProgramStatus } from "./ipc/runner";
+import { onGitChanged } from "./ipc/watcher";
 import { KeymapHelp, useBinding } from "./keymap";
 import { Panel } from "./panel/panel";
 import { useRemembered } from "./remembered";
-import { focusedShellKey, type Shells, Utility, type View } from "./utility/utility";
+import { focusedShellKey, type Shells, Utility, type UtilityTabKey } from "./utility/utility";
+import { inBrowserTab, projectPage } from "./web-tauri";
 import { ProjectList, useWorktrees } from "./window/spaces";
-import { name, slashed, type SplitView, type Tab, TopBar } from "./window/topbar";
+import { folderName, type SplitView, type Tab, TopBar, withForwardSlashes } from "./window/topbar";
 
 /* Through localStorage, the one store both windows share; the shells go through herdr-core. */
 type Handoff = { editor?: EditorSnapshot };
@@ -51,7 +52,11 @@ function useCheckouts(cwds: string[]) {
         setCheckouts((all) => ({ ...all, [cwd]: chosen }));
       });
   useEffect(() => {
-    for (const cwd of cwds) if (!(cwd in checkouts)) choose(cwd, checkoutOf(cwd));
+    for (const cwd of cwds) {
+      if (!(cwd in checkouts)) {
+        choose(cwd, checkoutOf(cwd));
+      }
+    }
   }, [cwds]);
   return { checkouts, choose };
 }
@@ -64,11 +69,12 @@ function useHandoff(cwd: string, root: string) {
     return stored ? JSON.parse(stored) : undefined;
   });
   const handedTo = useRef(root);
-  if (root !== handedTo.current) handedTo.current = "";
+  if (root !== handedTo.current) {
+    handedTo.current = "";
+  }
   return handedTo.current ? handoff : undefined;
 }
 
-/* The checkout's last file, its own in each checkout. */
 function useOpenFile(root: string) {
   const [opened, setOpened] = useState<{ root: string; path: string }>();
   const path = opened?.root === root ? opened.path : (localStorage.getItem(lastFileKey(root)) ?? "");
@@ -107,13 +113,17 @@ function useCaretHistory(root: string, file: OpenFile, active: boolean) {
   };
   const go = (index: number) => {
     const caret = latest.current.history.entries[index];
-    if (!caret || latest.current.missing.includes(caret.path)) return;
+    if (!caret || latest.current.missing.includes(caret.path)) {
+      return;
+    }
     setHistory((current) => ({ ...current, index }));
     file.open(caret.path, caret);
   };
   const step = (direction: number) => {
     const index = reachableCaret(latest.current.history, latest.current.missing, direction);
-    if (index !== undefined) go(index);
+    if (index !== undefined) {
+      go(index);
+    }
   };
   useBinding(active, {
     keys: "Alt Alt",
@@ -134,21 +144,29 @@ function useCaretHistory(root: string, file: OpenFile, active: boolean) {
     action: () => step(1),
   });
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      return;
+    }
     const close = () => changeBox();
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === "Alt") close();
+      if (event.key === "Alt") {
+        close();
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       const current = latest.current.box;
-      if (event.key !== "Escape" || !current) return;
+      if (event.key !== "Escape" || !current) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       go(current.from);
       close();
     };
     const onPointerDown = (event: PointerEvent) => {
-      if (!(event.target as Element).closest(".caret-box")) close();
+      if (!(event.target as Element).closest(".caret-box")) {
+        close();
+      }
     };
     addEventListener("keyup", onKeyUp, true);
     addEventListener("keydown", onKeyDown, true);
@@ -178,31 +196,43 @@ type FileRequest = { path: string; inEditor?: boolean; place?: { line: number; c
    leaves quick look. */
 function useUtilityPane(cwd: string, file: OpenFile, fileRequest?: FileRequest) {
   // A shell's id doesn't outlive its window, so a remembered shell view becomes the first shell.
-  const [view, setView] = useRemembered<View>(`utility-view:${cwd}`, 0, (remembered) =>
+  const [view, setView] = useRemembered<UtilityTabKey>(`utility-view:${cwd}`, 0, (remembered) =>
     typeof remembered === "number" ? 0 : remembered,
   );
   const [git, setGit] = useRemembered(`utility-git:${cwd}`, false, Boolean);
   const [look, setLook] = useRemembered<string | null>(`utility-look:${cwd}`, null);
-  const editorFile = slashed(file.path);
+  const editorFile = withForwardSlashes(file.path);
   useEffect(() => {
-    if (!fileRequest) return;
-    if (fileRequest.inEditor) file.open(fileRequest.path, fileRequest.place);
-    else if (fileRequest.path === editorFile) file.open("");
-    else if (view === "look" && look === fileRequest.path) setLook(null);
-    else {
+    if (!fileRequest) {
+      return;
+    }
+    if (fileRequest.inEditor) {
+      file.open(fileRequest.path, fileRequest.place);
+    } else if (fileRequest.path === editorFile) {
+      file.open("");
+    } else if (view === "look" && look === fileRequest.path) {
+      setLook(null);
+    } else {
       setLook(fileRequest.path);
       setView("look");
     }
   }, [fileRequest]);
   useEffect(() => {
-    if (look === editorFile) setLook(null);
+    if (look === editorFile) {
+      setLook(null);
+    }
   }, [editorFile]);
   const showGitOutputs = () => {
     setGit(true);
     setView("git-outputs");
   };
+  const [diff, setDiff] = useState<Diff | null>(null);
+  const showDiff = (nextDiff: Diff) => {
+    setDiff(nextDiff);
+    setView("diff");
+  };
   const lookOnTop = view === "look" ? look : null;
-  return { view, setView, git, setGit, look, setLook, lookOnTop, showGitOutputs };
+  return { view, setView, git, setGit, look, setLook, lookOnTop, showGitOutputs, diff, setDiff, showDiff };
 }
 
 type ProjectProps = {
@@ -230,6 +260,7 @@ function Project({ cwd, root, current, minimap, fileRequest, onShowing, projects
     cwd: root,
     path: file.path,
     onOpen: file.open,
+    onDiff: utility.showDiff,
     onShowOutputs: utility.showGitOutputs,
     actions: (
       <button
@@ -244,21 +275,30 @@ function Project({ cwd, root, current, minimap, fileRequest, onShowing, projects
   });
   // The top bar lights the chips of the files on screen.
   useEffect(() => {
-    if (current) onShowing([slashed(file.path), utility.lookOnTop].filter((path) => path !== null));
+    if (current) {
+      onShowing([withForwardSlashes(file.path), utility.lookOnTop].filter((path) => path !== null));
+    }
   }, [current, file.path, utility.lookOnTop]);
   // Back to the project by its top bar tab, the keys go where they typed when it was left: its editor, a shell (the
   // sidebar's rows send them on, spaces.tsx). Not a button: the tab that switched away is one. Which shell outlives the
   // window, for a restart.
   const focused = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (current) focused.current?.focus();
+    if (current) {
+      focused.current?.focus();
+    }
   }, [current]);
   const remember = (event: FocusEvent) => {
-    if (event.target instanceof HTMLButtonElement) return;
+    if (event.target instanceof HTMLButtonElement) {
+      return;
+    }
     focused.current = event.target as HTMLElement;
     const shell = focused.current.closest<HTMLElement>("[data-shell]")?.dataset.shell;
-    if (shell) localStorage.setItem(focusedShellKey(cwd), shell);
-    else localStorage.removeItem(focusedShellKey(cwd));
+    if (shell) {
+      localStorage.setItem(focusedShellKey(cwd), shell);
+    } else {
+      localStorage.removeItem(focusedShellKey(cwd));
+    }
   };
   return (
     <main class="panes" inert={!current} onFocusIn={remember}>
@@ -303,6 +343,8 @@ function Project({ cwd, root, current, minimap, fileRequest, onShowing, projects
           setGit={utility.setGit}
           look={utility.look}
           setLook={utility.setLook}
+          diff={utility.diff}
+          setDiff={utility.setDiff}
           onOpen={file.open}
           projects={projects}
           onStatus={onStatus}
@@ -327,7 +369,9 @@ function useProjectTabs() {
   const closing = useRef<string[]>([]);
   const remove = (cwd: string) => {
     const rest = cwds.filter((other) => other !== cwd);
-    if (cwd === current) setCurrent(rest[cwds.indexOf(cwd)] ?? rest.at(-1) ?? "");
+    if (cwd === current) {
+      setCurrent(rest[cwds.indexOf(cwd)] ?? rest.at(-1) ?? "");
+    }
     setCwds(rest);
     closedLast.current = rest.length === 0;
   };
@@ -370,21 +414,31 @@ function useProjectTabs() {
     action: () => close(current),
   });
   useEffect(() => {
-    if (tab && cwds.length) history.replaceState(null, "", projectPage(cwds));
+    if (inBrowserTab && cwds.length) {
+      history.replaceState(null, "", projectPage(cwds));
+    }
   }, [cwds]);
   // After the closed tabs' editors sent their last saves, which Rust refuses once their project is closed.
   useEffect(() => {
     const closed = closing.current.splice(0);
     const last = closedLast.current;
-    if (!closed.length && !last) return;
+    if (!closed.length && !last) {
+      return;
+    }
     saveAllEditors().then(() => {
-      for (const cwd of closed) close_project(cwd);
-      if (last) getCurrentWindow().close();
+      for (const cwd of closed) {
+        close_project(cwd);
+      }
+      if (last) {
+        getCurrentWindow().close();
+      }
     });
   }, [cwds]);
   useEffect(() => {
-    if (!current) return;
-    getCurrentWindow().setTitle(name(current));
+    if (!current) {
+      return;
+    }
+    getCurrentWindow().setTitle(folderName(current));
     localStorage.setItem(shownAtKey(current), String(Date.now()));
   }, [current]);
   return { cwds, current, setCurrent, close, move };
@@ -396,7 +450,9 @@ function useDetectedTabs(cwds: string[]): Tab[] {
   const detected = (cwd: string, detection: Omit<Tab, "cwd">) => setDetections((all) => ({ ...all, [cwd]: detection }));
   useEffect(() => {
     for (const cwd of cwds) {
-      if (cwd in detections) continue;
+      if (cwd in detections) {
+        continue;
+      }
       detect_project(cwd).then(
         (project) => detected(cwd, { project }),
         (error) => detected(cwd, { detectError: String(error) }),
@@ -444,7 +500,9 @@ function useFilesToOpen(cwds: string[], onFile: (cwd: string, file: FileToOpen) 
     return () => void unlisten.then((stopListening) => stopListening());
   }, []);
   useEffect(() => {
-    for (const cwd of cwds) take_file_to_open(cwd).then((file) => file && onFile(cwd, file));
+    for (const cwd of cwds) {
+      take_file_to_open(cwd).then((file) => file && onFile(cwd, file));
+    }
   }, [cwds.join("\n"), event]);
 }
 

@@ -43,6 +43,8 @@ fn retry_delays(total: Duration) -> impl Iterator<Item = Duration> {
 /// A shell's stream to a window, with what it takes to attach it again.
 struct Shown {
     channel: u32,
+    /// What xterm's own replies go as: AUTOMATIC_INPUT, or DATA to a core that doesn't know it.
+    reply_kind: u8,
     window: String,
     cwd: String,
     cols: u16,
@@ -138,24 +140,36 @@ impl Terminals {
         let params = &message["params"];
         match (message["method"].as_str(), params["type"].as_str()) {
             (Some("event"), Some("status")) => self.show_status(&params["terminal"], &params["data"]["status"]),
+            (Some("event"), Some("size")) => self.show_size(&params["terminal"], &params["data"]),
             (Some("event"), Some("restarted")) => {
                 if let Some(id) = params["terminal"].as_str() {
                     tokio::spawn(self.clone().reattach(id.to_owned()));
                 }
             }
-            (Some("missed"), _) => {
-                terminals_of(&params["terminals"]).for_each(|t| self.show_status(&t["address"], &t["status"]))
-            }
+            (Some("missed"), _) => terminals_of(&params["terminals"]).for_each(|t| {
+                self.show_status(&t["address"], &t["status"]);
+                self.show_size(&t["address"], t);
+            }),
             _ => {}
         }
     }
 
     fn show_status(&self, id: &Value, status: &Value) {
-        if let Some(shown) = id
+        self.tell(id, &json!({"kind": "status", "status": status}));
+    }
+
+    /// herdr-core gives a shell the size of the viewer used last (typed in, focused, resized), another IDE's or
+    /// `hc attach`'s too: the tab draws at it.
+    fn show_size(&self, id: &Value, size: &Value) {
+        self.tell(id, &json!({"kind": "size", "cols": size["cols"], "rows": size["rows"]}));
+    }
+
+    fn tell(&self, id: &Value, message: &Value) {
+        if let Some(events) = id
             .as_str()
             .and_then(|id| self.shown.lock().unwrap().get(id).map(|s| s.events.clone()))
         {
-            shown.send(&json!({"kind": "status", "status": status}));
+            events.send(message);
         }
     }
 
@@ -299,6 +313,11 @@ impl Terminals {
         events.send(&json!({"kind": "status", "status": attached["terminal"]["status"]}));
         let shown = Shown {
             channel: attached["channel"].as_u64().unwrap_or_default() as u32,
+            reply_kind: if herdr.takes_automatic_input && attached["automatic_input"] == true {
+                herdr::AUTOMATIC_INPUT
+            } else {
+                herdr::DATA
+            },
             window: window.into(),
             cwd: attached["terminal"]["labels"][PROJECT]
                 .as_str()
@@ -324,6 +343,16 @@ impl Terminals {
         self.current()
             .ok_or_else(|| not_shown(id))?
             .send(channel, herdr::DATA, data)
+    }
+
+    /// What xterm answers a program by itself, in order with the keys: it doesn't make the window the one in use.
+    pub fn write_reply(&self, id: &str, data: &[u8]) -> Result<()> {
+        let (channel, kind) = {
+            let shown = self.shown.lock().unwrap();
+            let shown = shown.get(id).ok_or_else(|| not_shown(id))?;
+            (shown.channel, shown.reply_kind)
+        };
+        self.current().ok_or_else(|| not_shown(id))?.send(channel, kind, data)
     }
 
     /// A shown terminal's new size, kept for its reattach.

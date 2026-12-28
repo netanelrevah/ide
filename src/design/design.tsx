@@ -2,7 +2,6 @@
    components in their states. It grows with the app — add a component here when it's built. */
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import tokensCss from "../tokens.css?raw";
 import { Question } from "../ask";
 import { Branches } from "../context/branches-section";
 import { Git, outputIcon } from "../context/git-section";
@@ -13,8 +12,9 @@ import type { Terminal } from "../ipc/runner";
 import { PanelTabs, TerminalList } from "../panel/panel";
 import { Settings } from "../panel/settings";
 import { type Modules, ModuleToggle, moduleToggles, WorkspaceLines } from "../search/modules";
-import { Bar, modes } from "../search/search";
+import { SearchBar, searchModes } from "../search/search";
 import { ShellIcon } from "../shell-icon";
+import tokensCss from "../tokens.css?raw";
 import { openXterm, ReconnectBar } from "../utility/terminal";
 import { Tab } from "../utility/utility";
 import { TopBar } from "../window/topbar";
@@ -153,6 +153,7 @@ pub fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, ParseError> {
 
 const sampleStatus: Status = {
   branch: "feat/FER-142-spans",
+  upstream: { ahead: 2, behind: 1 },
   staged: [{ status: "M", path: "src/parser.rs", added: 38, deleted: 12 }],
   changes: [
     { status: "M", path: "src/lexer.rs", added: 4, deleted: 1 },
@@ -199,15 +200,19 @@ const sampleBars = [
   { mode: 3, query: "foo($$$)", open: true, unsupported: false },
 ];
 
+function styleShowing(value: string) {
+  if (/^(#|rgba?\()/.test(value)) {
+    return { background: value };
+  }
+  if (value.includes("rgba")) {
+    return { boxShadow: value };
+  }
+  return /^\d+px$/.test(value) ? { borderRadius: value } : null;
+}
+
 /* A colour, radius or shadow drawn as itself; a font family as "Ag" in it. */
 function Swatch({ value }: { value: string }) {
-  const style = /^(#|rgba?\()/.test(value)
-    ? { background: value }
-    : value.includes("rgba")
-      ? { boxShadow: value }
-      : /^\d+px$/.test(value)
-        ? { borderRadius: value }
-        : null;
+  const style = styleShowing(value);
   return style ? (
     <span class="swatch" style={style} />
   ) : (
@@ -252,7 +257,9 @@ function SampleTerminal() {
     let term: { dispose(): void } | undefined;
     document.fonts.ready.then(() => {
       const xterm = openXterm(host.current!).term;
-      for (let i = 1; i <= 12; i++) xterm.writeln(`\x1b[2mline ${i} of scrollback\x1b[0m`);
+      for (let i = 1; i <= 12; i++) {
+        xterm.writeln(`\x1b[2mline ${i} of scrollback\x1b[0m`);
+      }
       xterm.writeln("PowerShell 7.6.9\r\nLoading personal and system profiles took 591ms.\r\n");
       xterm.writeln("\x1b[1;36mgithub.com\\netanelrevah\\ide\x1b[0m via \x1b[1;32mv24.12.0\x1b[0m");
       xterm.write("\x1b[1;32m❯\x1b[0m cargo test -- a != b => c");
@@ -391,29 +398,33 @@ function Design() {
 
       <h3>Shell icons</h3>
       <div class="icons">
-        {["pwsh", "cmd", "bash", "zsh", "fish", "nu", "sh"].map((n) => (
-          <figure key={n}>
-            <ShellIcon name={n} />
-            {n}
+        {["pwsh", "cmd", "bash", "zsh", "fish", "nu", "sh"].map((shell) => (
+          <figure key={shell}>
+            <ShellIcon name={shell} />
+            {shell}
           </figure>
         ))}
       </div>
 
       <h3>Context: Git</h3>
       <p>
-        Context is the utility pane's first tabs: files, git (labelled with its change count, the branch as its hint);
-        they have no ×. Caret history has no tab: Alt+← / Alt+→ step through it; double Alt opens a box in the window's
-        middle, the current entry highlighted. It shows while the second Alt is held: ← / → step, an entry clicked goes
-        there, releasing Alt closes it. Esc goes back to where it opened. The git tab: staged and unstaged files with
-        their counts; the open file is highlighted; untracked files are U, without counts. Hovering a file (or a list's
-        label) shows + to stage it (or all), − to unstage. ⋮ groups the files under their directories. The commit box at
-        the bottom runs <code>git commit --message</code> (Ctrl+Enter too); Commit is disabled with nothing staged or no
-        message. A failed commit, stage or unstage keeps the message and shows git's error over the box until the next
-        one or an edit. Stashes list under the changes, each its message and age: a click shows its diff in git outputs,
-        hovering shows apply, pop and drop (drop asks); each finds the stash's index by its hash first. "Stash" on
-        Changes' label asks for a message and whether untracked files go too. Outside a repository it offers{" "}
-        <code>git init</code> (after a Yes / No question); a status git can't read shows its error in place of the
-        lists. The header's icon opens git outputs.
+        Context is the utility pane's first tabs: Changes (a badge counts its files, its hint says of which branch),
+        Branches and Pull requests; they have no ×. "Compare with" lists, in place of the commit view, every file since
+        the branch's start, its pull request's base or a branch; one opens its diff. Caret history has no tab: Alt+← /
+        Alt+→ step through it; double Alt opens a box in the window's middle, the current entry highlighted. It shows
+        while the second Alt is held: ← / → step, an entry clicked goes there, releasing Alt closes it. Esc goes back to
+        where it opened. The Changes tab: staged and unstaged files with their counts; the open file is highlighted;
+        untracked files are U, without counts. Hovering a file (or a list's label) shows + to stage it (or all), − to
+        unstage. ⋮ groups the files under their directories. The commit box at the bottom runs{" "}
+        <code>git commit --message</code> (Ctrl+Enter too); Commit is disabled with nothing staged or no message. A
+        failed commit, stage or unstage keeps the message and shows git's error over the box until the next one or an
+        edit. Push, beside Commit, counts the commits to push (↑) and those on the remote the branch lacks (↓), and is
+        disabled with none to push; a branch with no upstream has Publish. Its ▾ holds Force push, which asks first,
+        then runs <code>git push --force-with-lease</code>. Stashes list under the changes, each its message and age: a
+        click shows its diff in git outputs, hovering shows apply, pop and drop (drop asks); each finds the stash's
+        index by its hash first. "Stash" on Changes' label asks for a message and whether untracked files go too.
+        Outside a repository it offers <code>git init</code> (after a Yes / No question); a status git can't read shows
+        its error in place of the lists. The header's icon opens git outputs.
       </p>
       <div class="side-by-side">
         <div class="layer" style={{ width: "456px", height: "420px", background: "var(--bg-panel)" }}>
@@ -448,10 +459,11 @@ function Design() {
 
       <h3>Context: Branches</h3>
       <p>
-        Local and remote branches (the remote ones listed once opened), each with how far it is ahead of / behind its
-        upstream. A click runs <code>git switch</code> (a remote branch gets a local one that follows it; the
-        checked-out one does nothing); git's refusal, with changes in the way, shows as it is. Push runs{" "}
-        <code>git push</code>; Force push asks first, then runs <code>git push --force-with-lease</code>.
+        Local and remote branches (the remote ones listed once opened or searched), each with how far it is ahead of /
+        behind its upstream and its last commit's age. A click only selects; the hovered or selected row has Switch,
+        which runs <code>git switch</code> (a remote branch gets a local one that follows it), and ×, which deletes it
+        after a question. Git's refusal, with changes in the way, shows as it is. The header fetches, pulls and makes a
+        new branch.
       </p>
       <div class="layer" style={{ width: "456px", height: "240px", background: "var(--bg-panel)" }}>
         <Branches
@@ -461,13 +473,22 @@ function Design() {
                 { name: "main", current: true, remote: false, track: "ahead 1, behind 2" },
                 { name: "feat/FER-142-spans", current: false, remote: false, track: "" },
                 { name: "origin/main", current: false, remote: true, track: "" },
-              ].filter((branch) => branch.remote === remote),
+              ]
+                .filter((branch) => branch.remote === remote)
+                .map((branch) => ({ ...branch, time: Date.now() - 7_200_000 })),
             )
           }
           refreshed={0}
           onGit={succeed}
         />
       </div>
+
+      <h3>Context: Pull requests</h3>
+      <p>
+        GitHub's open ones through the user's <code>gh</code>, each group asked for once opened. One opens to its files
+        and its buttons (check out, in a worktree, open on GitHub); a file opens its diff in the "Diff" tab, read-only,
+        without a checkout. Without gh, a login or a GitHub remote, the group says what to do.
+      </p>
 
       <h3>Tray: Terminals</h3>
       <p>
@@ -480,7 +501,7 @@ function Design() {
           <div key={error} class="panel" style={{ width: "380px", height: "auto" }}>
             <PanelTabs tab="Terminals" onSelect={noop} />
             <TerminalList
-              terminals={error ? [] : sampleTerminals}
+              shells={error ? [] : sampleTerminals}
               windows={{ "project-1": ["C:/data/quill", "C:/data/ferrite"] }}
               error={error}
               onShow={noop}
@@ -510,9 +531,9 @@ function Design() {
       <div class="search-pane" style={{ display: "flex", flexDirection: "column", gap: "12px", width: "760px" }}>
         {sampleBars.map(({ mode, ...props }, index) => (
           <div key={index}>
-            <Bar
+            <SearchBar
               {...props}
-              mode={modes[mode]!}
+              mode={searchModes[mode]!}
               hasFile
               onPath={["fd", "fzf", "rg"]}
               options={{ matchCase: false, wholeWord: index === 0, regex: false, allModules: false }}

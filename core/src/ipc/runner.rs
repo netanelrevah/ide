@@ -22,6 +22,7 @@ pub fn add(commands: Commands) -> Commands {
         .add("programs_on_path", programs_on_path)
         .add("default_shell", |_, _: IgnoredAny| Ok::<_, Infallible>(default_shell()))
         .add_inline("write_terminal", write_terminal)
+        .add_inline("write_terminal_reply", write_terminal_reply)
         .add_inline("resize_terminal", resize_terminal)
         .add_inline("show_terminal_display", show_terminal_display)
         .add_async("kill_terminal", kill_terminal)
@@ -212,6 +213,14 @@ fn write_terminal(caller: Caller, Input { id, data }: Input) -> Result<(), Strin
         .app
         .terminals
         .write(&id, data.as_bytes())
+        .map_err(|e| e.to_string())
+}
+
+fn write_terminal_reply(caller: Caller, Input { id, data }: Input) -> Result<(), String> {
+    caller
+        .app
+        .terminals
+        .write_reply(&id, data.as_bytes())
         .map_err(|e| e.to_string())
 }
 

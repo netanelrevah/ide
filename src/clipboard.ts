@@ -4,7 +4,9 @@ export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
   } catch (error) {
-    if (!runCopyCommand(text)) throw error;
+    if (!runCopyCommand(text)) {
+      throw error;
+    }
   }
 }
 

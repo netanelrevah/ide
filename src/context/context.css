@@ -178,6 +178,11 @@
     background: var(--bg-control-hover);
     color: var(--text-strong);
   }
+  &.worded {
+    width: auto;
+    padding: 0 5px;
+    font: 11px var(--font-sans);
+  }
 }
 .git-list-header {
   display: flex;
@@ -191,11 +196,6 @@
   }
   & .stage + .stage {
     margin-inline-start: 4px;
-  }
-  & .stash {
-    width: auto;
-    padding: 0 5px;
-    font: 11px var(--font-sans);
   }
 }
 .git-row {
@@ -211,8 +211,11 @@
     display: flex;
     gap: 4px;
   }
-  /* The hover buttons stand where the age is. */
-  &:is(:hover, :focus-within):has(.stash-actions) .row-meta {
+  &:focus-within > .section-row {
+    background: var(--bg-hover);
+  }
+  /* The hover buttons stand where the age, or a branch's ahead / behind, is. */
+  &:is(:hover, :focus-within):has(.stash-actions, .worded) .row-meta {
     visibility: hidden;
   }
   & .stash-message {
@@ -221,6 +224,93 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+}
+.section-row .row-meta + .row-meta {
+  margin-inline-start: 0;
+}
+.row-meta.age {
+  color: var(--text-dim);
+}
+.section-filter {
+  flex: none;
+  box-sizing: border-box;
+  height: 26px;
+  margin: 8px 12px 4px;
+  padding: 0 8px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-4);
+  background: none;
+  color: var(--text);
+  font: 12px var(--font-sans);
+}
+.compare-with {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px 2px 14px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+:is(.compare-with, .pull-request-actions) button {
+  height: 22px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-5);
+  background: none;
+  color: var(--text);
+  font: 11px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--bg-control-hover);
+  }
+}
+.section-row.pull-request {
+  height: 40px;
+}
+.pull-request-text {
+  display: grid;
+  min-width: 0;
+
+  & > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.pull-request-detail {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.checks-passed {
+  color: var(--passing);
+}
+.checks-failed {
+  color: var(--problem-text);
+}
+.checks-running {
+  color: var(--own-work);
+}
+.pull-request-files {
+  margin: 0 0 8px 16px;
+  border-inline-start: 1px solid var(--border-strong);
+}
+.pull-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 12px;
+}
+.git-error {
+  margin: 8px 14px;
+  max-height: 6lh;
+  overflow-y: auto;
+  color: var(--problem-text);
+  font-size: 12px;
+  white-space: pre-wrap;
 }
 .commit-box {
   display: flex;
@@ -242,23 +332,33 @@
   }
   & .git-error {
     margin: 0;
-    max-height: 6lh;
-    overflow-y: auto;
-    color: var(--problem-text);
-    font-size: 12px;
-    white-space: pre-wrap;
   }
-  & .commit {
+  & .commit-actions {
+    display: flex;
+    gap: 6px;
+  }
+  & .commit-actions button {
     height: 24px;
-    border: 1px solid var(--computed);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-5);
-    background: var(--computed);
-    color: var(--on-set-state);
+    background: none;
+    color: var(--text);
     font: 500 12px var(--font-sans);
+    white-space: nowrap;
     cursor: pointer;
 
     &:hover {
-      background: var(--computed-light);
+      background: var(--bg-control-hover);
+    }
+    &.commit {
+      flex: 1;
+      border-color: var(--computed);
+      background: var(--computed);
+      color: var(--on-set-state);
+
+      &:hover {
+        background: var(--computed-light);
+      }
     }
     &:disabled {
       border-color: var(--border-control);

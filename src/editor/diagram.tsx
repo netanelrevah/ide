@@ -45,7 +45,9 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&
    (`<the svg's id>-<diagram kind>-<id>-<count>`). */
 const findElements = (drawing: Element, id: string) => {
   const svg = drawing.querySelector("svg");
-  if (!svg) return [];
+  if (!svg) {
+    return [];
+  }
   const node = new RegExp(`^${escapeRegExp(svg.id)}-[a-zA-Z]+-${escapeRegExp(id)}-\\d+$`);
   return [
     ...svg.querySelectorAll(`[data-id="${CSS.escape(id)}"]`),
@@ -71,11 +73,13 @@ export function Diagram({ text, highlight }: { text: string; highlight?: Diagram
           .then((mermaid) => mermaid.render(`diagram-${++drawings}`, text))
           .then(
             (drawn) => {
-              if (!current) return;
+              if (!current) {
+                return;
+              }
               setSvg(drawn.svg);
               setError("");
             },
-            (e) => current && setError(String(e)),
+            (failure) => current && setError(String(failure)),
           ),
       300,
     );
@@ -84,10 +88,13 @@ export function Diagram({ text, highlight }: { text: string; highlight?: Diagram
       clearTimeout(timer);
     };
   }, [text]);
-  const leave = () => setShown((shown) => (shown && !shown.leaving ? { ...shown, leaving: true } : shown));
+  const leave = () =>
+    setShown((previous) => (previous && !previous.leaving ? { ...previous, leaving: true } : previous));
   useEffect(() => (highlight ? setShown({ highlight, leaving: false }) : leave()), [highlight]);
   useEffect(() => {
-    if (!shown) return;
+    if (!shown) {
+      return;
+    }
     const timer = shown.leaving
       ? setTimeout(() => setShown(undefined), blinkMilliseconds)
       : setTimeout(leave, (shown.highlight.seconds ?? 30) * 1000);
@@ -97,14 +104,23 @@ export function Diagram({ text, highlight }: { text: string; highlight?: Diagram
     drawing.current!.innerHTML = svg;
   }, [svg]);
   useLayoutEffect(() => {
-    for (const marked of drawing.current!.querySelectorAll(".diagram-highlight"))
+    for (const marked of drawing.current!.querySelectorAll(".diagram-highlight")) {
       marked.classList.remove("diagram-highlight");
+    }
     const marked = (shown?.highlight.elements ?? []).flatMap((id) => findElements(drawing.current!, id));
-    for (const element of marked) element.classList.add("diagram-highlight");
+    for (const element of marked) {
+      element.classList.add("diagram-highlight");
+    }
     const [first] = marked;
-    if (!first) return;
-    if (!shown?.leaving) first.scrollIntoView({ block: "center", inline: "center" });
-    if (!tooltip.current) return;
+    if (!first) {
+      return;
+    }
+    if (!shown?.leaving) {
+      first.scrollIntoView({ block: "center", inline: "center" });
+    }
+    if (!tooltip.current) {
+      return;
+    }
     const [box, frameBox] = [first.getBoundingClientRect(), frame.current!.getBoundingClientRect()];
     tooltip.current.style.left = `${box.left - frameBox.left + frame.current!.scrollLeft}px`;
     tooltip.current.style.top = `${box.top - frameBox.top + frame.current!.scrollTop}px`;
