@@ -2,57 +2,76 @@
    project and its worktrees share the active ones. An inactive module is left out of the searches at once, and of its
    language server at the server's next start. */
 import { useEffect, useRef, useState } from "preact/hooks";
+import {
+  onModulesChanged,
+  workspaces as readWorkspaces,
+  set_active_modules,
+  type Workspace,
+  type WorkspaceKind,
+} from "../ipc/modules";
 import { onFileChanged } from "../ipc/watcher";
-import { type Kind, onModulesChanged, set_active_modules, type Workspace, workspaces } from "../ipc/modules";
 import { TechIcon } from "../shell-icon";
 import "./modules.css";
 
-const kindNames: Record<Kind, string> = { go: "Go", python: "Python" };
+const kindNames: Record<WorkspaceKind, string> = { go: "Go", python: "Python" };
 const manifests = ["go.work", "pyproject.toml"];
 
 /* What a kind's server was given: nothing while every module is active, as it reads the workspace itself. */
-const givenModules = (list: Workspace[], kind: Kind) => {
-  const workspace = list.find((each) => each.kind === kind);
+const givenModules = (workspaces: Workspace[], kind: WorkspaceKind) => {
+  const workspace = workspaces.find((each) => each.kind === kind);
   return workspace?.inactive.length ? JSON.stringify([workspace.active, workspace.inactive]) : "";
 };
 
 /** The workspaces, kept up to date, and what sets a kind's active modules (null: all). `onChanged`: a running server of
     this language still has the modules from before. */
-export function useWorkspaces(cwd: string, onChanged: (language: Kind) => void) {
-  const [list, setList] = useState<Workspace[]>([]);
+export function useWorkspaces(cwd: string, onChanged: (language: WorkspaceKind) => void) {
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const latest = useRef<Workspace[]>(undefined);
   const reads = useRef(0);
   const writes = useRef<Promise<unknown>>(Promise.resolve());
   const show = (next: Workspace[]) => {
     const before = latest.current;
-    if (JSON.stringify(before) === JSON.stringify(next)) return;
+    if (JSON.stringify(before) === JSON.stringify(next)) {
+      return;
+    }
     latest.current = next;
-    setList(next);
-    if (!before) return;
-    for (const kind of ["go", "python"] as const)
-      if (givenModules(before, kind) !== givenModules(next, kind)) onChanged(kind);
+    setWorkspaces(next);
+    if (!before) {
+      return;
+    }
+    for (const kind of ["go", "python"] as const) {
+      if (givenModules(before, kind) !== givenModules(next, kind)) {
+        onChanged(kind);
+      }
+    }
   };
   // After the toggles still being written, which it would show undone.
   const read = async () => {
     const turn = ++reads.current;
     await writes.current.catch(() => undefined);
-    const next = await workspaces(cwd);
-    if (turn === reads.current) show(next);
+    const next = await readWorkspaces(cwd);
+    if (turn === reads.current) {
+      show(next);
+    }
   };
   useEffect(() => {
     void read();
     const stops = manifests.map((file) => onFileChanged(cwd, file, () => void read()));
     stops.push(onModulesChanged(() => void read()));
     return () => {
-      for (const stop of stops) stop();
+      for (const stop of stops) {
+        stop();
+      }
     };
   }, []);
   // Shown before Rust answers, so a quick second toggle starts from the first; an answer from before it is dropped.
-  const setActive = (kind: Kind, modules: string[] | null) => {
+  const setActive = (kind: WorkspaceKind, modules: string[] | null) => {
     reads.current++;
     show(
       latest.current!.map((workspace) => {
-        if (workspace.kind !== kind) return workspace;
+        if (workspace.kind !== kind) {
+          return workspace;
+        }
         const all = [...workspace.active, ...workspace.inactive].sort();
         const isActive = (module: string) => !modules || modules.includes(module);
         return {
@@ -66,7 +85,7 @@ export function useWorkspaces(cwd: string, onChanged: (language: Kind) => void) 
     writes.current = writes.current.catch(() => undefined).then(() => set_active_modules(cwd, kind, modules));
     void writes.current.finally(read);
   };
-  return { workspaces: list, setActive };
+  return { workspaces, setActive };
 }
 
 export type Modules = ReturnType<typeof useWorkspaces>;
@@ -75,14 +94,18 @@ export type Modules = ReturnType<typeof useWorkspaces>;
 export const moduleToggles = ({ workspaces, setActive }: Modules, folder: string) =>
   workspaces.flatMap(({ kind, active, inactive }) => {
     const isActive = active.includes(folder);
-    if (!isActive && !inactive.includes(folder)) return [];
+    if (!isActive && !inactive.includes(folder)) {
+      return [];
+    }
     const toggle = () => setActive(kind, isActive ? active.filter((other) => other !== folder) : [...active, folder]);
     return [{ kind, name: kindNames[kind], isActive, toggle }];
   });
 
 /** "3/40" for a folder with modules inside, once some module is inactive. */
 export function countInside({ workspaces }: Modules, folder: string) {
-  if (!workspaces.some(({ inactive }) => inactive.length)) return undefined;
+  if (!workspaces.some(({ inactive }) => inactive.length)) {
+    return undefined;
+  }
   const count = (modules: string[]) => modules.filter((module) => module.startsWith(`${folder}/`)).length;
   const active = count(workspaces.flatMap((workspace) => workspace.active));
   const all = active + count(workspaces.flatMap((workspace) => workspace.inactive));

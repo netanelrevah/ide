@@ -11,7 +11,9 @@ export function useRemembered<T>(key: string, initial: T, restore = (value: T) =
   const [value, setValue] = useState<T>(read);
   const readFrom = useRef(key);
   useEffect(() => {
-    if (readFrom.current === key) return localStorage.setItem(key, JSON.stringify(value));
+    if (readFrom.current === key) {
+      return localStorage.setItem(key, JSON.stringify(value));
+    }
     readFrom.current = key;
     setValue(read());
   }, [key, value]);

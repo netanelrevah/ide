@@ -4,7 +4,17 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { ask } from "../ask";
-import { coalesce, parseBranches, parseStashes, parseStatus, type Stash, type Status, statusByPath } from "../git/git";
+import type { Diff } from "../editor/diff-view";
+import {
+  type Change,
+  coalesce,
+  parseBranches,
+  parseStashes,
+  parseStatus,
+  type Stash,
+  type Status,
+  statusByPath,
+} from "../git/git";
 import { git } from "../git/git-output";
 import {
   call_git_branch_list,
@@ -16,22 +26,38 @@ import {
 import type { Call } from "../ipc/runner";
 import { onGitChanged, unwatch, watch } from "../ipc/watcher";
 import { useRemembered } from "../remembered";
-import type { Page } from "../utility/utility";
+import type { UtilityPage } from "../utility/utility";
 import { Branches } from "./branches-section";
+import { type Against, ComparedFiles, ComparePicker } from "./compared-files";
 import { Git } from "./git-section";
+import { PullRequests } from "./pull-requests-section";
 
 type Props = {
   cwd: string;
   path: string;
   onOpen: (path: string) => void;
+  onDiff: (diff: Diff) => void;
   onShowOutputs: () => void;
   actions?: ComponentChildren;
 };
 
-/* `path` is the open file (absolute). Gives the pages, each changed path's status letter, for the search tree, and the
-   open file's git state, for the status line ("staged +24 −10, changed +1 −0", "untracked"; "" when unchanged). */
-export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: Props): {
-  pages: Page[];
+function describeChange(listName: string, { status, added, deleted }: Change) {
+  if (status === "U") {
+    return "untracked";
+  }
+  return added === undefined ? listName : `${listName} +${added} −${deleted}`;
+}
+
+/* "staged +24 −10, changed +1 −0", "untracked", or "" when unchanged. */
+const describeFileState = ({ staged, changes }: Status, path: string) =>
+  [
+    ...staged.filter((change) => change.path === path).map((change) => describeChange("staged", change)),
+    ...changes.filter((change) => change.path === path).map((change) => describeChange("changed", change)),
+  ].join(", ");
+
+/* `path` is the open file (absolute). `statuses`: each changed path's status letter, for the search tree. */
+export function useContextPages({ cwd, path, onOpen, onDiff, onShowOutputs, actions }: Props): {
+  pages: UtilityPage[];
   statuses: Map<string, string>;
   fileGitState: string;
 } {
@@ -40,23 +66,25 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
   const [refreshed, setRefreshed] = useState(0);
   const [byDirectory, setByDirectory] = useRemembered("git-by-directory", false); // a view choice, the same in every project
   const [collapsed, setCollapsed] = useRemembered<string[]>(`git-collapsed:${cwd}`, []);
+  const [against, setAgainst] = useRemembered<Against>(`git-against:${cwd}`, "commit");
+  const [lastBranch, setLastBranch] = useRemembered(`git-compared-branch:${cwd}`, "");
   // Status first: outside a repository `git diff` falls back to --no-index and fails with its usage, which could win the race.
   const refresh = useMemo(
     () =>
       coalesce(() =>
         git(cwd, call_git_status)
-          .then((status) =>
+          .then((statusLines) =>
             Promise.all([
               git(cwd, call_git_diff_numstat(true)),
               git(cwd, call_git_diff_numstat(false)),
               git(cwd, call_git_stash_list),
-            ]).then(([staged, unstaged, stashes]) => {
-              setStatus(parseStatus(status, staged, unstaged));
-              setStashes(parseStashes(stashes));
+            ]).then(([stagedLines, unstagedLines, stashLines]) => {
+              setStatus(parseStatus(statusLines, stagedLines, unstagedLines));
+              setStashes(parseStashes(stashLines));
             }),
           )
-          .catch((e: Error) => setStatus(e.message))
-          .finally(() => setRefreshed((n) => n + 1)),
+          .catch((failure: Error) => setStatus(failure.message))
+          .finally(() => setRefreshed((count) => count + 1)),
       ),
     [cwd],
   );
@@ -66,7 +94,7 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
         refresh();
         return undefined;
       },
-      (e: Error) => e.message,
+      (failure: Error) => failure.message,
     );
   // On the stash's index in a fresh list: one stashed or dropped since the shown list moved it.
   const runOnStash = (hash: string, start: (index: number) => Call) =>
@@ -75,7 +103,7 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
         const index = parseStashes(lines).findIndex((stash) => stash.hash === hash);
         return index < 0 ? "That stash is gone." : runGit(start(index));
       },
-      (e: Error) => e.message,
+      (failure: Error) => failure.message,
     );
   const init = () =>
     ask(
@@ -84,7 +112,9 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
         Run <code>git init</code> in <code>{cwd}</code>?
       </>,
     ).then((yes) => {
-      if (yes) runGit(call_git_init).then((error) => error && setStatus(error));
+      if (yes) {
+        runGit(call_git_init).then((error) => error && setStatus(error));
+      }
     });
   useEffect(() => {
     refresh();
@@ -95,28 +125,26 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
       unwatch(cwd);
     };
   }, [cwd]);
-  // A file both staged and changed counts once.
-  const staged = new Set(typeof status === "object" ? status.staged.map((c) => c.path) : []);
-  const changed =
-    typeof status === "object" ? status.staged.length + status.changes.filter((c) => !staged.has(c.path)).length : 0;
-  const open = path.slice(cwd.length + 1).replaceAll("\\", "/");
-  const openRelative = (p: string) => onOpen(`${cwd}/${p}`);
   const statuses = useMemo(() => (typeof status === "object" ? statusByPath(status) : new Map()), [status]);
-  const fileGitState =
-    typeof status === "object"
-      ? [...status.staged.map((c) => ["staged", c] as const), ...status.changes.map((c) => ["changed", c] as const)]
-          .filter(([, change]) => change.path === open)
-          .map(([name, { status, added, deleted }]) =>
-            status === "U" ? "untracked" : added === undefined ? name : `${name} +${added} −${deleted}`,
-          )
-          .join(", ")
-      : "";
-  const pages: Page[] = [
+  const changedFilesCount = statuses.size;
+  const open = path.slice(cwd.length + 1).replaceAll("\\", "/");
+  const openRelative = (relativePath: string) => onOpen(`${cwd}/${relativePath}`);
+  const fileGitState = typeof status === "object" ? describeFileState(status, open) : "";
+  const listBranches = (remote: boolean) => git(cwd, call_git_branch_list(remote)).then(parseBranches);
+  const pages: UtilityPage[] = [
     {
       key: "git",
-      name: "git",
-      label: changed ? `git ${changed}` : "git",
-      hint: typeof status === "object" ? status.branch : "git",
+      name: "Changes",
+      label: (
+        <>
+          Changes
+          {changedFilesCount > 0 && <span class="tab-count">{changedFilesCount}</span>}
+        </>
+      ),
+      hint:
+        typeof status === "object"
+          ? `${changedFilesCount || "No"} changed file${changedFilesCount === 1 ? "" : "s"} on ${status.branch}`
+          : "Changes",
       content: (
         <Git
           status={status}
@@ -132,19 +160,55 @@ export function useContextPages({ cwd, path, onOpen, onShowOutputs, actions }: P
           onByDirectory={setByDirectory}
           collapsed={collapsed}
           onCollapsed={setCollapsed}
+          picker={
+            <ComparePicker
+              against={against}
+              onAgainst={(next) => {
+                setAgainst(next);
+                if (next.startsWith("branch:")) {
+                  setLastBranch(next.slice("branch:".length));
+                }
+              }}
+              lastBranch={lastBranch}
+              listBranches={() =>
+                Promise.all([listBranches(false), listBranches(true)]).then((lists) =>
+                  lists.flat().map((branch) => branch.name),
+                )
+              }
+            />
+          }
+          compared={
+            against !== "commit" &&
+            typeof status === "object" && (
+              <ComparedFiles
+                cwd={cwd}
+                against={against}
+                branch={status.branch}
+                refreshed={refreshed}
+                untracked={status.changes.filter((change) => change.status === "U")}
+                onDiff={onDiff}
+                onOpenFile={openRelative}
+                byDirectory={byDirectory}
+                collapsed={collapsed}
+                onCollapsed={setCollapsed}
+              />
+            )
+          }
         />
       ),
     },
     {
       key: "branches",
-      name: "branches",
-      label: "branches",
+      name: "Branches",
+      label: "Branches",
+      content: <Branches list={listBranches} refreshed={refreshed} onGit={runGit} />,
+    },
+    {
+      key: "pulls",
+      name: "Pull requests",
+      label: "Pull requests",
       content: (
-        <Branches
-          list={(remote) => git(cwd, call_git_branch_list(remote)).then(parseBranches)}
-          refreshed={refreshed}
-          onGit={runGit}
-        />
+        <PullRequests cwd={cwd} onGit={runGit} onDiff={onDiff} onOpenFile={openRelative} byDirectory={byDirectory} />
       ),
     },
   ];

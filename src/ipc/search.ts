@@ -3,15 +3,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { call, type Event, type Started } from "./runner";
 
 /** The search bar's toggles; each tool takes the ones it can use. */
-export type Options = { matchCase: boolean; wholeWord: boolean; regex: boolean; allModules: boolean };
+export type SearchOptions = { matchCase: boolean; wholeWord: boolean; regex: boolean; allModules: boolean };
 
 /** `path`: the project-relative folder to search in; "" for the whole project. */
 export type Search = (
   cwd: string,
   query: string,
-  options: Options,
+  options: SearchOptions,
   path: string,
-  onEvent: (e: Event) => void,
+  onEvent: (event: Event) => void,
 ) => Promise<Started>;
 
 export const searches = {
@@ -30,7 +30,7 @@ export const read_search_command_line = (
   pipeline: string[][],
   path: string,
 ) =>
-  invoke<(Options & { query: string }) | null>("read_search_command_line", {
+  invoke<(SearchOptions & { query: string }) | null>("read_search_command_line", {
     cwd,
     command,
     pipeline,

@@ -7,7 +7,7 @@ export type Event = { kind: "stdout" | "stderr" | "progress"; line: string } | {
 /** Mirrors `runner::Started`: the run id, for `kill`, and the pipeline Rust built and runs. */
 export type Started = { id: number; pipeline: string[][] };
 /** Starts a run in the project `cwd`, of a command that builds its own pipeline (ipc/search.ts, ipc/git.ts). */
-export type Call = (cwd: string, onEvent: (e: Event) => void) => Promise<Started>;
+export type Call = (cwd: string, onEvent: (event: Event) => void) => Promise<Started>;
 export const call =
   (command: string, args: Record<string, unknown> = {}): Call =>
   (cwd, onEvent) =>
@@ -37,11 +37,15 @@ export const open_terminal = (
   shellKey: string,
   cols: number,
   rows: number,
-  onMessage: (m: TerminalMessage) => void,
+  onMessage: (message: TerminalMessage) => void,
 ) => invoke<string>("open_terminal", { cwd, checkout, startIn, shellKey, cols, rows, events: new Channel(onMessage) });
 /** A live terminal's output at this size, from here on: its scrollback first. Rejects once it exited. */
-export const attach_terminal = (id: string, cols: number, rows: number, onMessage: (m: TerminalMessage) => void) =>
-  invoke<void>("attach_terminal", { id, cols, rows, events: new Channel(onMessage) });
+export const attach_terminal = (
+  id: string,
+  cols: number,
+  rows: number,
+  onMessage: (message: TerminalMessage) => void,
+) => invoke<void>("attach_terminal", { id, cols, rows, events: new Channel(onMessage) });
 /** After an `unreachable` message: tries to reach herdr-core again, the tabs reattach once it does. */
 export const reconnect_terminals = () => invoke<void>("reconnect_terminals");
 /** Mirrors `terminals::ProjectTerminal`: a shell to reattach, the checkout it runs in and its key (none on shells from
@@ -53,7 +57,6 @@ export const project_terminals = (cwd: string) => invoke<ProjectTerminal[]>("pro
 export type Terminal = { id: string; cwd: string; shell: string; window: string | null; started: number };
 /** Every live terminal of herdr-core, in start order. */
 export const terminals = () => invoke<Terminal[]>("terminals");
-/** Those of `names` that `run` finds on PATH. */
 export const programs_on_path = (names: string[]) => invoke<string[]>("programs_on_path", { names });
 /** The shell `open_terminal` runs: a path or program name, e.g. `pwsh.exe`, `/bin/zsh`. */
 export const default_shell = () => invoke<string>("default_shell");

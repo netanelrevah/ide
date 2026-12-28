@@ -106,7 +106,7 @@ body:has(.project) {
   .minimap,
   [data-view="stacked"] .sidebar,
   .project:not([data-view="stacked"]) :is(.spaces, .sidebar-context),
-  .notes,
+  .notes > section,
   .views {
     border: 1px solid var(--border-pane);
     border-radius: var(--radius-8);
@@ -118,7 +118,7 @@ body:has(.project) {
     .original,
     [data-view="stacked"] .sidebar,
     .project:not([data-view="stacked"]) :is(.spaces, .sidebar-context),
-    .notes,
+    .notes > section,
     .views
   ):focus-within {
     border-color: var(--border-control);
@@ -175,7 +175,7 @@ body:has(.project) {
     grid-area: 2 / 2;
   }
 }
-/* Commands, snippets and bookmarks (utility.tsx `Notes`), a card of 40 columns where the sidebar keeps its 28 beside
+/* Commands, snippets and bookmarks (utility.tsx `Notes`), a card each, 40 columns wide, where the sidebar keeps its 28 beside
    it: side by side, past the editor with its minimap (2012 px) and the card. Stacked, the minimap has the room. A
    section sized by a drag keeps its height; the others share what's left. */
 .notes {
@@ -191,9 +191,16 @@ body:has(.project) {
 }
 .notes > section {
   flex: 1;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  font: 13px / 20px var(--font-sans);
+}
+.notes-split {
+  flex: none;
+  height: var(--pane-gap);
+  cursor: row-resize;
 }
 .notes ol {
   flex: 1;
@@ -237,23 +244,45 @@ body:has(.project) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
 }
+.notes .note-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 6px;
+  padding: 8px;
+}
+/* As wide as its text, side by side; a task, in its order, and the one in the form take the whole row. */
 .notes .note-chip {
   position: relative;
-  align-items: start;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding-inline: 6px;
+  border: 1px solid var(--border-control);
+  border-radius: 12px;
   background: var(--bg-section);
 
-  & + & {
-    margin-block-start: 4px;
+  &:has(> :is(.task-state, .note-form)) {
+    flex: 1 0 100%;
   }
-  &:hover {
+  &:not(:has(> .note-form)):hover {
+    border-color: var(--text-faint);
     background: var(--bg-hover);
   }
   &:has(> button.note:active) {
     background: var(--bg-selected);
   }
   > :is(.task-state, .note-edit, .note-remove) {
-    padding-block: 4px;
+    flex: none;
+    padding: 4px;
+  }
+  > :is(.note-edit, .note-remove) {
+    color: var(--text-faint);
+
+    &:is(:hover, :focus-visible) {
+      color: var(--text-strong);
+    }
   }
 }
 .note {
@@ -262,18 +291,24 @@ body:has(.project) {
   padding-block: 4px;
   overflow-wrap: anywhere;
 }
+.note-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-strong);
+  font-weight: 500;
+}
 button.note {
   cursor: pointer;
 }
 .note-context {
-  display: -webkit-box;
+  max-width: 100%;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
   color: var(--text-muted);
-  font-size: 11.5px;
-  line-height: 16px;
-  white-space: pre-wrap;
+  font: 11.5px / 16px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 [data-state="done"] > .note > .note-title {
   color: var(--text-muted);
@@ -311,29 +346,57 @@ button.note {
   color: var(--text-muted);
   cursor: pointer;
 }
-:is(.command-paste, .note-edit, .note-remove) {
+.command-paste {
   li:not(:hover, :focus-within) & {
     visibility: hidden;
   }
 }
-.note-add {
-  margin-inline-start: auto;
-}
 .note-form {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px 6px;
+  gap: 6px;
+  padding: 8px;
 
   li > & {
     flex: 1;
+    min-width: 0;
+    padding-inline: 2px;
   }
   :is(textarea, input) {
     min-width: 0;
-    font: inherit;
+    padding: 4px 6px;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-4);
+    outline: none;
+    background: var(--bg-app);
+    color: var(--text);
+    font: 12px / 18px var(--font-mono);
+
+    &:focus {
+      border-color: var(--computed);
+    }
   }
-  button {
-    align-self: end;
+  /* Grows with its lines. */
+  textarea {
+    field-sizing: content;
+    min-height: 2lh;
+    max-height: 12lh;
+    resize: none;
+  }
+  footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  footer > span {
+    margin-inline-end: auto;
+    color: var(--text-muted);
+    font-size: 11.5px;
+  }
+  &:invalid button.primary {
+    opacity: 0.4;
+    pointer-events: none;
   }
 }
 .original-revision {
@@ -569,52 +632,78 @@ button.note {
   background: var(--window-close);
 }
 
-/* The pane header's height, so the two panes' header lines meet. */
+/* The pane header's height, so the two panes' header lines meet. A step darker than the panel, which the selected tab
+   joins: it covers the strip's bottom line, with the projects' tabs' line at its top. */
 .tabs {
   flex: none;
   display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 32px;
-  padding: 0 6px;
+  align-items: stretch;
+  box-sizing: border-box;
+  height: 33px;
   border-bottom: 1px solid var(--border-strong);
-  background: var(--bg-panel);
+  background: var(--bg-app);
 }
 .tabs button {
-  height: 24px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-4);
   background: none;
   color: var(--text-muted);
   font: inherit;
+  white-space: nowrap;
 }
 .tabs > button:hover,
 .tab:hover {
   background: var(--bg-hover);
 }
-.tab:has([aria-selected="true"]) {
-  background: var(--bg-selected);
+.tab {
+  display: flex;
+  align-items: center;
+}
+.tabs > .tab {
+  position: relative;
+  border-inline-end: 1px solid var(--border-strong);
+
+  & > button:first-child {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    padding: 0 12px;
+  }
+  &:has([aria-selected="true"]) {
+    margin-bottom: -1px;
+    background: var(--bg-panel);
+  }
+  &:has([aria-selected="true"])::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 2px;
+    background: var(--computed);
+  }
 }
 .tab [aria-selected="true"] {
   color: var(--text-strong);
 }
-.tab {
-  display: flex;
-  align-items: center;
-  border-radius: var(--radius-4);
+.tab-count {
+  min-width: 16px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: var(--radius-8);
+  background: var(--border-control);
+  color: var(--text-strong);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
 }
-.tab > button:first-child {
-  padding-inline-end: 6px;
-}
-.tab > button:last-child {
-  margin-inline-end: 6px;
+.tab > button:last-child:not(:first-child) {
+  margin-inline: -6px 6px;
   padding: 0 3px;
   border-radius: var(--radius-3);
   line-height: 16px;
   opacity: 0.6;
 }
-.tab > button:last-child:is(:hover, :focus-visible) {
+.tab > button:last-child:not(:first-child):is(:hover, :focus-visible) {
   background: var(--bg-control-hover);
   opacity: 1;
 }
@@ -689,8 +778,7 @@ button.note {
   min-height: 0;
   overflow: auto;
 }
-.sidebar-split,
-.notes-split {
+.sidebar-split {
   flex: none;
   height: 5px;
   border-top: 1px solid var(--border-pane);
@@ -993,8 +1081,11 @@ button.note {
   .language-server {
     anchor-name: --language-server;
   }
-  .language-server:is(.exited, .failed) {
+  .language-server:is(.exited, .failed, .error) {
     color: var(--problem-text);
+  }
+  .language-server.warning {
+    color: var(--ansi-yellow);
   }
   .language-server-restart {
     text-decoration: underline;
@@ -1313,7 +1404,7 @@ dialog:has(> .question)::backdrop {
   margin: 16px 0 0;
   padding: 0;
 }
-.question button {
+:is(.question, .note-form) button {
   height: 26px;
   padding: 0 14px;
   border: 1px solid var(--border-control);
@@ -1323,18 +1414,18 @@ dialog:has(> .question)::backdrop {
   font: 500 12px var(--font-sans);
   cursor: pointer;
 }
-.question button:hover {
+:is(.question, .note-form) button:hover {
   background: var(--bg-control-hover);
 }
-.question button.primary {
+:is(.question, .note-form) button.primary {
   border-color: var(--computed);
   background: var(--computed);
   color: var(--on-set-state);
 }
-.question button.primary:hover {
+:is(.question, .note-form) button.primary:hover {
   background: var(--computed-light);
 }
-.question button:focus-visible {
+:is(.question, .note-form) button:focus-visible {
   outline: 2px solid var(--computed-light);
   outline-offset: 2px;
 }

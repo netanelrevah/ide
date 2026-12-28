@@ -51,10 +51,15 @@ function readCrates(): Package[] {
   const nodes = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
   const linked = new Set<string>();
   const visit = (id: string) => {
-    if (linked.has(id) || packages.get(id)!.targets.some((target) => target.kind.includes("proc-macro"))) return;
+    if (linked.has(id) || packages.get(id)!.targets.some((target) => target.kind.includes("proc-macro"))) {
+      return;
+    }
     linked.add(id);
-    for (const dependency of nodes.get(id)!.deps)
-      if (dependency.dep_kinds.some((kind) => kind.kind === null)) visit(dependency.pkg);
+    for (const dependency of nodes.get(id)!.deps) {
+      if (dependency.dep_kinds.some((kind) => kind.kind === null)) {
+        visit(dependency.pkg);
+      }
+    }
   };
   visit(metadata.resolve.root);
   linked.delete(metadata.resolve.root);
@@ -76,14 +81,19 @@ for (const pack of [...readNpmPackages(), ...readCrates()]) {
   const texts = readdirSync(pack.folder)
     .filter((file) => licenseFile.test(file))
     .map((file) => readFileSync(join(pack.folder, file), "utf8").replaceAll("\r\n", "\n").trim());
-  if (!texts.length) withoutText.push(title);
-  for (const text of texts) packagesByText.set(text, [...(packagesByText.get(text) ?? []), title]);
+  if (!texts.length) {
+    withoutText.push(title);
+  }
+  for (const text of texts) {
+    packagesByText.set(text, [...(packagesByText.get(text) ?? []), title]);
+  }
 }
 
 const rule = "=".repeat(80);
 const sections = [...packagesByText].map(([text, titles]) => `${rule}\n${titles.join("\n")}\n${rule}\n\n${text}\n`);
-if (withoutText.length)
+if (withoutText.length) {
   sections.push(`${rule}\nNo license file in the package\n${rule}\n\n${withoutText.join("\n")}\n`);
+}
 writeFileSync(
   join("dist", "third-party-notices.txt"),
   `The IDE includes this third-party software.\n\n${sections.join("\n")}`,

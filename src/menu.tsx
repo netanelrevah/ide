@@ -3,14 +3,14 @@ import { render } from "preact";
 import { copyText } from "./clipboard";
 import { reveal_path } from "./ipc/projects";
 import { platformKeys } from "./keymap";
-import { hostOs, tab } from "./web-tauri";
+import { hostOs, inBrowserTab } from "./web-tauri";
 
 export type MenuItem = { label: string; keys?: string; danger?: boolean; action: () => unknown };
 /* "-" is a line; false and undefined are items the place doesn't have now. */
 export type MenuItems = (MenuItem | "-" | false | undefined)[];
 
 /* Rust shows a folder on its own desktop: a tab's is the server's, and on Linux it does nothing. */
-export const onDesktop = () => !tab && hostOs !== "linux";
+export const onDesktop = () => !inBrowserTab && hostOs !== "linux";
 export const folderLabel = () => (hostOs === "macos" ? "Show in Finder" : "Show in Explorer");
 export const nativePath = (path: string) => (hostOs === "windows" ? path.replaceAll("/", "\\") : path);
 
@@ -22,12 +22,13 @@ export const pathItems = (path: string): MenuItems => [
 
 /* Opens a menu at the pointer, moved as little as keeps it inside the window; an open one that grew stays where it is. */
 export function placeMenu(menu: HTMLElement, x = menu.offsetLeft, y = menu.offsetTop) {
-  if (!menu.matches(":popover-open")) menu.showPopover();
+  if (!menu.matches(":popover-open")) {
+    menu.showPopover();
+  }
   menu.style.insetInlineStart = `${Math.max(0, Math.min(x, innerWidth - menu.offsetWidth))}px`;
   menu.style.insetBlockStart = `${Math.max(0, Math.min(y, innerHeight - menu.offsetHeight))}px`;
 }
 
-/* Lines only between items: neither first, last nor doubled. */
 const withoutSpareLines = (items: MenuItems) =>
   items
     .filter((item) => !!item)
@@ -62,7 +63,9 @@ export async function showMenu(event: MouseEvent, label: string, items: MenuItem
   event.stopPropagation();
   const owner = event.currentTarget as HTMLElement;
   const shown = withoutSpareLines(await items);
-  if (shown.length === 0) return;
+  if (shown.length === 0) {
+    return;
+  }
   owner.classList?.add("menu-open"); // the window, a text field's, has none
   // Outside the popover or dialog it was opened in, it would close the one and be inert over the other.
   const container = (event.target as Element).closest("dialog, [popover]") ?? document.body;
@@ -72,9 +75,11 @@ export async function showMenu(event: MouseEvent, label: string, items: MenuItem
   menu.role = "menu";
   menu.ariaLabel = label;
   // The focus stays where it was: Cut and Paste act there.
-  menu.addEventListener("mousedown", (e) => e.preventDefault());
-  menu.addEventListener("toggle", (e) => {
-    if ((e as ToggleEvent).newState !== "closed") return;
+  menu.addEventListener("mousedown", (press) => press.preventDefault());
+  menu.addEventListener("toggle", (toggle) => {
+    if ((toggle as ToggleEvent).newState !== "closed") {
+      return;
+    }
     owner.classList?.remove("menu-open");
     render(null, menu);
     menu.remove();
@@ -83,7 +88,9 @@ export async function showMenu(event: MouseEvent, label: string, items: MenuItem
   const under = event.type === "click" && owner.getBoundingClientRect();
   placeMenu(menu, under ? under.left : event.clientX, under ? under.bottom : event.clientY);
   // The keyboard's menu key, or its press of a button, has no pointer.
-  if ((event as PointerEvent).pointerType === "") menu.querySelector("button")!.focus();
+  if ((event as PointerEvent).pointerType === "") {
+    menu.querySelector("button")!.focus();
+  }
 }
 
 /* The clipboard's text, undefined when the page may not read it or it holds none. */
@@ -100,7 +107,9 @@ export function showFieldMenu(event: MouseEvent, field: HTMLInputElement | HTMLT
   const editable = !field.readOnly && !field.disabled;
   const paste = async () => {
     const text = await readClipboard();
-    if (text) document.execCommand("insertText", false, text);
+    if (text) {
+      document.execCommand("insertText", false, text);
+    }
   };
   showMenu(event, "Text actions", [
     selected && editable && { label: "Cut", keys: "Ctrl+X", action: () => document.execCommand("cut") },

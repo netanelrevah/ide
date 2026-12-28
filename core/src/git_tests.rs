@@ -48,6 +48,12 @@ fn a_worktree_is_added_in_a_new_folder_and_removed_refused_with_changes_unless_f
     assert!(!run(build_worktree_remove_pipeline(&checkout_path, false)));
     assert!(run(build_worktree_remove_pipeline(&checkout_path, true)));
     assert!(!checkout.exists());
+    let head = read_output(&project, &["rev-parse", "HEAD"]).unwrap();
+    assert!(run(build_worktree_add_detached_pipeline(
+        &checkout_path,
+        head.trim_end()
+    )));
+    assert!(run(build_worktree_remove_pipeline(&checkout_path, false)));
 }
 
 #[test]
@@ -212,13 +218,76 @@ fn a_switch_never_reads_the_branch_as_an_option_and_a_push_forces_only_with_a_le
         arguments(build_switch_pipeline("origin/fix", true)),
         ["switch", "--track", "--end-of-options", "origin/fix"]
     );
-    assert_eq!(arguments(build_push_pipeline(false)), ["push"]);
-    assert_eq!(arguments(build_push_pipeline(true)), ["push", "--force-with-lease"]);
-    assert!(arguments(build_branch_list_pipeline(false))[1].starts_with("--format="));
+    let push = ["-c", "push.autoSetupRemote=true", "push"];
+    assert_eq!(arguments(build_push_pipeline(false)), push);
     assert_eq!(
-        arguments(build_branch_list_pipeline(true))[..2],
-        ["branch", "--remotes"]
+        arguments(build_push_pipeline(true)),
+        [&push[..], &["--force-with-lease"]].concat()
     );
+    assert!(arguments(build_branch_list_pipeline(false))[2].starts_with("--format="));
+    assert_eq!(arguments(build_branch_list_pipeline(true))[2], "--remotes");
+}
+
+/// A new repository `name` on main with one commit, and its runner of git commands.
+fn create_repository(name: &str) -> (std::path::PathBuf, impl Fn(&[&str]) -> Option<String>) {
+    let root = create_test_root(name);
+    std::fs::create_dir_all(&root).unwrap();
+    let cwd = root.clone();
+    let run = move |arguments: &[&str]| {
+        let identity = ["-c", "user.name=ide", "-c", "user.email=ide@localhost"];
+        read_output(&cwd, &[&identity, arguments].concat())
+    };
+    run(&["init", "--quiet", "--initial-branch=main"]).unwrap();
+    std::fs::write(root.join("first.txt"), "one\n").unwrap();
+    run(&["add", "--all"]).unwrap();
+    run(&["commit", "--quiet", "-mfirst"]).unwrap();
+    (root, run)
+}
+
+#[test]
+fn a_branch_is_created_from_another_and_deleted_refused_when_not_merged_unless_forced() {
+    let (root, run) = create_repository("ide-git-branch-delete");
+    let start = |pipeline: Vec<Vec<String>>| read_output(&root, &pipeline[0][1..]).is_some();
+    assert!(start(build_branch_create_pipeline("fix", None)));
+    run(&["commit", "--quiet", "--allow-empty", "-msecond"]).unwrap();
+    assert!(start(build_branch_create_pipeline("from-main", Some("main"))));
+    assert_eq!(run(&["rev-parse", "HEAD"]), run(&["rev-parse", "main"]));
+    assert!(!start(build_branch_create_pipeline("--detach", None)));
+    assert!(!start(build_branch_delete_pipeline("fix", false)));
+    assert!(start(build_branch_delete_pipeline("fix", true)));
+    assert_eq!(
+        arguments(build_remote_branch_delete_pipeline("origin/feat/fix")),
+        ["push", "--delete", "--end-of-options", "origin", "refs/heads/feat/fix"]
+    );
+}
+
+#[test]
+fn a_comparison_starts_where_the_branch_left_the_other_and_lists_each_file_with_its_status_and_counts() {
+    let (root, run) = create_repository("ide-git-compare");
+    let left = run(&["rev-parse", "HEAD"]).unwrap().trim_end().to_string();
+    run(&["switch", "--quiet", "--create", "fix"]).unwrap();
+    std::fs::write(root.join("new.txt"), "one\ntwo\n").unwrap();
+    run(&["add", "--all"]).unwrap();
+    run(&["commit", "--quiet", "-msecond"]).unwrap();
+    std::fs::write(root.join("first.txt"), "changed\n").unwrap();
+    run(&["branch", "ahead", "main"]).unwrap();
+    assert_eq!(read_compare_base(&root, Some("ahead"), "HEAD"), Ok(left.clone()));
+    assert_eq!(read_compare_base(&root, None, "HEAD"), Ok(left.clone()));
+    assert!(read_compare_base(&root, Some("--all"), "HEAD").is_err());
+    let read = |pipeline: Vec<Vec<String>>| read_output(&root, &pipeline[0][1..]).unwrap();
+    assert_eq!(read(build_hash_pipeline(&left)).trim_end(), left);
+    let head = run(&["rev-parse", "HEAD"]).unwrap();
+    let committed = read(build_compare_pipeline(&left, Some(head.trim_end())));
+    assert!(committed.ends_with(" A\tnew.txt\n2\t0\tnew.txt\n"), "{committed}");
+    let output = read(build_compare_pipeline(&left, None));
+    let lines: Vec<&str> = output.lines().collect();
+    assert!(
+        lines[0].ends_with(" M\tfirst.txt") && lines[1].ends_with(" A\tnew.txt"),
+        "{output}"
+    );
+    assert_eq!(lines[2..], ["1\t1\tfirst.txt", "2\t0\tnew.txt"]);
+    assert_eq!(check_hash(&left), Ok(left.as_str()));
+    assert!(check_hash("--output=evil").is_err());
 }
 
 #[test]

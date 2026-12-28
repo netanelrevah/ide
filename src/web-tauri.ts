@@ -13,18 +13,21 @@ type Frame =
   | { id: number; error: unknown };
 
 /** The page is in a browser tab, not a Tauri window: no minimize, maximize or dragging tabs between windows. */
-export const tab = !("__TAURI_INTERNALS__" in window);
+export const inBrowserTab = !("__TAURI_INTERNALS__" in window);
 
 /** The OS of the machine the projects, shells and programs are on: in a tab the server's, not the browser's. Read it
-    once `connected` (in a render or a handler, never at a module's top level). */
-export let hostOs: HostOs = navigator.userAgent.includes("Windows")
-  ? "windows"
-  : navigator.userAgent.includes("Mac")
-    ? "macos"
-    : "linux";
+    once `serverConnection` resolves (in a render or a handler, never at a module's top level). */
+export let hostOs: HostOs = readBrowserOs();
+
+function readBrowserOs(): HostOs {
+  if (navigator.userAgent.includes("Windows")) {
+    return "windows";
+  }
+  return navigator.userAgent.includes("Mac") ? "macos" : "linux";
+}
 
 /** Resolved once the tab knows its label and `hostOs` (the socket's first frame), which the page reads as it renders. */
-export const connected = tab ? connect() : Promise.resolve();
+export const serverConnection = inBrowserTab ? connect() : Promise.resolve();
 
 /** A project window's page: its projects in tab order, so a reload or a bookmark brings them back. The index (`/`) is
     the panel. */
@@ -61,7 +64,9 @@ function connect() {
     transformCallback(callback?: Callback, once = false) {
       const id = nextId++;
       callbacks.set(id, (data) => {
-        if (once) unregisterCallback(id);
+        if (once) {
+          unregisterCallback(id);
+        }
         callback?.(data);
       });
       return id;
@@ -88,15 +93,21 @@ function connect() {
         case "plugin:window|is_maximized":
           return false;
       }
-      if (command.startsWith("plugin:window|")) return;
+      if (command.startsWith("plugin:window|")) {
+        return;
+      }
       // Rust's native dialogs need a window: a tab types the path (askText), Cancel as the dialog's.
-      if (command === "pick_file") return askText("File to open", args.root as string);
+      if (command === "pick_file") {
+        return askText("File to open", args.root as string);
+      }
       if (command === "pick_project") {
         const path = await askText("Folder to open");
         return path ? internals.invoke("open_project", { path, newWindow: false }) : undefined;
       }
       // The updater is the desktop app's: the server is never updated in place.
-      if (command === "pending_update") return null;
+      if (command === "pending_update") {
+        return null;
+      }
       const id = nextId++;
       return new Promise((resolve, reject) => {
         calls.set(id, { resolve, reject });
@@ -105,22 +116,28 @@ function connect() {
     },
   };
   const hear = (event: string, payload?: unknown) => {
-    for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, payload, id });
+    for (const id of listeners.get(event) ?? []) {
+      callbacks.get(id)?.({ event, payload, id });
+    }
   };
   // A closing tab is a window's close request: the page saves its editors (onCloseRequested).
-  // ponytail: only the saves sent before the page goes reach Rust; a "leave site?" prompt if one is lost.
+  // Only the saves sent before the page goes reach Rust.
   addEventListener("pagehide", () => {
     leaving = true;
     hear("tauri://close-requested");
   });
   socket.addEventListener("close", () => {
-    for (const call of calls.values()) call.reject("The IDE server stopped");
+    for (const call of calls.values()) {
+      call.reject("The IDE server stopped");
+    }
     waitForServer();
   });
   return new Promise<void>((resolve, reject) => {
     socket.addEventListener("error", reject);
     socket.addEventListener("message", ({ data }) => {
-      if (data instanceof ArrayBuffer) return deliver(new DataView(data).getUint32(0), data.slice(4));
+      if (data instanceof ArrayBuffer) {
+        return deliver(new DataView(data).getUint32(0), data.slice(4));
+      }
       const frame: Frame = JSON.parse(data);
       if ("label" in frame) {
         const { label } = frame;
@@ -132,14 +149,23 @@ function connect() {
         });
         return resolve();
       }
-      if ("channel" in frame) return deliver(frame.channel, frame.message);
+      if ("channel" in frame) {
+        return deliver(frame.channel, frame.message);
+      }
       // Rust's new window: only the tab that asked for it may open a tab.
-      if ("event" in frame && frame.event === "open-page") return void open(projectPage(frame.payload as string[]));
-      if ("event" in frame) return hear(frame.event, frame.payload);
+      if ("event" in frame && frame.event === "open-page") {
+        return void open(projectPage(frame.payload as string[]));
+      }
+      if ("event" in frame) {
+        return hear(frame.event, frame.payload);
+      }
       const call = calls.get(frame.id)!;
       calls.delete(frame.id);
-      if ("error" in frame) call.reject(frame.error);
-      else call.resolve(frame.answer);
+      if ("error" in frame) {
+        call.reject(frame.error);
+      } else {
+        call.resolve(frame.answer);
+      }
     });
   });
 }
@@ -155,7 +181,9 @@ function waitForServer() {
   notice.showModal();
   const poll = setInterval(async () => {
     const answer = await fetch("/", { method: "HEAD", cache: "no-store" }).catch(() => undefined);
-    if (!answer?.ok) return;
+    if (!answer?.ok) {
+      return;
+    }
     clearInterval(poll);
     location.reload();
   }, 1000);

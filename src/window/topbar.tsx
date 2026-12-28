@@ -2,14 +2,14 @@
    own buttons (the window is frameless). The brand and the empty strip drag the window; double-click maximizes. */
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { project_window_at_cursor, project_windows, type Project } from "../ipc/projects";
+import { type Project, project_window_at_cursor, project_windows } from "../ipc/projects";
 import type { ProgramStatus } from "../ipc/runner";
-import { mac, platformKeys } from "../keymap";
+import { isMac, platformKeys } from "../keymap";
 import { type MenuItems, pathItems, showMenu } from "../menu";
-import { badge, icon, logo, Panel, techOf } from "../panel/panel";
-import { techOfFile, TechIcon } from "../shell-icon";
+import { Panel, renderBadge, renderIcon, renderLogo, techOf } from "../panel/panel";
+import { TechIcon, techOfFile } from "../shell-icon";
 import { StatusDot } from "../utility/program-status";
-import { tab } from "../web-tauri";
+import { inBrowserTab } from "../web-tauri";
 
 /** Each project's most urgent program status (cwd → status). */
 export type Statuses = Record<string, ProgramStatus | null>;
@@ -17,17 +17,19 @@ export type Statuses = Record<string, ProgramStatus | null>;
 /** `project`: undefined while detecting (or failed: `detectError`), null for no manifest it knows. */
 export type Tab = { cwd: string; project?: Project | null; detectError?: string };
 
-export const name = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
+export const folderName = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? cwd;
 /** One spelling for a Windows path, so a chip's file and the editor's compare equal. */
-export const slashed = (path: string) => path.replaceAll("\\", "/");
+export const withForwardSlashes = (path: string) => path.replaceAll("\\", "/");
 
-export type MoveProject = (cwd: string, to?: string) => void;
+export type MoveProject = (cwd: string, targetWindow?: string) => void;
 
 /** A project dragged out like a browser tab: dropped on another project window it moves there, on anything but a
     project window to a new one, back on its own window it stays. The page keeps the pointer events while the button is
     held, outside the window too. A browser tab can't see the windows under the pointer: no dragging there. */
 export function dragProject(down: PointerEvent, cwd: string, onMove: MoveProject) {
-  if (down.button !== 0 || tab) return;
+  if (down.button !== 0 || inBrowserTab) {
+    return;
+  }
   const dragged = down.currentTarget as HTMLElement;
   const follow = (move: PointerEvent) =>
     Math.hypot(move.screenX - down.screenX, move.screenY - down.screenY) > 8 && dragged.classList.add("dragged");
@@ -36,7 +38,9 @@ export function dragProject(down: PointerEvent, cwd: string, onMove: MoveProject
     "pointerup",
     () => {
       removeEventListener("pointermove", follow);
-      if (!dragged.classList.contains("dragged")) return;
+      if (!dragged.classList.contains("dragged")) {
+        return;
+      }
       dragged.classList.remove("dragged");
       project_window_at_cursor().then((label) => label !== getCurrentWindow().label && onMove(cwd, label ?? undefined));
     },
@@ -44,7 +48,7 @@ export function dragProject(down: PointerEvent, cwd: string, onMove: MoveProject
   );
 }
 
-const closeKeys = mac ? "⌘W" : "Ctrl F4";
+const closeKeys = isMac ? "⌘W" : "Ctrl F4";
 
 /* A project's menu, on its tab and its sidebar row: to a new window or another one (named by its projects). */
 export async function projectItems(cwd: string, onMove: MoveProject, onClose?: () => void): Promise<MenuItems> {
@@ -53,7 +57,7 @@ export async function projectItems(cwd: string, onMove: MoveProject, onClose?: (
   return [
     { label: "Move to new window", action: () => onMove(cwd) },
     ...others.map(([label, cwds]) => ({
-      label: `Move to window with ${cwds.map(name).join(", ")}`,
+      label: `Move to window with ${cwds.map(folderName).join(", ")}`,
       action: () => onMove(cwd, label),
     })),
     "-",
@@ -61,6 +65,13 @@ export async function projectItems(cwd: string, onMove: MoveProject, onClose?: (
     "-",
     onClose && { label: "Close", keys: closeKeys, action: onClose },
   ];
+}
+
+function describeDetection(project: Tab["project"], detectError?: string) {
+  if (project) {
+    return `Detected from ${project.manifests.join(" + ")}`;
+  }
+  return project === null ? "No manifest this IDE knows" : (detectError ?? "Detecting…");
 }
 
 /* × or a middle click closes the tab (mousedown stopped, or WebView2 starts autoscroll); right-click opens its menu.
@@ -94,30 +105,21 @@ function ProjectTab({
       class="project-tab"
       aria-current={current ? "page" : undefined}
       style={{ "--accent": `var(--badge-${tech})` }}
-      onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-      onPointerDown={(e) => dragProject(e, cwd, onMove)}
-      onAuxClick={(e) => e.button === 1 && onClose()}
-      onContextMenu={(e) => showMenu(e, `${name(cwd)} actions`, projectItems(cwd, onMove, onClose))}
+      onMouseDown={(event) => event.button === 1 && event.preventDefault()}
+      onPointerDown={(event) => dragProject(event, cwd, onMove)}
+      onAuxClick={(event) => event.button === 1 && onClose()}
+      onContextMenu={(event) => showMenu(event, `${folderName(cwd)} actions`, projectItems(cwd, onMove, onClose))}
     >
-      <button
-        onClick={onClick}
-        title={
-          project
-            ? `Detected from ${project.manifests.join(" + ")}`
-            : project === null
-              ? "No manifest this IDE knows"
-              : (detectError ?? "Detecting…")
-        }
-      >
-        <span class="badge">{badge(tech)}</span>
-        <span class="name">{name(cwd)}</span>
+      <button onClick={onClick} title={describeDetection(project, detectError)}>
+        <span class="badge">{renderBadge(tech)}</span>
+        <span class="name">{folderName(cwd)}</span>
         {project && <span class="kind">{project.kind}</span>}
         <StatusDot status={status} />
       </button>
       {current &&
         project &&
         [...project.manifests, ...project.configs].map((file) => {
-          const path = slashed(`${cwd}/${file}`);
+          const path = withForwardSlashes(`${cwd}/${file}`);
           return (
             <button
               key={path}
@@ -127,8 +129,8 @@ function ProjectTab({
               aria-pressed={showing.includes(path)}
               onClick={() => onQuickLook(path)}
               onDblClick={() => onOpenInEditor(path)}
-              onContextMenu={(e) =>
-                showMenu(e, `${file} actions`, [
+              onContextMenu={(event) =>
+                showMenu(event, `${file} actions`, [
                   { label: "Quick look", action: () => onQuickLook(path) },
                   { label: "Open in the editor", action: () => onOpenInEditor(path) },
                   "-",
@@ -140,8 +142,8 @@ function ProjectTab({
             </button>
           );
         })}
-      <button class="close" aria-label={`Close ${name(cwd)}`} title={`Close (${closeKeys})`} onClick={onClose}>
-        {icon("M4 4l8 8M12 4l-8 8", 10)}
+      <button class="close" aria-label={`Close ${folderName(cwd)}`} title={`Close (${closeKeys})`} onClick={onClose}>
+        {renderIcon("M4 4l8 8M12 4l-8 8", 10)}
       </button>
     </div>
   );
@@ -161,7 +163,6 @@ const windowButtons = (maximized: boolean): [label: string, path: string, action
   ["Close", "M3.5 3.5l9 9M12.5 3.5l-9 9", () => getCurrentWindow().close()],
 ];
 
-/** Whether this window is maximized, kept current on resize (maximize, restore, snap, double-click). */
 function useMaximized() {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
@@ -184,11 +185,8 @@ type TopBarProps = {
   current: string;
   onSelect: (cwd: string) => void;
   onClose: (cwd: string) => void;
-  /** `to`: another window's label, or a new window. */
   onMove: MoveProject;
-  /** A config file of the current project to show in its utility pane. */
   onQuickLook: (path: string) => void;
-  /** A config file of the current project to open in its editor (a chip's double-click). */
   onOpenInEditor: (path: string) => void;
   /** The current project's files on screen (editor, quick look on top), slashed: their chips are highlighted. */
   showing: string[];
@@ -230,14 +228,14 @@ export function TopBar({
   const picker = useRef<HTMLDivElement>(null);
   const nav = useCrowded();
   const maximized = useMaximized();
-  const item = (action: () => unknown) => (event: MouseEvent) => {
+  const closeMenuThen = (action: () => unknown) => (event: MouseEvent) => {
     (event.currentTarget as HTMLElement).closest<HTMLElement>("[popover]")!.hidePopover();
     action();
   };
   return (
-    <header class={mac ? "topbar mac" : "topbar"}>
+    <header class={isMac ? "topbar mac" : "topbar"}>
       <div class="brand" data-tauri-drag-region>
-        {logo(16)}IDE
+        {renderLogo(16)}IDE
       </div>
       <nav aria-label="Projects" ref={nav}>
         <button
@@ -246,16 +244,16 @@ export function TopBar({
           title="All projects"
           popovertarget="all-projects"
         >
-          {icon("M2.5 4h11M2.5 8h11M2.5 12h11", 14)}
+          {renderIcon("M2.5 4h11M2.5 8h11M2.5 12h11", 14)}
         </button>
-        {tabs.map((t) => (
+        {tabs.map((tab) => (
           <ProjectTab
-            key={t.cwd}
-            {...t}
-            status={statuses[t.cwd]}
-            current={t.cwd === current}
-            onClick={() => onSelect(t.cwd)}
-            onClose={() => onClose(t.cwd)}
+            key={tab.cwd}
+            {...tab}
+            status={statuses[tab.cwd]}
+            current={tab.cwd === current}
+            onClick={() => onSelect(tab.cwd)}
+            onClose={() => onClose(tab.cwd)}
             onMove={onMove}
             onQuickLook={onQuickLook}
             onOpenInEditor={onOpenInEditor}
@@ -268,21 +266,21 @@ export function TopBar({
           title="Open project"
           popovertarget="project-picker"
         >
-          {icon("M8 3v10M3 8h10", 14)}
+          {renderIcon("M8 3v10M3 8h10", 14)}
         </button>
       </nav>
       <div id="all-projects" class="menu all-projects-menu" popover="auto" role="menu" aria-label="All projects">
-        {tabs.map((t) => (
+        {tabs.map((tab) => (
           <button
-            key={t.cwd}
+            key={tab.cwd}
             class="menu-item"
             role="menuitem"
-            aria-current={t.cwd === current ? "page" : undefined}
-            onClick={item(() => onSelect(t.cwd))}
+            aria-current={tab.cwd === current ? "page" : undefined}
+            onClick={closeMenuThen(() => onSelect(tab.cwd))}
           >
-            <span class="badge">{badge(techOf(t.project))}</span>
-            {name(t.cwd)}
-            <StatusDot status={statuses[t.cwd]} />
+            <span class="badge">{renderBadge(techOf(tab.project))}</span>
+            {folderName(tab.cwd)}
+            <StatusDot status={statuses[tab.cwd]} />
           </button>
         ))}
       </div>
@@ -300,16 +298,16 @@ export function TopBar({
               aria-pressed={view === button}
               onClick={() => onView(button)}
             >
-              {icon(path, 14)}
+              {renderIcon(path, 14)}
             </button>
           ))}
         </div>
       )}
-      {!mac && !tab && (
+      {!isMac && !inBrowserTab && (
         <div class="window-buttons">
           {windowButtons(maximized).map(([label, path, action]) => (
             <button key={label} aria-label={label} title={label} onClick={action}>
-              {icon(path, 10)}
+              {renderIcon(path, 10)}
             </button>
           ))}
         </div>

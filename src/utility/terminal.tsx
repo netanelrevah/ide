@@ -5,6 +5,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { type IMarker, Terminal as XTerm } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { copyText } from "../clipboard";
+import { open_url } from "../ipc/notes";
 import {
   attach_terminal,
   open_terminal,
@@ -16,10 +17,9 @@ import {
   type TerminalMessage,
   write_terminal,
 } from "../ipc/runner";
-import { open_url } from "../ipc/notes";
-import { mac } from "../keymap";
+import { isMac } from "../keymap";
 import { readClipboard, showMenu } from "../menu";
-import { hostOs, tab } from "../web-tauri";
+import { hostOs, inBrowserTab } from "../web-tauri";
 import { playStatusChange } from "./program-status";
 
 /* An xterm in `host`, 80 columns (views.md), rows fitted to it, drawn with tokens.css and the host's font: xterm draws
@@ -64,8 +64,11 @@ export function openXterm(host: HTMLElement) {
     // program. A tab always opens it: the program's browser would be on the server's machine.
     linkHandler: {
       activate: (event, uri) => {
-        if (tab) open(uri);
-        else if (term.modes.mouseTrackingMode === "none" || (mac ? event.altKey : event.shiftKey)) void open_url(uri);
+        if (inBrowserTab) {
+          open(uri);
+        } else if (term.modes.mouseTrackingMode === "none" || (isMac ? event.altKey : event.shiftKey)) {
+          void open_url(uri);
+        }
       },
     },
     // ConPTY keeps a line in scrollback once there: more rows add blank ones under the screen, never pull lines back
@@ -98,7 +101,7 @@ export function openXterm(host: HTMLElement) {
   // Ctrl+C copies a selection and clears it, else it's ^C; Ctrl+Shift+C only copies (Windows Terminal's keys).
   // A Mac's Ctrl is the shell's: ⌘C and ⌘V copy and paste there, as the browser's own.
   term.attachCustomKeyEventHandler((event) => {
-    const ctrl = !mac && event.ctrlKey && !event.altKey;
+    const ctrl = !isMac && event.ctrlKey && !event.altKey;
     if (ctrl && event.code === "KeyC" && (event.shiftKey || term.hasSelection())) {
       if (event.type === "keydown" && term.hasSelection()) {
         copyText(term.getSelection());
@@ -106,9 +109,12 @@ export function openXterm(host: HTMLElement) {
       }
       return false;
     }
-    if (event.key !== "Enter" || !event.shiftKey || event.ctrlKey || event.altKey)
+    if (event.key !== "Enter" || !event.shiftKey || event.ctrlKey || event.altKey) {
       return !(ctrl && event.code === "KeyV");
-    if (event.type === "keydown") term.input("\x1b\r");
+    }
+    if (event.type === "keydown") {
+      term.input("\x1b\r");
+    }
     return false;
   });
   // A clipboard without text (an image) sends Alt+V instead: Claude Code reads the image itself on it (Windows).
@@ -116,7 +122,9 @@ export function openXterm(host: HTMLElement) {
   host.addEventListener(
     "paste",
     (event) => {
-      if (event.clipboardData?.getData("text")) return;
+      if (event.clipboardData?.getData("text")) {
+        return;
+      }
       event.stopPropagation();
       term.input("\x1bv");
     },
@@ -128,11 +136,13 @@ export function openXterm(host: HTMLElement) {
   };
   const paste = async () => {
     const text = await readClipboard();
-    if (text) term.paste(text);
+    if (text) {
+      term.paste(text);
+    }
   };
   // A program reading the mouse gets the right click too, unless Shift (a Mac's ⌥) keeps it from the program.
   host.addEventListener("contextmenu", (event) => {
-    if (term.modes.mouseTrackingMode !== "none" && !(mac ? event.altKey : event.shiftKey)) {
+    if (term.modes.mouseTrackingMode !== "none" && !(isMac ? event.altKey : event.shiftKey)) {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -143,11 +153,13 @@ export function openXterm(host: HTMLElement) {
       { label: "Select all", action: () => term.selectAll() },
     ]);
   });
-  // The last written row (or the cursor's), in the buffer.
   const lastWrittenRow = () => {
     const buffer = term.buffer.active;
-    for (let y = buffer.length - 1; y > buffer.baseY + buffer.cursorY; y--)
-      if (buffer.getLine(y)?.translateToString(true)) return y;
+    for (let y = buffer.length - 1; y > buffer.baseY + buffer.cursorY; y--) {
+      if (buffer.getLine(y)?.translateToString(true)) {
+        return y;
+      }
+    }
     return buffer.baseY + buffer.cursorY;
   };
   // Output sits at the bottom, the blank rows over it, until it fills the view; only drawn there, the shell's rows
@@ -162,9 +174,14 @@ export function openXterm(host: HTMLElement) {
   term.onSelectionChange(() => {
     const range = term.getSelectionPosition(),
       last = lastWrittenRow();
-    if (!range || range.end.y <= last) return;
-    if (range.start.y > last) term.clearSelection();
-    else term.select(range.start.x, range.start.y, (last - range.start.y + 1) * term.cols - range.start.x);
+    if (!range || range.end.y <= last) {
+      return;
+    }
+    if (range.start.y > last) {
+      term.clearSelection();
+    } else {
+      term.select(range.start.x, range.start.y, (last - range.start.y + 1) * term.cols - range.start.x);
+    }
   });
   // A hidden one (a restored shell's tab) proposes NaN rows, which xterm throws on.
   const fit = () => {
@@ -184,18 +201,23 @@ export function openXterm(host: HTMLElement) {
   };
   type MouseReport = { col: number; row: number; x: number; y: number };
   const encodings = (
-    term as unknown as { _core: { coreMouseService: { _encodings: Record<string, (e: MouseReport) => string> } } }
+    term as unknown as { _core: { coreMouseService: { _encodings: Record<string, (report: MouseReport) => string> } } }
   )._core.coreMouseService._encodings;
-  const pixels = encodings.SGR_PIXELS!;
-  encodings.SGR_PIXELS = (e) => {
+  const encodePixels = encodings.SGR_PIXELS!;
+  encodings.SGR_PIXELS = (report) => {
     const [width, height] = cell();
-    return pixels({ ...e, x: (e.col - 1) * width + (width >> 1), y: (e.row - 1) * height + (height >> 1) });
+    return encodePixels({
+      ...report,
+      x: (report.col - 1) * width + (width >> 1),
+      y: (report.row - 1) * height + (height >> 1),
+    });
   };
   const paint = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
   const hex = (colour = "") => {
     paint.fillStyle = colour;
     paint.fillRect(0, 0, 1, 1);
-    return `#${[...paint.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    const channels = [...paint.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
   };
   // What a program asking the terminal gets told: herdr-core otherwise answers with its own defaults.
   const display = (): TerminalDisplay => {
@@ -219,7 +241,12 @@ export const forgetCommands = (shell: string) => localStorage.removeItem(savedCo
    (D, its exit code): PSReadLine's prediction is gone from the line by then. A screen cleared since takes its command
    with it. Each one gets a pass or fail mark on the scrollbar, and Ctrl+↑/↓ (⌘ on a Mac) scrolls between them. They're
    kept by the shell's id (`shell`), so a reload lists them again. */
-function recordCommands(term: XTerm, host: HTMLElement, shell: Promise<string>, onCommands: (c: Command[]) => void) {
+function recordCommands(
+  term: XTerm,
+  host: HTMLElement,
+  shell: Promise<string>,
+  onCommands: (commands: Command[]) => void,
+) {
   const commands: Command[] = [],
     markers: IMarker[] = [],
     style = getComputedStyle(host);
@@ -239,42 +266,61 @@ function recordCommands(term: XTerm, host: HTMLElement, shell: Promise<string>, 
   });
   const save = () =>
     shell.then((id) => {
-      const ran = commands.map(({ text, folder, exit, took }): Ran => ({ text, folder, exit, took }));
-      localStorage.setItem(savedCommandsKey(id), JSON.stringify(ran));
+      const saved = commands.map(
+        (ran): Ran => ({ text: ran.text, folder: ran.folder, exit: ran.exit, took: ran.took }),
+      );
+      localStorage.setItem(savedCommandsKey(id), JSON.stringify(saved));
     });
   host.addEventListener(
     "keydown",
     (event) => {
       const up = event.key === "ArrowUp";
-      if (!(up || event.key === "ArrowDown") || !(mac ? event.metaKey : event.ctrlKey)) return;
-      if (event.altKey || event.shiftKey || term.buffer.active.type !== "normal") return;
+      if (!(up || event.key === "ArrowDown") || !(isMac ? event.metaKey : event.ctrlKey)) {
+        return;
+      }
+      if (event.altKey || event.shiftKey || term.buffer.active.type !== "normal") {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       const top = term.buffer.active.viewportY,
         lines = markers.filter((marker) => !marker.isDisposed).map((marker) => marker.line);
-      const line = up ? lines.findLast((l) => l < top) : lines.find((l) => l > top);
-      if (line !== undefined) term.scrollToLine(line);
-      else if (!up) term.scrollToBottom();
+      const target = up ? lines.findLast((line) => line < top) : lines.find((line) => line > top);
+      if (target !== undefined) {
+        term.scrollToLine(target);
+      } else if (!up) {
+        term.scrollToBottom();
+      }
     },
     true,
   );
   let folder = "",
     typed: { marker: IMarker; column: number; entered?: number } | undefined;
   term.parser.registerOscHandler(7, (url) => {
-    if (url) folder = decodeURIComponent(new URL(url).pathname).replace(/^\/(?=\w:)/, "");
+    if (url) {
+      folder = decodeURIComponent(new URL(url).pathname).replace(/^\/(?=\w:)/, "");
+    }
     return true;
   });
   term.parser.registerOscHandler(133, (mark) => {
     const [kind, exit] = mark.split(";");
-    if (kind === "B") typed = { marker: term.registerMarker(0), column: term.buffer.active.cursorX };
-    if (kind !== "D" || !typed) return true;
+    if (kind === "B") {
+      typed = { marker: term.registerMarker(0), column: term.buffer.active.cursorX };
+    }
+    if (kind !== "D" || !typed) {
+      return true;
+    }
     const { marker, column, entered } = typed,
       buffer = term.buffer.active;
     typed = undefined;
     let text = buffer.getLine(marker.line)?.translateToString(true, column) ?? "";
-    for (let y = marker.line + 1; buffer.getLine(y)?.isWrapped; y++) text += buffer.getLine(y)!.translateToString(true);
+    for (let y = marker.line + 1; buffer.getLine(y)?.isWrapped; y++) {
+      text += buffer.getLine(y)!.translateToString(true);
+    }
     text = text.trim();
-    if (marker.isDisposed || !text) return true;
+    if (marker.isDisposed || !text) {
+      return true;
+    }
     const ran = { text, folder, exit: Number(exit) || 0, took: entered && Date.now() - entered };
     markers.push(marker);
     const color = style.getPropertyValue(ran.exit ? "--problem-text" : "--passing");
@@ -285,7 +331,9 @@ function recordCommands(term: XTerm, host: HTMLElement, shell: Promise<string>, 
     return true;
   });
   term.onData((data) => {
-    if (typed && data.includes("\r")) typed.entered = Date.now();
+    if (typed && data.includes("\r")) {
+      typed.entered = Date.now();
+    }
   });
 }
 
@@ -328,19 +376,29 @@ export function Terminal({
   const [stopped, setStopped] = useState(false);
   useEffect(() => {
     const { term, fit, display } = openXterm(host.current!);
-    if (focusOnOpen) term.focus();
-    if (onTitle) term.onTitleChange(onTitle);
+    if (focusOnOpen) {
+      term.focus();
+    }
+    if (onTitle) {
+      term.onTitleChange(onTitle);
+    }
     let state: ProgramStatus["state"] | undefined;
-    const print = (m: TerminalMessage) => {
-      if (!("kind" in m)) return term.write(new Uint8Array(m));
-      setStopped(m.kind === "unreachable");
-      if (m.kind === "unreachable") return;
-      const status = m.kind === "status" ? m.status : null;
+    const print = (message: TerminalMessage) => {
+      if (!("kind" in message)) {
+        return term.write(new Uint8Array(message));
+      }
+      setStopped(message.kind === "unreachable");
+      if (message.kind === "unreachable") {
+        return;
+      }
+      const status = message.kind === "status" ? message.status : null;
       playStatusChange(state, status?.state);
       state = status?.state;
       onStatus?.(status);
-      if (m.kind !== "exit") return;
-      id.then(forgetCommands);
+      if (message.kind !== "exit") {
+        return;
+      }
+      opened.then(forgetCommands);
       onExit?.();
     };
     let key = shellKey;
@@ -351,31 +409,35 @@ export function Terminal({
     // Out of layout xterm keeps its 24 rows: a shell attached at them, then grown, would leave its screen in scrollback.
     const laidOut = new Promise<void>((resolve) => {
       const waiting = new ResizeObserver(() => {
-        if (!host.current?.clientHeight) return;
+        if (!host.current?.clientHeight) {
+          return;
+        }
         waiting.disconnect();
         resolve();
       });
       waiting.observe(host.current!);
     });
-    const id = laidOut.then(() => {
+    const opened = laidOut.then(() => {
       fit();
       return attach === undefined
         ? open()
         : attach_terminal(attach, term.cols, term.rows, print).then(() => attach, open);
     });
-    if (onCommands) recordCommands(term, host.current!, id, onCommands);
+    if (onCommands) {
+      recordCommands(term, host.current!, opened, onCommands);
+    }
     // Hidden, the cell measures 0.
-    const showDisplay = () => host.current?.clientHeight && id.then((i) => show_terminal_display(i, display()));
-    id.then(
-      (i) => {
-        onId?.(i, key);
+    const showDisplay = () => host.current?.clientHeight && opened.then((id) => show_terminal_display(id, display()));
+    opened.then(
+      (id) => {
+        onId?.(id, key);
         showDisplay();
       },
-      (e) => term.write(String(e)),
+      (error) => term.write(String(error)),
     );
     // xterm answers ConPTY's startup cursor query before the id is back, so input waits on it.
-    term.onData((data) => id.then((i) => write_terminal(i, data)));
-    term.onResize(({ cols, rows }) => id.then((i) => resize_terminal(i, cols, rows)));
+    term.onData((data) => opened.then((id) => write_terminal(id, data)));
+    term.onResize(({ cols, rows }) => opened.then((id) => resize_terminal(id, cols, rows)));
     // A full-screen program redraws on every resize: the size goes once a drag (of the window, or a pane) ends.
     let settling: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {

@@ -9,20 +9,34 @@ export function useLastCommits(cwd: string, folder: string, entries: string[]) {
   const [commits, setCommits] = useState(new Map<string, Commit>());
   const wanted = entries.join("\n");
   useEffect(() => {
-    if (!wanted) return;
+    if (!wanted) {
+      return;
+    }
     const reader = lastCommitReader(wanted.split("\n"));
     let finished = false;
     const stop = () => {
-      if (finished) return;
+      if (finished) {
+        return;
+      }
       finished = true;
       void started.then(({ id }) => kill(id)).catch(() => undefined);
     };
     const started = call_git_last_commits(folder || ".")(cwd, (event) => {
-      if (finished || event.kind === "stderr") return;
-      if (event.kind === "stdout") reader.read(event.line);
-      if (event.kind === "exit") finished = true;
-      if (finished || reader.done()) setCommits(new Map(reader.commits));
-      if (!finished && reader.done()) stop();
+      if (finished || event.kind === "stderr") {
+        return;
+      }
+      if (event.kind === "stdout") {
+        reader.read(event.line);
+      }
+      if (event.kind === "exit") {
+        finished = true;
+      }
+      if (finished || reader.done()) {
+        setCommits(new Map(reader.commits));
+      }
+      if (!finished && reader.done()) {
+        stop();
+      }
     });
     started.catch(() => {
       finished = true;

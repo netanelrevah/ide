@@ -1,5 +1,5 @@
 /* A Yes / No question in the window's own style: a modal <dialog> (Esc or a press outside says No). */
-import { render, type ComponentChildren } from "preact";
+import { type ComponentChildren, render } from "preact";
 
 export const Question = ({ title, children }: { title: string; children: ComponentChildren }) => (
   <form method="dialog" class="question">
@@ -15,10 +15,12 @@ export const Question = ({ title, children }: { title: string; children: Compone
 );
 
 /* An input's Enter says Yes: the form's implicit submit would press its first button, No. */
-export function answerYesOnEnter(e: KeyboardEvent & { currentTarget: HTMLInputElement }) {
-  if (e.key !== "Enter") return;
-  e.preventDefault();
-  e.currentTarget.form!.querySelector<HTMLButtonElement>(".primary")!.click();
+export function answerYesOnEnter(event: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+  if (event.key !== "Enter") {
+    return;
+  }
+  event.preventDefault();
+  event.currentTarget.form!.querySelector<HTMLButtonElement>(".primary")!.click();
 }
 
 /* `form` in a modal; its answer is `read` from the closed dialog, whose returnValue is the button pressed. */
@@ -35,7 +37,6 @@ const showQuestion = <Answer,>(form: ComponentChildren, read: (dialog: HTMLDialo
     dialog.showModal();
   });
 
-/* True on Yes. */
 export const ask = (title: string, message: ComponentChildren) =>
   showQuestion(<Question title={title}>{message}</Question>, (dialog) => dialog.returnValue === "yes");
 

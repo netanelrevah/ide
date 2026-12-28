@@ -4,7 +4,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-/** Claude Code has the editor tools (`claude mcp get netanelrevah-ide`). */
 export const agent_registered = () => invoke<boolean>("agent_registered");
 /** Registers them for the user, every project: fails with what `claude` said. */
 export const register_agent = () => invoke<void>("register_agent");
@@ -27,7 +26,9 @@ export const onAgentRequest = (
   answer: (tool: string, args: Record<string, unknown>) => unknown | Promise<unknown>,
 ) => {
   const stopping = getCurrentWindow().listen<AgentRequest>("mcp-request", ({ payload }) => {
-    if (payload.project !== project) return;
+    if (payload.project !== project) {
+      return;
+    }
     const reply = (result: unknown, error: string | null) => invoke("answer_mcp", { id: payload.id, result, error });
     Promise.resolve()
       .then(() => answer(payload.tool, payload.arguments ?? {}))

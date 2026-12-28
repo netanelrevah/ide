@@ -122,14 +122,19 @@ export function ShellIcon({ name }: { name: string }) {
   const shape = shapes[name],
     path = paths[name];
   // The SVG as a mask over currentColor, so it takes the text colour.
-  if (shape) return <span class="icon mask" style={{ "--icon": `url(${shape})` }} aria-hidden="true" />;
-  if (path)
+  if (shape) {
+    return <span class="icon mask" style={{ "--icon": `url(${shape})` }} aria-hidden="true" />;
+  }
+  if (path) {
     return (
       <svg class="icon" viewBox="0 0 24 24" style={{ color: brandColours[name] }} aria-hidden="true">
         <path fill="currentColor" d={path} />
       </svg>
     );
-  if (name === "cmd") return cmd;
+  }
+  if (name === "cmd") {
+    return cmd;
+  }
   return (
     <span class="icon" aria-hidden="true">
       &gt;_

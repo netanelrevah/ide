@@ -18,11 +18,9 @@ export const forget_project = (path: string) => invoke<void>("forget_project", {
 export const reveal_path = (path: string) => invoke<void>("reveal_path", { path });
 /** The system's "Open with" dialog on `path` (Quick Look on a Mac); refused outside the project `root`. */
 export const open_with = (root: string, path: string) => invoke<void>("open_with", { root, path });
-/** This project window's projects, in tab order. */
 export const window_projects = () => invoke<string[]>("window_projects");
 export type FileToOpen = { pathInProject: string; place: { line: number; column: number } | null };
 export const take_file_to_open = (path: string) => invoke<FileToOpen | null>("take_file_to_open", { path });
-/** A closed tab: this window no longer holds the project. */
 export const close_project = (path: string) => invoke<void>("close_project", { path });
 
 /** Mirrors `project::Project`; manifests and configs are root-relative with `/`. */

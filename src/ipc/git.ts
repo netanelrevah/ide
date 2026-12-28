@@ -9,7 +9,6 @@ export const call_git_status = call("call_git_status");
 export const call_git_diff_numstat = (staged: boolean) => call("call_git_diff_numstat", { staged });
 /** The branch's own commits: HEAD against where the branch left its base (git.rs `read_branch_base`), HEAD when it has none. */
 export const call_git_diff_base = (path: string) => call("call_git_diff_base", { path });
-/** The uncommitted edits: the worktree against HEAD. */
 export const call_git_diff_head = (path: string) => call("call_git_diff_head", { path });
 /** Fails for a file not in the index. */
 export const call_git_ls_files = (path: string) => call("call_git_ls_files", { path });
@@ -25,7 +24,6 @@ export const call_git_init = call("call_git_init");
 export const call_git_add = (path: string | null) => call("call_git_add", { path });
 /** `path: null`: everything. */
 export const call_git_reset = (path: string | null) => call("call_git_reset", { path });
-/** Commits what's staged. */
 export const call_git_commit = (message: string) => call("call_git_commit", { message });
 /** `hash<TAB>age<TAB>message` lines, newest first. */
 export const call_git_stash_list = call("call_git_stash_list");
@@ -37,17 +35,45 @@ export const call_git_stash_show = (index: number) => call("call_git_stash_show"
 export const call_git_stash_apply = (index: number) => call("call_git_stash_apply", { index });
 export const call_git_stash_pop = (index: number) => call("call_git_stash_pop", { index });
 export const call_git_stash_drop = (index: number) => call("call_git_stash_drop", { index });
-/** The local or the `remote` branches: `*` or space, full ref name, ahead / behind tab-separated lines: parseBranches
-    reads them. */
+/** The local or the `remote` branches, the latest commit's first: `*` or space, full ref name, ahead / behind, last
+    commit's time, tab-separated lines: parseBranches reads them. */
 export const call_git_branch_list = (remote: boolean) => call("call_git_branch_list", { remote });
 /** `track`: `branch` is a remote one, and a local one that follows it is made. Git refuses with changes in the way. */
 export const call_git_switch = (branch: string, track: boolean) => call("call_git_switch", { branch, track });
-/** Pushes the checked-out branch; `force` only if the remote still holds what was last fetched. */
+/** Pushes the checked-out branch, setting its upstream when it has none; `force` only if the remote still holds what was last fetched. */
 export const call_git_push = (force: boolean) => call("call_git_push", { force });
-/** `git worktree list --porcelain`: parseWorktrees reads it. */
+/** Every remote; the branches deleted there go from the list. */
+export const call_git_fetch = call("call_git_fetch");
+export const call_git_pull = call("call_git_pull");
+/** Switches to the new `branch`, made from `start`, HEAD when null. */
+export const call_git_branch_create = (branch: string, start: string | null) =>
+  call("call_git_branch_create", { branch, start });
+/** Refused for a branch not merged unless `force`, which loses its commits. */
+export const call_git_branch_delete = (branch: string, force: boolean) =>
+  call("call_git_branch_delete", { branch, force });
+/** `branch`: with its remote, "origin/fix". */
+export const call_git_remote_branch_delete = (branch: string) => call("call_git_remote_branch_delete", { branch });
+/** Prints the hash of where `head` (a hash, HEAD when null) left `against` (a branch or a hash, the branch's own base
+    when null). */
+export const call_git_compare_base = (against: string | null, head: string | null) =>
+  call("call_git_compare_base", { against, head });
+/** The files changed from hash `base` to hash `head`, the worktree when null: parseComparison reads it. */
+export const call_git_compare = (base: string, head: string | null) => call("call_git_compare", { base, head });
+/** The file at a commit; `path` as `call_git_show_base`'s. */
+export const call_git_show_commit = (hash: string, path: string) => call("call_git_show_commit", { hash, path });
+/** Gets commits from origin with no branch made for them. */
+export const call_git_fetch_commits = (hashes: string[]) => call("call_git_fetch_commits", { hashes });
+
+export type PullRequestGroup = "review" | "assigned" | "mine" | "all";
+/** The group's open pull requests, a JSON line each: parsePullRequests reads them. These run the user's `gh`. */
+export const call_gh_pull_request_list = (group: PullRequestGroup) => call("call_gh_pull_request_list", { group });
+/** Prints the branch this branch's pull request goes into; fails when it has none. */
+export const call_gh_pull_request_base = call("call_gh_pull_request_base");
+export const call_gh_pull_request_checkout = (number: number) => call("call_gh_pull_request_checkout", { number });
 export const call_git_worktree_list = call("call_git_worktree_list");
-/** A new checkout at `path` on a new branch from HEAD. */
 export const call_git_worktree_add = (path: string, branch: string) => call("call_git_worktree_add", { path, branch });
+export const call_git_worktree_add_detached = (path: string, hash: string) =>
+  call("call_git_worktree_add_detached", { path, hash });
 /** Refused for a checkout with changes unless `force`, which loses them. */
 export const call_git_worktree_remove = (path: string, force: boolean) =>
   call("call_git_worktree_remove", { path, force });

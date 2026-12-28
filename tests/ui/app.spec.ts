@@ -1,6 +1,7 @@
 /* The project window on the Vite dev server, the Rust side mocked (mock-tauri.ts). */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+
 import { resolve } from "node:path";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Note } from "../../src/ipc/notes.ts";
 import type { Scenario } from "./mock-tauri.ts";
 
@@ -14,7 +15,9 @@ async function launch(page: Page, scenario: Scenario, storage: Record<string, st
   await page.addInitScript(
     ([scenario, storage]) => {
       window.scenario = scenario;
-      for (const [key, value] of Object.entries(storage)) localStorage.setItem(key, value);
+      for (const [key, value] of Object.entries(storage)) {
+        localStorage.setItem(key, value);
+      }
     },
     [scenario, storage] as const,
   );
@@ -30,16 +33,16 @@ async function launch(page: Page, scenario: Scenario, storage: Record<string, st
   await expect(page.locator(scenario.listed ? ".panel" : ".project-tab[aria-current=page]")).toBeVisible();
 }
 
-const calls = (page: Page, cmd: string) =>
-  page.evaluate((cmd) => window.calls.filter((c) => c.cmd === cmd).map((c) => c.args), cmd);
+const calls = (page: Page, command: string) =>
+  page.evaluate((name) => window.calls.filter(({ cmd }) => cmd === name).map(({ args }) => args), command);
 const openSettings = async (page: Page) => {
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("menuitem", { name: "Settings…" }).click();
 };
-const gitCalls = (page: Page) => page.evaluate(() => window.calls.filter((c) => c.cmd.startsWith("call_git_")));
+const gitCalls = (page: Page) => page.evaluate(() => window.calls.filter(({ cmd }) => cmd.startsWith("call_git_")));
 const stagings = async (page: Page) =>
-  (await gitCalls(page)).flatMap((c) =>
-    ["call_git_add", "call_git_reset"].includes(c.cmd) ? [[c.cmd, c.args.path]] : [],
+  (await gitCalls(page)).flatMap(({ cmd, args }) =>
+    ["call_git_add", "call_git_reset"].includes(cmd) ? [[cmd, args.path]] : [],
   );
 // The sidebar's projects: the window is wide enough for the sidebar.
 const tab = (page: Page, name: string) => page.locator(".panes:not([inert]) .sidebar-project .name", { hasText: name });
@@ -58,14 +61,14 @@ test("the scroll thumb drags and a track press jumps, both moving scrollTop", as
   const scroller = page.locator(".cm-scroller");
   const thumb = page.locator(".cm-scroll-thumb");
   // Pointer movement × (scrollable height / thumb travel) = scroll movement, as editor.tsx's scrollThumb.
-  const thumbHeight = await thumb.evaluate((t: HTMLElement) => t.offsetHeight);
+  const thumbHeight = await thumb.evaluate((element: HTMLElement) => element.offsetHeight);
   const ratio = await scroller.evaluate(
-    (s, thumbHeight) => (s.scrollHeight - s.clientHeight) / (s.clientHeight - thumbHeight),
+    ({ scrollHeight, clientHeight }, thumbHeight) => (scrollHeight - clientHeight) / (clientHeight - thumbHeight),
     thumbHeight,
   );
   // Within one pointer pixel: Chromium rounds the pointer's position.
   const expectScrollTop = async (expected: number) =>
-    expect(Math.abs((await scroller.evaluate((s) => s.scrollTop)) - expected)).toBeLessThanOrEqual(ratio);
+    expect(Math.abs((await scroller.evaluate((element) => element.scrollTop)) - expected)).toBeLessThanOrEqual(ratio);
   const start = (await thumb.boundingBox())!;
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
   await page.mouse.down();
@@ -138,7 +141,7 @@ test("the minimap: a press scrolls there, a change mark on it still scrolls to i
   const scroller = page.locator(".cm-scroller");
   const minimap = (await page.locator(".cm-minimap canvas").boundingBox())!;
   await page.mouse.click(minimap.x + 20, minimap.y + minimap.height / 2);
-  await expect.poll(() => scroller.evaluate((s) => s.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
   const changed = page.locator(".cm-lineNumbers .cm-changed");
   await page.locator(".cm-minimap .cm-scroll-mark").click();
   await expect(changed).toHaveText(["700"]);
@@ -224,11 +227,12 @@ test("a shell's marked commands list beside it, newest last, and again after a r
   for (const [line, output, exit] of [
     ["npm test", "1 failed", 1],
     ["git status", "clean", 0],
-  ] as const)
+  ] as const) {
     await page.evaluate(
       ([line, output, prompt]) => window.printTerminal("t7", `${line}\r\n${output}${prompt}`),
       [line, output, prompt.replace(";D;0", `;D;${exit}`)],
     );
+  }
   const rows = commands.getByRole("listitem");
   await expect(rows).toHaveText([/^✗ 1npm test\s*my app/, /^✓git status\s*my app/]);
   await rows.last().hover();
@@ -252,7 +256,7 @@ test("the commands card stacks commands over snippets over bookmarks; a drag on 
   await utility
     .locator(".notes-split")
     .first()
-    .dragTo(sections.first(), { targetPosition: { x: 10, y: 120 } });
+    .dragTo(sections.first(), { targetPosition: { x: 10, y: 119 } }); // counted from inside the card's 1px border
   await expect.poll(async () => Math.round((await sections.first().boundingBox())!.height)).toBe(120);
 });
 
@@ -265,7 +269,7 @@ test("snippets copy on a click; the user adds, edits and removes one, and sees t
     notes: { snippets: [{ id: "s1", text: "npm run local-release", title: "release" }] },
   });
   const snippets = page.locator(".panes:not([inert])").getByRole("region", { name: "Snippets" });
-  await snippets.getByRole("button", { name: "release" }).click();
+  await snippets.getByRole("button", { name: /^release/ }).click();
   await expect(snippets.getByText("Copied")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("npm run local-release");
   await snippets.getByRole("button", { name: "Add to Snippets" }).click();
@@ -285,6 +289,45 @@ test("snippets copy on a click; the user adds, edits and removes one, and sees t
     alpha,
   );
   await expect(snippets.getByRole("listitem")).toHaveText([/status/, /cargo test/]);
+});
+
+test("a snippet's form: Shift+Enter adds a line, Enter saves, Cancel and Esc leave the list as it was", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, {
+    projects: [alpha],
+    terminals: { [alpha]: ["t7"] },
+    notes: {
+      snippets: [
+        { id: "s1", text: "git status", title: "status" },
+        { id: "s2", text: "ls" },
+      ],
+    },
+  });
+  const snippets = page.locator(".panes:not([inert])").getByRole("region", { name: "Snippets" });
+  const chips = snippets.getByRole("listitem");
+  const text = snippets.getByRole("textbox", { name: "text" });
+  await expect(chips).toHaveCount(2);
+  const [first, second] = [(await chips.first().boundingBox())!, (await chips.last().boundingBox())!];
+  expect(second.x).toBeGreaterThan(first.x + first.width);
+  await snippets.getByRole("button", { name: "Add to Snippets" }).click();
+  await expect(text).toBeFocused();
+  await text.press("Enter");
+  await expect(text).toBeVisible();
+  await page.keyboard.type("git fetch");
+  await text.press("Shift+Enter");
+  await page.keyboard.type("git rebase");
+  await text.press("Enter");
+  await expect(text).toHaveCount(0);
+  await expect(chips).toHaveText([/status/, /ls/, /git fetch\s*git rebase/]);
+  for (const cancel of [() => snippets.getByRole("button", { name: "Cancel" }).click(), () => text.press("Escape")]) {
+    await snippets.getByRole("button", { name: "Edit status" }).click();
+    await text.fill("changed");
+    await cancel();
+    await expect(text).toHaveCount(0);
+    await expect(chips.first()).toContainText("git status");
+  }
 });
 
 test("a snippet copies where the page may not write the clipboard itself; a copy that fails says so on it alone", async ({
@@ -328,7 +371,7 @@ test("a list that couldn't be read drops its error once it can", async ({ page }
   await expect(snippets.getByText("the notes file is busy")).toHaveCount(0);
 });
 
-test("a note shows its title over what it holds, both wrapped", async ({ page }) => {
+test("a note shows its title, cut after two lines, over what it holds, cut after one", async ({ page }) => {
   await page.setViewportSize({ width: 2400, height: 1080 });
   const long = "docker run --rm --volume ide-linux-target:/target ".repeat(3).trim();
   await launch(page, {
@@ -339,6 +382,7 @@ test("a note shows its title over what it holds, both wrapped", async ({ page })
         { id: "s1", text: long, title: "build" },
         { id: "s2", text: "git fetch\ngit status" },
         { id: "s3", text: "cargo test" },
+        { id: "s4", text: long },
       ],
       bookmarks: [
         { id: "b1", target: "src/a.ts:2" },
@@ -352,14 +396,16 @@ test("a note shows its title over what it holds, both wrapped", async ({ page })
       .getByRole("region", { name })
       .locator(".note")
       .evaluateAll((notes) => notes.map((note) => [...note.children].map((line) => line.textContent)));
-  await expect.poll(() => lines("Snippets")).toEqual([["build", long], ["git fetch", "git status"], ["cargo test"]]);
+  await expect
+    .poll(() => lines("Snippets"))
+    .toEqual([["build", long], ["git fetch", "git status"], ["cargo test"], [long]]);
   expect(await lines("Bookmarks")).toEqual([
     ["a.ts:2", "src/a.ts:2"],
     ["the docs", "https://example.com/docs/"],
   ]);
-  const context = utility.locator(".note-context").first();
-  expect(await context.evaluate((line) => line.scrollWidth <= line.clientWidth)).toBe(true);
-  expect((await context.boundingBox())!.height).toBeGreaterThan(30);
+  const height = async (line: Locator) => (await line.boundingBox())!.height;
+  expect(await height(utility.locator(".note-context").first())).toBe(16);
+  expect(await height(utility.locator(".note-title", { hasText: "docker run" }))).toBe(40);
 });
 
 test("a bookmark opens its file at its line in the editor, or its URL in the browser", async ({ page }) => {
@@ -417,8 +463,9 @@ test("Claude finishing and needing input each sound once; a reattached shell's f
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
   await expect.poll(() => calls(page, "attach_terminal")).toHaveLength(1);
   await page.evaluate(() => {
-    for (const state of ["blocked", "working", "blocked", "blocked", "working", "idle", "idle"])
+    for (const state of ["blocked", "working", "blocked", "blocked", "working", "idle", "idle"]) {
       window.reportStatus("t7", "claude-code", state);
+    }
   });
   await expect(page.locator("html")).toHaveAttribute("data-played", " needs-input.mp3 finished.mp3");
 });
@@ -462,7 +509,7 @@ async function growTerminal(page: Page) {
   await page.setViewportSize({ width: 1600, height: 700 });
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
   await page.evaluate(() =>
-    window.printTerminal("t7", Array.from({ length: 100 }, (_, i) => `line ${i}`).join("\r\n")),
+    window.printTerminal("t7", Array.from({ length: 100 }, (_, index) => `line ${index}`).join("\r\n")),
   );
   const rows = page.locator(".panes:not([inert]) .xterm-rows > div");
   await expect(rows.filter({ hasText: "line 99" })).toBeVisible();
@@ -631,7 +678,7 @@ test("a shell opened behind another draws its letters a cell apart once shown", 
   await utility.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
   const rows = utility.locator(".layer:not([hidden]) .xterm-rows");
   await expect(rows).toContainText("shell t8");
-  expect(Math.abs(Number.parseFloat(await rows.evaluate((r) => r.style.letterSpacing)))).toBeLessThan(1);
+  expect(Math.abs(Number.parseFloat(await rows.evaluate((element) => element.style.letterSpacing)))).toBeLessThan(1);
 });
 
 test("after a restart the shell that had the keys gets them back, its tab selected; the editor doesn't take them", async ({
@@ -820,12 +867,12 @@ test("terminal output sits at the bottom of the view; a selection over the blank
   // The mock shell writes nothing: the cursor's row, the only one written, is drawn last and is all that's selected
   // (xterm redraws it next frame).
   const rowsDrawn = () =>
-    page.locator(".xterm-selection div").evaluateAll((s) => [
+    page.locator(".xterm-selection div").evaluateAll((selections) => [
       ...new Set(
-        s
-          .map((d) => d.getBoundingClientRect())
-          .filter((r) => r.width > 0 && r.height > 0)
-          .map((r) => r.top),
+        selections
+          .map((selection) => selection.getBoundingClientRect())
+          .filter(({ width, height }) => width > 0 && height > 0)
+          .map(({ top }) => top),
       ),
     ]);
   await expect.poll(async () => (await rowsDrawn()).length).toBe(1);
@@ -833,7 +880,7 @@ test("terminal output sits at the bottom of the view; a selection over the blank
   expect(drawn! + rowHeight).toBeLessThanOrEqual(view.y + view.height);
   expect(drawn! + rowHeight).toBeGreaterThan(view.y + view.height - rowHeight);
   const terminal = page.locator(".terminal:not(.xterm)");
-  await expect(terminal).toHaveJSProperty("scrollHeight", await terminal.evaluate((t) => t.clientHeight));
+  await expect(terminal).toHaveJSProperty("scrollHeight", await terminal.evaluate((element) => element.clientHeight));
 });
 
 test('show-project adds a tab or switches to one; "+" opens a project through it', async ({ page }) => {
@@ -855,15 +902,15 @@ test('show-project adds a tab or switches to one; "+" opens a project through it
 test("git outputs open at the last run and stay when focus leaves", async ({ page }) => {
   await launch(page, {
     projects: [alpha],
-    stdout: { [status]: ["## main", ...Array.from({ length: 40 }, (_, i) => ` M file${i}.ts`)] },
+    stdout: { [status]: ["## main", ...Array.from({ length: 40 }, (_, index) => ` M file${index}.ts`)] },
   });
   await page.setViewportSize({ width: 1600, height: 720 });
   await expect(page.locator(".project")).toHaveAttribute("data-view", "stacked");
   const output = page.locator(".output");
-  await showUtilityTab(page, "git");
+  await showUtilityTab(page, "Changes");
   await page.getByRole("button", { name: "Git outputs" }).click();
   await expect(output.locator(".run").last()).toBeInViewport();
-  expect(await output.evaluate((o) => o.scrollHeight > o.clientHeight)).toBe(true);
+  expect(await output.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   await page.locator(".editing").click();
   await expect(page.getByRole("tab", { name: "git outputs" })).toBeVisible();
 });
@@ -872,7 +919,7 @@ test("a progress bar in git outputs redraws one line in place", async ({ page })
   await launch(page, { projects: [alpha], progress: { [status]: ["Receiving 1%", "Receiving 50%"] } });
   await page.setViewportSize({ width: 1600, height: 720 });
   await expect(page.locator(".project")).toHaveAttribute("data-view", "stacked");
-  await showUtilityTab(page, "git");
+  await showUtilityTab(page, "Changes");
   await page.getByRole("button", { name: "Git outputs" }).click();
   await expect(page.locator(".output pre > span")).toHaveText(["Receiving 50%"]);
 });
@@ -883,7 +930,7 @@ test("a project's git outputs show its own git runs only", async ({ page }) => {
   await expect(page.locator(".project-tab[aria-current=page] .name")).toHaveText("beta");
   const panes = page.locator(".panes:not([inert])");
   await panes.getByRole("button", { name: "Git outputs" }).click();
-  const betaRuns = async () => (await gitCalls(page)).filter((c) => c.args.cwd === beta).length;
+  const betaRuns = async () => (await gitCalls(page)).filter(({ args }) => args.cwd === beta).length;
   expect(await betaRuns()).toBeLessThan((await gitCalls(page)).length);
   await expect.poll(async () => (await panes.locator(".output b").count()) === (await betaRuns())).toBe(true);
 });
@@ -912,9 +959,12 @@ test("Context's tabs come first in the utility pane, without ×; git's label cou
   await launch(page, { projects: [alpha], stdout: { [status]: ["## main", "M  src/main.ts", " M src/main.ts"] } });
   await page.setViewportSize({ width: 800, height: 900 }); // no sidebar to hold them
   const tabs = page.locator(".panes:not([inert]) .utility .views .tab");
-  await expect(tabs.first()).toHaveText("git 1");
-  await expect(tabs.getByRole("button", { name: /^Close git$/ })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "git", exact: true })).toHaveAttribute("title", "main");
+  await expect(tabs.first()).toHaveText("Changes1");
+  await expect(tabs.getByRole("button", { name: /^Close Changes$/ })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Changes", exact: true })).toHaveAttribute(
+    "title",
+    "1 changed file on main",
+  );
 });
 
 test("the sidebar and terminal stand left of the editor from an FHD screen's width, over it below; 80 columns", async ({
@@ -945,15 +995,15 @@ for (const [screen, width, height, screenWidth, screenHeight] of [
   ["FHD split", 952, 1032, 1920, 1080],
   ["2K full", 2544, 1392, 2560, 1440],
   ["2K split", 1272, 1392, 2560, 1440],
-] as const)
+] as const) {
   test.describe(screen, () => {
     // The screen too: the FHD rules are `max-device-width: 1920px`, the screen's width, not the window's.
     test.use({ viewport: { width, height }, screen: { width: screenWidth, height: screenHeight } });
     test(`${screen}: with a long file, a shell and more tabs than fit open, only the editor scrolls`, async ({
       page,
     }) => {
-      const long = Array.from({ length: 300 }, (_, i) => `${"x".repeat(i)} line ${i}`).join("\n");
-      const more = Array.from({ length: 12 }, (_, i) => `C:/work/project-with-a-long-name-${i}`);
+      const long = Array.from({ length: 300 }, (_, index) => `${"x".repeat(index)} line ${index}`).join("\n");
+      const more = Array.from({ length: 12 }, (_, index) => `C:/work/project-with-a-long-name-${index}`);
       await launch(
         page,
         { projects: [alpha, ...more], files: { [file]: long }, terminals: { [alpha]: ["t1"] } },
@@ -963,18 +1013,21 @@ for (const [screen, width, height, screenWidth, screenHeight] of [
       // Besides the editor, the list the projects don't fit in: Spaces (FHD split).
       const scrolling = await page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>(":not(.cm-scroller, .spaces)")]
-          .filter((e) => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth)
-          .filter((e) => e === document.documentElement || /auto|scroll/.test(getComputedStyle(e).overflow))
-          .map((e) => e.className || e.tagName),
+          .filter((element) => element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth)
+          .filter(
+            (element) => element === document.documentElement || /auto|scroll/.test(getComputedStyle(element).overflow),
+          )
+          .map((element) => element.className || element.tagName),
       );
       expect(scrolling).toEqual([]);
     });
   });
+}
 
 test("top bar tabs that don't fit: only the current one, a hamburger listing them all; all again once they fit", async ({
   page,
 }) => {
-  const more = Array.from({ length: 12 }, (_, i) => `C:/work/project-with-a-long-name-${i}`);
+  const more = Array.from({ length: 12 }, (_, index) => `C:/work/project-with-a-long-name-${index}`);
   await launch(page, { projects: [alpha, ...more] });
   const bar = page.locator(".topbar nav");
   const hamburger = bar.getByRole("button", { name: "All projects" });
@@ -1006,11 +1059,11 @@ test("with the sidebar Git and Branches leave the strip for its bottom half, tab
   await expect(sidebar.getByRole("tab", { name: "Spaces" })).toBeHidden();
   const [spacesBox, sidebarBox] = [await spaces.boundingBox(), await sidebar.boundingBox()];
   expect(Math.abs(spacesBox!.height - sidebarBox!.height / 2)).toBeLessThan(5); // half, until dragged
-  await expect(strip.getByRole("tab", { name: "git" })).toHaveCount(0);
+  await expect(strip.getByRole("tab", { name: "Changes" })).toHaveCount(0);
   await sidebar.getByRole("tab", { name: "branches" }).click();
   await expect(branches).toBeVisible();
   await expect(change).toBeHidden();
-  await sidebar.getByRole("tab", { name: "git" }).click();
+  await sidebar.getByRole("tab", { name: "Changes" }).click();
   await page.setViewportSize({ width: 1600, height: 900 });
   await expect(change).toBeVisible();
   await expect(spaces).toBeHidden();
@@ -1021,7 +1074,7 @@ test("with the sidebar Git and Branches leave the strip for its bottom half, tab
   await expect(spaces).toBeHidden();
   await page.setViewportSize({ width: 800, height: 900 });
   await expect(sidebar).toHaveCount(0);
-  await expect(strip.getByRole("tab", { name: "git" })).toHaveText("git 1");
+  await expect(strip.getByRole("tab", { name: "Changes" })).toHaveText("Changes1");
 });
 
 test("with the sidebar side by side, Git and Branches are tabs under Spaces: one shows at a time, the choice stays", async ({
@@ -1030,7 +1083,7 @@ test("with the sidebar side by side, Git and Branches are tabs under Spaces: one
   await launch(page, { projects: [alpha], stdout: { [status]: ["## main", " M src/main.ts"] } });
   await page.setViewportSize({ width: 1904, height: 1080 });
   const sidebar = page.locator(".panes:not([inert]) .sidebar");
-  const [change, branches] = [sidebar.locator(".git-row", { hasText: "main.ts" }), sidebar.getByText("Force push")];
+  const [change, branches] = [sidebar.locator(".git-row", { hasText: "main.ts" }), sidebar.getByText(/^Local ·/)];
   await expect(change).toBeVisible();
   await expect(branches).toBeHidden();
   await sidebar.getByRole("tab", { name: "branches" }).click();
@@ -1343,7 +1396,10 @@ test("a window narrowed past the original card's room closes it for the unified 
 });
 
 // 80 lines with one inserted after the first and the 30th deleted: long enough to scroll.
-const [oldLines, newLines] = [Array.from({ length: 80 }, (_, i) => `const l${i + 1} = ${i + 1};`), [] as string[]];
+const [oldLines, newLines] = [
+  Array.from({ length: 80 }, (_, index) => `const l${index + 1} = ${index + 1};`),
+  [] as string[],
+];
 newLines.push(oldLines[0]!, "const inserted = 0;", ...oldLines.slice(1, 29), ...oldLines.slice(30));
 const longSplitScenario = {
   projects: [alpha],
@@ -1434,7 +1490,7 @@ test("outside a repository, Context offers git init behind a Yes / No box", asyn
     projects: [alpha],
     stderr: { [status]: ["fatal: not a git repository (or any of the parent directories): .git"] },
   });
-  const runs = async () => (await gitCalls(page)).map((c) => c.cmd);
+  const runs = async () => (await gitCalls(page)).map(({ cmd }) => cmd);
   const question = page.getByRole("dialog");
   await page.getByRole("button", { name: "Initialize one…" }).click();
   await expect(question).toContainText("Initialize a Git repository");
@@ -1650,7 +1706,7 @@ test("stashes under the changes: apply / drop (asked) / a click's diff run on th
   });
   const stashCalls = async () =>
     (await gitCalls(page))
-      .filter((c) => c.cmd.startsWith("call_git_stash_") && c.cmd !== "call_git_stash_list")
+      .filter(({ cmd }) => cmd.startsWith("call_git_stash_") && cmd !== "call_git_stash_list")
       .map(({ cmd, args }) => [cmd, args.index ?? { message: args.message, untracked: args.untracked }]);
   const question = page.getByRole("dialog");
   const older = page.locator(".git-row", { hasText: "older" });
@@ -1674,46 +1730,189 @@ test("stashes under the changes: apply / drop (asked) / a click's diff run on th
   ]);
 });
 
-test("branches: local with ahead / behind, remote ones listed only once opened; a click switches (a remote one tracked), git's refusal shows; Push, and Force push only when asked", async ({
+test("branches: local with ahead / behind, remote ones listed only once opened; a click only selects, its Switch button switches (a remote one tracked), git's refusal shows", async ({
   page,
 }) => {
   await launch(page, {
     projects: [alpha],
     stdout: {
-      call_git_branch_list: ["*\trefs/heads/main\tahead 1, behind 2", " \trefs/heads/fix\t"],
-      "call_git_branch_list remote": [" \trefs/remotes/origin/HEAD\t", " \trefs/remotes/origin/main\t"],
+      call_git_branch_list: ["*\trefs/heads/main\tahead 1, behind 2\t1700000000", " \trefs/heads/fix\t\t1600000000"],
+      "call_git_branch_list remote": [
+        " \trefs/remotes/origin/HEAD\t\t1600000000",
+        " \trefs/remotes/origin/main\t\t1600000000",
+      ],
     },
     stderr: { "call_git_switch fix": ["error: Your local changes would be overwritten"] },
   });
-  const branchActions = async () => (await gitCalls(page)).filter((c) => /switch|push/.test(c.cmd));
   const remoteListed = async () =>
-    (await gitCalls(page)).some((c) => c.cmd === "call_git_branch_list" && c.args.remote);
-  const question = page.getByRole("dialog");
+    (await gitCalls(page)).some(({ cmd, args }) => cmd === "call_git_branch_list" && args.remote);
   const rows = page.locator(".section-row[title]");
-  await showUtilityTab(page, "branches");
-  await expect(rows).toHaveText(["mainahead 1, behind 2", "fix"]);
+  await showUtilityTab(page, "Branches");
+  await expect(rows).toContainText(["main↑1 ↓2", "fix"]);
   expect(await remoteListed()).toBe(false);
-  await page.getByRole("button", { name: "Remote" }).click();
-  await expect(rows).toHaveText(["mainahead 1, behind 2", "fix", "origin/main"]);
-  await rows.nth(0).click();
+  await page.getByRole("button", { name: /Remote$/ }).click();
+  await expect(rows).toContainText(["main↑1 ↓2", "fix", "origin/main"]);
+  const switches = async () => (await calls(page, "call_git_switch")).map((args) => [args.branch, args.track]);
+  await rows.nth(0).hover();
+  await expect(page.getByRole("button", { name: "Switch to main", exact: true })).toHaveCount(0);
   await rows.nth(1).click();
+  await rows.nth(0).hover();
+  await expect(page.getByRole("button", { name: "Switch to fix" })).toBeVisible();
+  expect(await switches()).toEqual([]);
+  await page.getByRole("button", { name: "Switch to fix" }).click();
   await expect(page.getByRole("alert")).toHaveText("error: Your local changes would be overwritten");
-  await rows.nth(2).click();
-  await page.getByRole("button", { name: "Push", exact: true }).click();
-  await page.getByRole("button", { name: "Force push" }).click();
-  await question.getByRole("button", { name: "No" }).click();
-  await page.getByRole("button", { name: "Force push" }).click();
+  await rows.nth(2).hover();
+  await page.getByRole("button", { name: "Switch to origin/main" }).click();
+  await expect.poll(switches).toEqual([
+    ["fix", false],
+    ["origin/main", true],
+  ]);
+});
+
+test("branches: the filter searches the remote ones too; New asks again with git's refusal; Delete asks, and again for one not merged", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: {
+      call_git_branch_list: ["*\trefs/heads/main\t\t1700000000", " \trefs/heads/fix\t\t1600000000"],
+      "call_git_branch_list remote": [" \trefs/remotes/origin/fix\t\t1600000000"],
+    },
+    stderr: {
+      "call_git_branch_create fix": ["fatal: a branch named 'fix' already exists"],
+      "call_git_branch_delete fix": ["error: the branch 'fix' is not fully merged"],
+    },
+  });
+  const question = page.getByRole("dialog");
+  await showUtilityTab(page, "Branches");
+  await page.getByRole("searchbox", { name: "Filter branches" }).fill("FI");
+  await expect(page.locator(".section-row[title]")).toContainText(["fix", "origin/fix"]);
+  await page.getByRole("button", { name: "New…" }).click();
+  await question.getByRole("textbox", { name: "Branch" }).fill("fix");
+  await question.getByRole("textbox", { name: "Branch" }).press("Enter");
+  await expect(question).toContainText("already exists");
+  await question.getByRole("textbox", { name: "Branch" }).fill("fix-2");
+  await question.getByRole("button", { name: "Yes" }).click();
+  await page.locator(".section-row[title=fix]").hover();
+  await page.getByRole("button", { name: "Delete fix", exact: true }).click();
+  await question.getByRole("button", { name: "Yes" }).click();
+  await expect(question).toContainText("isn't merged");
   await question.getByRole("button", { name: "Yes" }).click();
   await expect
-    .poll(async () => (await branchActions()).map(({ cmd, args }) => [cmd, args.branch ?? args.force]))
-    .toEqual([
-      ["call_git_switch", "fix"],
-      ["call_git_switch", "origin/main"],
-      ["call_git_push", false],
-      ["call_git_push", true],
-    ]);
-  expect((await branchActions()).find((c) => c.args.branch === "origin/main")?.args.track).toBe(true);
+    .poll(async () => (await calls(page, "call_git_branch_create")).map((args) => args.branch))
+    .toEqual(["fix", "fix-2"]);
+  await expect
+    .poll(async () => (await calls(page, "call_git_branch_delete")).map((args) => args.force))
+    .toEqual([false, true]);
 });
+
+const base = "a".repeat(40);
+const head = "b".repeat(40);
+
+test("Compare with a branch lists every file since it, untracked too, in place of the commit box; a file opens its diff", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    files: { [`${alpha}/src/main.ts`]: "one\nnow\n" },
+    stdout: {
+      [status]: ["## fix", "?? new.ts"],
+      "call_git_compare_base develop": [base],
+      [`call_git_compare ${base}`]: [":100644 100644 1a2b3c4 0000000 M\tsrc/main.ts", "1\t1\tsrc/main.ts"],
+      [`call_git_show_commit ${base} src/main.ts`]: ["one", "before"],
+    },
+  });
+  await page.getByRole("button", { name: "Last commit ▾" }).click();
+  await page.getByRole("menuitem", { name: "Another branch…" }).click();
+  await page.getByRole("dialog").getByRole("combobox", { name: "Branch" }).fill("develop");
+  await page.getByRole("dialog").getByRole("button", { name: "Yes" }).click();
+  await expect(page.getByRole("button", { name: "develop ▾" })).toBeVisible();
+  await expect(page.getByText("Changed files · 2")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Commit message" })).toHaveCount(0);
+  await page.locator(".section-row", { hasText: "main.ts" }).click();
+  const diff = page.getByRole("region", { name: "Diff" });
+  await expect(diff.locator(".cm-deletedChunk")).toContainText("before");
+  await expect(diff.locator(".cm-changedLine")).toContainText("now");
+  await expect(diff).toContainText("aaaaaaa → now");
+});
+
+test("pull requests: a group is asked for once opened; one lists its files without a checkout; Check out runs gh", async ({
+  page,
+}) => {
+  const pull = {
+    number: 12,
+    title: "Fix the login",
+    url: "https://github.com/a/b/pull/12",
+    draft: false,
+    author: "dana",
+    base: "develop",
+    baseHash: base,
+    head: "fix",
+    headHash: head,
+    updated: "2024-01-01T00:00:00Z",
+    review: "REVIEW_REQUIRED",
+    checks: "passed",
+  };
+  await launch(page, {
+    projects: [alpha],
+    stdout: {
+      "call_gh_pull_request_list review": [JSON.stringify(pull)],
+      [`call_git_compare_base ${base} ${head}`]: [base],
+      [`call_git_compare ${base} ${head}`]: [":000000 100644 0000000 1a2b3c4 A\tlogin.ts", "1\t0\tlogin.ts"],
+      [`call_git_show_commit ${head} login.ts`]: ["login()"],
+    },
+    stderr: { "call_gh_pull_request_list all": ["To get started with GitHub CLI, please run:  gh auth login"] },
+  });
+  await showUtilityTab(page, "Pull requests");
+  await expect(page.getByRole("button", { name: "Waiting for my review" })).toBeVisible();
+  expect(await calls(page, "call_gh_pull_request_list")).toEqual([]);
+  await page.getByRole("button", { name: "Waiting for my review" }).click();
+  await expect(page.locator(".pull-request-detail")).toContainText("checks passed · needs review");
+  await page.locator(".pull-request").click();
+  await page.locator(".pull-request-files .section-row", { hasText: "login.ts" }).click();
+  await expect(page.getByRole("region", { name: "Diff" })).toContainText("login()");
+  expect(await calls(page, "call_gh_pull_request_checkout")).toEqual([]);
+  await showUtilityTab(page, "Pull requests");
+  await page.getByRole("button", { name: "Check out", exact: true }).click();
+  await expect
+    .poll(async () => (await calls(page, "call_gh_pull_request_checkout")).map((args) => args.number))
+    .toEqual([12]);
+  await page.getByRole("button", { name: "All open" }).click();
+  await expect(page.getByRole("alert")).toContainText("run gh auth login");
+});
+
+test("Push sits beside Commit with the commits it sends; Force push in its ▾ only when asked; git's error shows over the box", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: { [status]: ["## main...origin/main [ahead 1, behind 2]"] },
+    stderr: { call_git_push: ["rejected"] },
+  });
+  const question = page.getByRole("dialog");
+  const pushes = async () => (await calls(page, "call_git_push")).map((args) => args.force);
+  const forcePush = async (answer: string) => {
+    await page.getByRole("button", { name: "More push actions" }).click();
+    await page.getByRole("menuitem", { name: "Force push…" }).click();
+    await question.getByRole("button", { name: answer }).click();
+  };
+  await page.getByRole("button", { name: "Push ↑1 ↓2" }).click();
+  await expect(page.getByRole("alert")).toHaveText("rejected");
+  expect(await pushes()).toEqual([false]);
+  await forcePush("No");
+  await forcePush("Yes");
+  await expect.poll(pushes).toEqual([false, true]);
+});
+
+for (const [head, name, enabled] of [
+  ["## main...origin/main", "Push", false],
+  ["## fix", "Publish", true],
+] as const) {
+  test(`${head}: ${name} is ${enabled ? "on" : "off"}`, async ({ page }) => {
+    await launch(page, { projects: [alpha], stdout: { [status]: [head] } });
+    await expect(page.getByRole("button", { name, exact: true })).toBeEnabled({ enabled });
+  });
+}
 
 test("Commit (and Ctrl+Enter) is off without a message; it commits the message whole; git's error shows over the box, the lists stay, an edit clears it; git outputs' tab marks it", async ({
   page,
@@ -2143,8 +2342,9 @@ test("Files colours rows by git status; a folder holding changes shows as modifi
     [0, "M"],
     [1, "M"],
     [2, "U"],
-  ] as const)
+  ] as const) {
     await expect(rows.nth(row)).toHaveAttribute("data-status", letter);
+  }
   await expect(rows.nth(3)).not.toHaveAttribute("data-status");
 });
 
@@ -2394,12 +2594,16 @@ test("caret history follows edits: lines added above a remembered place move it,
   await launch(page, { projects: [alpha], files: { [file]: "line\n".repeat(1000) } }, { [`last-file:${alpha}`]: file });
   await page.locator(".cm-content").focus();
   await page.keyboard.press("Control+Home");
-  for (let n = 0; n < 4; n++) await page.keyboard.press("ArrowDown");
+  for (let press = 0; press < 4; press++) {
+    await page.keyboard.press("ArrowDown");
+  }
   await page.keyboard.press("Control+End");
   await page.keyboard.press("Control+Home");
   await expect.poll(() => caretEntries(page)).toHaveLength(3);
-  for (let n = 0; n < 3; n++) await page.keyboard.press("Enter");
-  await expect.poll(async () => (await caretEntries(page)).map((c) => c.line)).toEqual([8, 1004, 4]);
+  for (let press = 0; press < 3; press++) {
+    await page.keyboard.press("Enter");
+  }
+  await expect.poll(async () => (await caretEntries(page)).map(({ line }) => line)).toEqual([8, 1004, 4]);
   await page.keyboard.press("Alt+ArrowLeft");
   await page.keyboard.press("Alt+ArrowLeft");
   await expect(page.locator(".cm-activeLine")).toHaveText("line");
@@ -2422,7 +2626,7 @@ test("caret history: an entry past the end of a file that got shorter moves to i
   await page.keyboard.press("Control+Home");
   await page.keyboard.press("Enter");
   await expect
-    .poll(async () => (await caretEntries(page)).map((c) => [c.line, c.column]))
+    .poll(async () => (await caretEntries(page)).map(({ line, column }) => [line, column]))
     .toEqual([
       [3, 5],
       [2, 1],
@@ -2710,6 +2914,52 @@ test("a Python file starts its language server: its diagnostic underlined, its s
   await expect(state).toHaveText("python server: ready");
 });
 
+test("a language server's information message shows in the status line under its name, then leaves; its output keeps it", async ({
+  page,
+}) => {
+  const goFile = `${alpha}/main.go`;
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [goFile]: "package main\n" },
+      languageServer: { messages: [{ type: 3, message: "Finished loading packages." }] },
+    },
+    { [`last-file:${alpha}`]: goFile },
+  );
+  const state = page.locator(".panes:not([inert]) .status-line .language-server");
+  await expect(state).toHaveText("go server: Finished loading packages.");
+  await expect(page.locator(".cm-dialog")).toHaveCount(0);
+  await expect(state).toHaveText("go server: ready", { timeout: 10_000 });
+  await state.click();
+  await expect(page.getByRole("dialog", { name: "Language server" })).toContainText("Finished loading packages.");
+});
+
+test("a language server's error message stays in the status line until its output is opened", async ({ page }) => {
+  await page.clock.install();
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [pythonFile]: "main = 1\n" },
+      languageServer: {
+        messages: [
+          { type: 1, message: "No interpreter found" },
+          { type: 3, message: "Indexed" },
+        ],
+      },
+    },
+    { [`last-file:${alpha}`]: pythonFile },
+  );
+  const state = page.locator(".panes:not([inert]) .status-line .language-server");
+  await expect(state).toHaveText("python server: No interpreter found");
+  await page.clock.runFor(60_000);
+  await expect(state).toHaveText("python server: No interpreter found");
+  await state.click();
+  await expect(page.getByRole("dialog", { name: "Language server" })).toContainText("No interpreter found");
+  await expect(state).toHaveText("python server: ready");
+});
+
 test("a language server that is off for the project does not start, the status line says so", async ({ page }) => {
   const settings = { disabled: true, command: [], environment: {}, options: null };
   await launch(
@@ -2738,7 +2988,7 @@ test("the project's language server settings reach the server unchanged as initi
     { [`last-file:${alpha}`]: goFile },
   );
   await expect(page.locator(".panes:not([inert]) .status-line .language-server")).toHaveText("go server: ready");
-  const sent = (await calls(page, "write_language_server")).map((c) => JSON.parse(c.message as string));
+  const sent = (await calls(page, "write_language_server")).map(({ message }) => JSON.parse(message as string));
   expect(sent.find((message) => message.method === "initialize").params.initializationOptions).toEqual(options);
 });
 
@@ -2921,7 +3171,9 @@ test("a change on disk loads into an unedited editor, and is never saved over un
   const onDisk = (text?: string) =>
     page.evaluate(
       ([path, text]) => {
-        if (text !== undefined) window.scenario.files![path] = text;
+        if (text !== undefined) {
+          window.scenario.files![path] = text;
+        }
         return window.scenario.files![path];
       },
       [file, text] as const,
@@ -3090,7 +3342,7 @@ test("Files: fd | fzf's matches as a tree in fzf's order, the first selected; em
 });
 
 test("a search cut at its 200th result says so; fewer don't", async ({ page }) => {
-  const paths = (count: number) => Array.from({ length: count }, (_, i) => `file-${i}.ts`);
+  const paths = (count: number) => Array.from({ length: count }, (_, index) => `file-${index}.ts`);
   await launch(page, {
     projects: [alpha],
     stdout: { "call_fd_fzf many": paths(250), "call_fd_fzf few": paths(3) },

@@ -25,6 +25,11 @@ import { pathOf, uriOf } from "./file-uri";
 export type ServerState =
   { kind: "starting" | "ready" | "off" } | { kind: "exited"; code: number | null } | { kind: "failed"; error: string };
 
+/** As the protocol's window/showMessage: 1 error, 2 warning, 3 information, above it log lines. */
+type ServerMessage = { type: number; message: string };
+const informationType = 3;
+const informationShownFor = 5_000;
+
 type OnOpen = (path: string, at?: { line: number; column: number }) => void;
 type Location = { uri: string; range: { start: { line: number; character: number } } };
 
@@ -40,6 +45,8 @@ export class LanguageServer {
   id?: number;
   /** The active modules changed since it started: it has them once restarted, which is the user's to do. */
   modulesChanged = false;
+  receivedMessages: string[] = [];
+  messageToShow?: ServerMessage;
   private readonly project: string;
   private readonly checkout: string;
   private readonly onChange: () => void;
@@ -60,6 +67,13 @@ export class LanguageServer {
     this.config = {
       rootUri: uriOf(checkout),
       timeout: requestTimeout,
+      // Handled here, or the client opens its own box over the editor, which stays until closed.
+      notificationHandlers: {
+        "window/showMessage": (_, message: ServerMessage) => {
+          this.receiveMessage(message);
+          return true;
+        },
+      },
       extensions: [
         serverCompletion(),
         hoverTooltips(),
@@ -78,23 +92,56 @@ export class LanguageServer {
     this.onChange();
   }
 
+  private receiveMessage(message: ServerMessage) {
+    if (message.type > informationType) {
+      return;
+    }
+    this.receivedMessages = [...this.receivedMessages, message.message].slice(-50);
+    const isInformation = message.type === informationType;
+    // An error or a warning stays until its output is opened: information doesn't cover it.
+    if (isInformation && this.messageToShow && this.messageToShow.type < informationType) {
+      return;
+    }
+    this.messageToShow = message;
+    this.onChange();
+    if (isInformation) {
+      setTimeout(() => this.messageToShow === message && this.clearMessageToShow(), informationShownFor);
+    }
+  }
+
+  clearMessageToShow() {
+    this.messageToShow = undefined;
+    this.onChange();
+  }
+
   start() {
     this.modulesChanged = false;
+    this.receivedMessages = [];
+    this.messageToShow = undefined;
     this.show({ kind: "starting" });
     const handlers = new Set<(message: string) => void>();
     let started: number | undefined;
     language_server_settings(this.project, this.language, this.checkout)
       .then(({ disabled, options }) => {
         this.config.initializationOptions = options;
-        if (disabled) return undefined;
+        if (disabled) {
+          return undefined;
+        }
         return start_language_server(this.project, this.checkout, this.language, (event) => {
-          if (event.kind === "message") for (const handler of handlers) handler(event.body);
-          else if (this.id === started) this.show({ kind: "exited", code: event.code });
+          if (event.kind === "message") {
+            for (const handler of handlers) {
+              handler(event.body);
+            }
+          } else if (this.id === started) {
+            this.show({ kind: "exited", code: event.code });
+          }
         });
       })
       .then(
         (id) => {
-          if (id === undefined) return this.show({ kind: "off" });
+          if (id === undefined) {
+            return this.show({ kind: "off" });
+          }
           started = this.id = id;
           // The first `uv run` may install the server: initialize waits longer than other requests. LSPClient keeps its
           // timeout private and reads it when a request is sent, so connect sends initialize under the long one.
@@ -115,7 +162,9 @@ export class LanguageServer {
   }
 
   stop() {
-    if (this.id !== undefined) stop_language_server(this.id);
+    if (this.id !== undefined) {
+      stop_language_server(this.id);
+    }
     this.id = undefined;
     this.client.disconnect();
   }
@@ -143,7 +192,9 @@ export function useLanguageServers(project: string, checkout: string, onOpen: On
   const displaying = useRef<{ uri: string; show: (view: EditorView) => void }>(undefined);
   useEffect(
     () => () => {
-      for (const server of servers.current.values()) server.stop();
+      for (const server of servers.current.values()) {
+        server.stop();
+      }
     },
     [],
   );
@@ -154,7 +205,9 @@ export function useLanguageServers(project: string, checkout: string, onOpen: On
     });
   const serverFor = (path: string) => {
     const language = languageOf(path);
-    if (!language) return undefined;
+    if (!language) {
+      return undefined;
+    }
     const server =
       servers.current.get(language) ??
       new LanguageServer(project, checkout, language, () => setChanges((changes) => changes + 1), displayFile);
@@ -166,7 +219,9 @@ export function useLanguageServers(project: string, checkout: string, onOpen: On
     return server ? server.client.plugin(uriOf(path), server.language) : [];
   };
   const viewShown = (path: string, view: EditorView) => {
-    if (displaying.current?.uri !== uriOf(path)) return;
+    if (displaying.current?.uri !== uriOf(path)) {
+      return;
+    }
     displaying.current.show(view);
     displaying.current = undefined;
   };
@@ -180,11 +235,15 @@ export function useLanguageServerKeys(
 ) {
   const run = (command: (view: EditorView) => boolean) => () => {
     const { view } = latest.current;
-    if (view) command(view);
+    if (view) {
+      command(view);
+    }
   };
   const goToDefinition = (view: EditorView) => {
     const plugin = LSPPlugin.get(view);
-    if (!plugin) return false;
+    if (!plugin) {
+      return false;
+    }
     plugin.client.sync();
     const textDocument = { uri: plugin.uri };
     const position = plugin.toPosition(view.state.selection.main.head);
@@ -193,7 +252,9 @@ export function useLanguageServerKeys(
       .then(
         (found) => {
           const location = [found ?? []].flat()[0];
-          if (!location) return;
+          if (!location) {
+            return;
+          }
           const { file, onOpen } = latest.current;
           const { line, character } = location.range.start;
           const path = location.uri === plugin.uri && file ? file.path : pathOf(location.uri);
@@ -230,13 +291,19 @@ export function LanguageServerStatus({ server }: { server: LanguageServer }) {
   const [lines, setLines] = useState<string[]>([]);
   const toggle = () =>
     server.stderr().then((stderr) => {
-      setLines(stderr);
+      setLines([...server.receivedMessages, ...stderr]);
       popover.current!.togglePopover();
+      server.clearMessageToShow();
     });
+  const message = isRunning ? server.messageToShow : undefined;
   return (
     <>
-      <button class={`language-server ${server.state.kind}`} onClick={toggle} title="Language server's output">
-        {server.language} server: {describeState(server.state)}
+      <button
+        class={`language-server ${server.state.kind} ${["", "error", "warning"][message?.type ?? 0] ?? ""}`}
+        onClick={toggle}
+        title={`${message ? `${message.message}\n` : ""}The ${server.language} language server finds problems, completions and definitions in this project. Click for its output.`}
+      >
+        {server.language} server: {message?.message ?? describeState(server.state)}
       </button>
       {isRunning && server.modulesChanged && <span role="status">active modules changed</span>}
       {(!isRunning || server.modulesChanged) && (

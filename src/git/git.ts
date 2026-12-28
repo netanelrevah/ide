@@ -5,7 +5,6 @@ export const RUN_LINES_KEPT = 2000;
 const RUNS_KEPT = 1000;
 const ALL_RUNS_LINES_KEPT = 50_000;
 
-/** `run` one at a time: calls while it runs make a single run more after it, however many came. */
 export function coalesce(run: () => Promise<unknown>) {
   let state: "idle" | "running" | "again" = "idle";
   const call = () => {
@@ -17,25 +16,29 @@ export function coalesce(run: () => Promise<unknown>) {
     void run().finally(() => {
       const again = state === "again";
       state = "idle";
-      if (again) call();
+      if (again) {
+        call();
+      }
     });
   };
   return call;
 }
 
-/** A finished run's events (the exit is last) → its last lines, led by a line saying how many went. */
 export function trimRunOutput(events: Event[]) {
   const dropped = events.length - 1 - RUN_LINES_KEPT;
-  if (dropped > 0) events.splice(0, dropped, { kind: "stderr", line: `… ${dropped} earlier lines dropped` });
+  if (dropped > 0) {
+    events.splice(0, dropped, { kind: "stderr", line: `… ${dropped} earlier lines dropped` });
+  }
 }
 
-/** Drops the oldest runs beyond the run and total line limits. */
 export function forgetOldRuns(runs: { events: unknown[] }[]) {
   let kept = 0;
   let lines = 0;
   for (const run of runs.toReversed()) {
     lines += run.events.length;
-    if (kept === RUNS_KEPT || lines > ALL_RUNS_LINES_KEPT) break;
+    if (kept === RUNS_KEPT || lines > ALL_RUNS_LINES_KEPT) {
+      break;
+    }
     kept++;
   }
   runs.splice(0, runs.length - kept);
@@ -67,14 +70,18 @@ export function changedLines(diff: string[]): [first: number, last: number][] {
     HEAD) moved along by the local edits, a line changed in both only in `local`. */
 export function changeBarLines(branchDiff: string[], localDiff: string[]) {
   const expand = (ranges: [number, number][]) =>
-    ranges.flatMap(([first, last]) => Array.from({ length: last - first + 1 }, (_, i) => first + i));
+    ranges.flatMap(([first, last]) => Array.from({ length: last - first + 1 }, (_, index) => first + index));
   const hunks = readHunks(localDiff);
   const branch = expand(changedLines(branchDiff)).flatMap((line) => {
     let shift = 0;
     for (const { oldStart, oldCount, newCount } of hunks) {
       const last = oldStart + Math.max(oldCount, 1) - 1;
-      if (oldCount && oldStart <= line && line <= last) return [];
-      if (last < line) shift += newCount - oldCount;
+      if (oldCount && oldStart <= line && line <= last) {
+        return [];
+      }
+      if (last < line) {
+        shift += newCount - oldCount;
+      }
     }
     return [line + shift];
   });
@@ -83,13 +90,19 @@ export function changeBarLines(branchDiff: string[], localDiff: string[]) {
 
 /** One file in Staged or Changes. `status`: git's letter (M, A, D, T), U for untracked; counts absent for binary or untracked. */
 export type Change = { status: string; path: string; added?: number; deleted?: number };
-export type Status = { branch: string; staged: Change[]; changes: Change[] };
+/** `upstream`: how far the branch is from it as last fetched; null when it has none (or it's gone), undefined with nothing
+    to push: a detached HEAD, no commit yet. */
+export type Status = {
+  branch: string;
+  upstream: { ahead: number; behind: number } | null | undefined;
+  staged: Change[];
+  changes: Change[];
+};
 
 /** Each changed path's letter, its staged one over its unstaged one ("AM" is A); a rename under its new path. */
 export const statusByPath = (status: Status) =>
-  new Map([...status.changes, ...status.staged].map((c) => [c.path.split(" -> ").at(-1)!, c.status]));
+  new Map([...status.changes, ...status.staged].map((change) => [change.path.split(" -> ").at(-1)!, change.status]));
 
-/** Every folder holding a changed path, each shown as modified: built once per `statuses`, not scanned per row. */
 export const folderStatuses = (statuses: Map<string, string>) =>
   new Map(
     [...statuses.keys()].flatMap((path) =>
@@ -112,9 +125,11 @@ export function lastCommitReader(entries: string[]) {
         current = { hash, author, time: Number(seconds) * 1000, subject: subject.join("\0") };
         return;
       }
-      for (const entry of entries)
-        if (current && !commits.has(entry) && (line === entry || line.startsWith(`${entry}/`)))
+      for (const entry of entries) {
+        if (current && !commits.has(entry) && (line === entry || line.startsWith(`${entry}/`))) {
           commits.set(entry, current);
+        }
+      }
     },
   };
 }
@@ -127,11 +142,11 @@ const timeUnits: [Intl.RelativeTimeFormatUnit, number][] = [
   ["minute", 60],
   ["second", 1],
 ];
-/** "3 days ago", "yesterday", "now". */
 export function relativeTime(time: number, now = Date.now()) {
   const seconds = Math.round((time - now) / 1000);
-  const [unit, size] = timeUnits.find(([, size]) => Math.abs(seconds) >= size) ?? timeUnits.at(-1)!;
-  return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(Math.trunc(seconds / size), unit);
+  const [unit, secondsInUnit] =
+    timeUnits.find(([, unitSeconds]) => Math.abs(seconds) >= unitSeconds) ?? timeUnits.at(-1)!;
+  return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(Math.trunc(seconds / secondsInUnit), unit);
 }
 
 export type Stash = { hash: string; age: string; message: string };
@@ -142,15 +157,52 @@ export const parseStashes = (lines: string[]): Stash[] =>
     return { hash, age, message: message.join("\t") };
   });
 
-/** `track`: "ahead 1, behind 2", "gone" or "" (none or in step). */
-export type Branch = { name: string; current: boolean; remote: boolean; track: string };
-/** `git branch --all --format=%(HEAD)%09%(refname)%09%(upstream:track,nobracket)` lines; a remote's HEAD and a detached HEAD are left out. */
+/** `track`: "ahead 1, behind 2", "gone" or "" (none or in step); `time`: its last commit's. */
+export type Branch = { name: string; current: boolean; remote: boolean; track: string; time: number };
+/** `git branch --format=%(HEAD)%09%(refname)%09%(upstream:track,nobracket)%09%(committerdate:unix)` lines; a remote's
+    HEAD and a detached HEAD are left out. */
 export const parseBranches = (lines: string[]): Branch[] =>
   lines.flatMap((line) => {
-    const [head = "", ref = "", track = ""] = line.split("\t");
+    const [head = "", ref = "", track = "", seconds = ""] = line.split("\t");
     const [, kind, name = ""] = /^refs\/(heads|remotes)\/(.*)/.exec(ref) ?? [];
-    return kind && !name.endsWith("/HEAD") ? [{ name, current: head === "*", remote: kind === "remotes", track }] : [];
+    return kind && !name.endsWith("/HEAD")
+      ? [{ name, current: head === "*", remote: kind === "remotes", track, time: Number(seconds) * 1000 }]
+      : [];
   });
+
+/** `checks`: "" when it has none; `review`: GitHub's reviewDecision, "" when the base asks for none. */
+export type PullRequest = {
+  number: number;
+  title: string;
+  url: string;
+  draft: boolean;
+  author: string;
+  base: string;
+  baseHash: string;
+  head: string;
+  headHash: string;
+  updated: string;
+  review: string;
+  checks: "failed" | "running" | "passed" | "";
+};
+/** github.rs `PULL_REQUEST_LINE` lines. */
+export const parsePullRequests = (lines: string[]): PullRequest[] => lines.map((line) => JSON.parse(line));
+
+export function explainGhError(error: string) {
+  if (error.startsWith('[["gh"')) {
+    return "This needs GitHub's gh command: install it from cli.github.com.";
+  }
+  if (error.includes("gh auth login")) {
+    return "Not logged in to GitHub: run gh auth login in a shell.";
+  }
+  if (/no git remotes|none of the git remotes/.test(error)) {
+    return "This repository has no remote on GitHub.";
+  }
+  if (error.includes("no pull requests found")) {
+    return "This branch has no pull request.";
+  }
+  return error;
+}
 
 /** `branch`: without `refs/heads/`, null when detached. */
 export type Worktree = { path: string; head: string; branch: string | null };
@@ -178,10 +230,9 @@ export function parseWorktrees(lines: string[]): Worktree[] {
   return worktrees;
 }
 
-/** A folder of changes: `name` is its path below its parent; a folder holding only one folder merges into it ("src/ui"). */
 export type ChangeFolder = { name: string; path: string; folders: ChangeFolder[]; changes: Change[] };
 
-/** Changes → their folder tree, from the root (`name` and `path` ""): folders by name, files in git's order. */
+/** A folder holding only one folder merges into it ("src/ui"). */
 export function changeTree(changes: Change[], path = "", name = ""): ChangeFolder {
   const prefix = path && `${path}/`;
   const below = (change: Change) => change.path.slice(prefix.length);
@@ -212,8 +263,8 @@ const unquotePath = (path: string) =>
   path.startsWith('"')
     ? path
         .slice(1, -1)
-        .replace(/\\([0-7]{3}|.)/g, (_, c: string) =>
-          c.length === 3 ? String.fromCharCode(Number.parseInt(c, 8)) : (escapes[c] ?? c),
+        .replace(/\\([0-7]{3}|.)/g, (_, escaped: string) =>
+          escaped.length === 3 ? String.fromCharCode(Number.parseInt(escaped, 8)) : (escapes[escaped] ?? escaped),
         )
     : path;
 
@@ -227,20 +278,39 @@ function countsByPath(numstat: string[]) {
   );
 }
 
-/** `status`: `git status --porcelain=v1 --branch --no-renames` lines; `staged` / `unstaged`: `git diff [--cached] --numstat`. */
-export function parseStatus(status: string[], staged: string[], unstaged: string[]): Status {
-  const [head = "", ...entries] = status;
-  const [stagedCounts, unstagedCounts] = [countsByPath(staged), countsByPath(unstaged)];
-  const change = (status: string, entry: string, counts: Map<string, object>) => {
+/** `git diff --raw --numstat` lines: a `:… <status>\t<path>` line per file, then a numstat line per file. */
+export function parseComparison(lines: string[]): Change[] {
+  const counts = countsByPath(lines.filter((line) => !line.startsWith(":")));
+  return lines
+    .filter((line) => line.startsWith(":"))
+    .map((line) => {
+      const [status = "", quoted = ""] = line.slice(line.lastIndexOf(" ", line.indexOf("\t")) + 1).split("\t");
+      const path = unquotePath(quoted);
+      return { status, path, ...counts.get(path) };
+    });
+}
+
+/** `git status --porcelain=v1 --branch --no-renames` lines, then those of `git diff [--cached] --numstat`. */
+export function parseStatus(statusLines: string[], stagedLines: string[], unstagedLines: string[]): Status {
+  const [head = "", ...entries] = statusLines;
+  const [stagedCounts, unstagedCounts] = [countsByPath(stagedLines), countsByPath(unstagedLines)];
+  const parseEntry = (status: string, entry: string, counts: Map<string, object>) => {
     const path = unquotePath(entry.slice(3));
     return { status, path, ...counts.get(path) };
   };
+  const [branch = "", tracking] = head.replace(/^## (No commits yet on )?/, "").split("...");
+  const count = (side: string) => Number(new RegExp(` \\[?${side} (\\d+)`).exec(tracking!)?.[1] ?? 0);
+  const pushable = !head.startsWith("## No commits yet on ") && branch !== "HEAD (no branch)";
+  const upstream =
+    tracking && !tracking.endsWith(" [gone]") ? { ahead: count("ahead"), behind: count("behind") } : null;
   return {
-    branch: head
-      .slice(3)
-      .replace(/^No commits yet on /, "")
-      .split("...")[0]!,
-    staged: entries.filter((e) => !" ?".includes(e[0]!)).map((e) => change(e[0]!, e, stagedCounts)),
-    changes: entries.filter((e) => e[1] !== " ").map((e) => change(e[0] === "?" ? "U" : e[1]!, e, unstagedCounts)),
+    branch,
+    upstream: pushable ? upstream : undefined,
+    staged: entries
+      .filter((entry) => !" ?".includes(entry[0]!))
+      .map((entry) => parseEntry(entry[0]!, entry, stagedCounts)),
+    changes: entries
+      .filter((entry) => entry[1] !== " ")
+      .map((entry) => parseEntry(entry[0] === "?" ? "U" : entry[1]!, entry, unstagedCounts)),
   };
 }

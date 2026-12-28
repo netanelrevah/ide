@@ -35,7 +35,9 @@ function ServerSettings({ project, language }: { project: string; language: (typ
         .filter((line) => line.trim())
         .map((line) => {
           const at = line.indexOf("=");
-          if (at < 1) throw new Error(`"${line}" is not NAME=value`);
+          if (at < 1) {
+            throw new Error(`"${line}" is not NAME=value`);
+          }
           return [line.slice(0, at), line.slice(at + 1)];
         });
       set_language_server_settings(project, language, {
@@ -55,20 +57,24 @@ function ServerSettings({ project, language }: { project: string; language: (typ
     <fieldset class="language-server-settings">
       <legend>{language}</legend>
       <label class="menu-item">
-        <input type="checkbox" checked={!disabled} onChange={(e) => setDisabled(!e.currentTarget.checked)} />
+        <input
+          type="checkbox"
+          checked={!disabled}
+          onChange={({ currentTarget }) => setDisabled(!currentTarget.checked)}
+        />
         {language} server on
       </label>
       <label>
         Command, an argument a line
-        <textarea rows={2} value={command} onInput={(e) => setCommand(e.currentTarget.value)} />
+        <textarea rows={2} value={command} onInput={({ currentTarget }) => setCommand(currentTarget.value)} />
       </label>
       <label>
         Environment, NAME=value a line
-        <textarea rows={2} value={environment} onInput={(e) => setEnvironment(e.currentTarget.value)} />
+        <textarea rows={2} value={environment} onInput={({ currentTarget }) => setEnvironment(currentTarget.value)} />
       </label>
       <label>
         Settings (JSON, the server's initializationOptions)
-        <textarea rows={4} value={options} onInput={(e) => setOptions(e.currentTarget.value)} />
+        <textarea rows={4} value={options} onInput={({ currentTarget }) => setOptions(currentTarget.value)} />
       </label>
       <button class="menu-item" onClick={save}>
         Save {language} server settings
@@ -92,7 +98,7 @@ export function LanguageServerSettings() {
   return (
     <>
       <h2>Language servers</h2>
-      <select aria-label="Project" value={project} onChange={(e) => setProject(e.currentTarget.value)}>
+      <select aria-label="Project" value={project} onChange={({ currentTarget }) => setProject(currentTarget.value)}>
         {projects.map((path) => (
           <option key={path}>{path}</option>
         ))}
