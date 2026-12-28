@@ -12,7 +12,7 @@ export const indentRow = (depth: number) => ({ paddingLeft: `${10 + depth * 12}p
 export const toggleItem = (items: string[], item: string) =>
   items.includes(item) ? items.filter((other) => other !== item) : [...items, item];
 
-export function useOnScreen(element: RefObject<HTMLElement>) {
+export function useOnScreen(element: RefObject<HTMLElement | null>) {
   const [onScreen, setOnScreen] = useState(false);
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => setOnScreen(entries.at(-1)!.isIntersecting));

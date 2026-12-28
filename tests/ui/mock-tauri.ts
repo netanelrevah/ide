@@ -6,7 +6,7 @@ import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { uriOf } from "../../src/editor/file-uri";
 import type { LanguageServerEvent, LanguageServerSettings } from "../../src/ipc/language-servers";
-import type { Exclude, Workspace } from "../../src/ipc/modules";
+import type { ExcludeList, Workspace } from "../../src/ipc/modules";
 import type { Note, NoteEdit } from "../../src/ipc/notes";
 import type { FileToOpen, Project } from "../../src/ipc/projects";
 import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
@@ -36,7 +36,7 @@ export type Scenario = {
   languageServerSettings?: Record<string, LanguageServerSettings>;
   projects: string[];
   workspaces?: Workspace[];
-  excludes?: Exclude[];
+  excludes?: ExcludeList[];
   detected?: Project;
   files?: Record<string, string>;
   recent?: string[];
@@ -56,7 +56,8 @@ export type Scenario = {
 };
 export type Call = { cmd: string; args: Record<string, unknown> };
 declare global {
-  type Window = {
+  // biome-ignore lint/style/useConsistentTypeDefinitions: only an interface merges into the DOM's Window
+  interface Window {
     scenario: Scenario;
     calls: Call[];
     emit: typeof emit;
@@ -71,7 +72,7 @@ declare global {
     /** An agent edits project `project`'s list `list`, as through the MCP server. */
     agentEditsNotes: (project: string, list: string, edit: NoteEdit) => Note[];
     openFileFromCommandLine: (project: string, file: FileToOpen) => void;
-  };
+  }
 }
 
 const {
