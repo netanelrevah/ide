@@ -2230,9 +2230,12 @@ test("Ctrl+F searches in the file: its matches listed and highlighted, the first
     { projects: [alpha], files: { [file]: "one two\none\nthree one\n" } },
     { [`last-file:${alpha}`]: file },
   );
-  expect(await page.locator(".search-bar").evaluate((bar) => bar.clientWidth)).toBe(
-    await page.locator(".editing").evaluate((pane) => pane.clientWidth),
+  await expect(page.locator(".search-bar")).toBeVisible();
+  // Read together: the code font's arrival changes both.
+  const [bar, pane] = await page.evaluate(() =>
+    [".search-bar", ".editing"].map((selector) => document.querySelector(selector)!.clientWidth),
   );
+  expect(bar).toBe(pane);
   await page.locator(".cm-content").press("End");
   await page.keyboard.press("Control+KeyF");
   await expect(searchBar(page)).toBeFocused();
