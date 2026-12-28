@@ -35,6 +35,9 @@ async function launch(page: Page, scenario: Scenario, storage: Record<string, st
 
 const calls = (page: Page, command: string) =>
   page.evaluate((name) => window.calls.filter(({ cmd }) => cmd === name).map(({ args }) => args), command);
+/* A shown shell tells its display once attached, then once its view's size settled (200 ms): no resize is on its way. */
+const waitForSettledShell = (page: Page) =>
+  expect.poll(async () => (await calls(page, "show_terminal_display")).length).toBeGreaterThan(1);
 const openSettings = async (page: Page) => {
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("menuitem", { name: "Settings…" }).click();
@@ -679,6 +682,7 @@ test("a shell another window is using draws at that window's size, its last rows
   const terminal = page.locator(".panes:not([inert]) .layer:not([hidden]) .terminal:not(.xterm)");
   const rows = terminal.locator(".xterm-rows > div");
   await expect(terminal.locator(".xterm-rows")).toContainText("shell t7");
+  await waitForSettledShell(page);
   await page.locator(".xterm-helper-textarea").first().blur();
   const [own, box] = [await rows.count(), (await terminal.boundingBox())!];
   const before = await calls(page, "resize_terminal");
@@ -2144,15 +2148,15 @@ for (const [view, width, over] of [
   test(`${view}: search's results and bar cover the ${over} card, the other card and the terminal keep their place`, async ({
     page,
   }) => {
+    await page.setViewportSize({ width, height: 1000 });
     await launch(
       page,
       { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n", [`${alpha}/b.ts`]: "two\n" } },
       { [`last-file:${alpha}`]: file },
     );
-    await page.setViewportSize({ width, height: 1000 });
     const box = async (selector: string) => (await page.locator(`.panes:not([inert]) ${selector}`).boundingBox())!;
     const resizes = () => calls(page, "resize_terminal");
-    await expect.poll(async () => (await resizes()).length).toBeGreaterThan(0);
+    await waitForSettledShell(page);
     const resized = await resizes();
     const [views, editing] = [await box(".views"), await box(".editing")];
     await page.keyboard.press("Control+Alt+KeyF");
