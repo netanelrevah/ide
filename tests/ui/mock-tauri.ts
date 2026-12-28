@@ -67,6 +67,8 @@ declare global {
     giveUpReconnecting: (id: string) => void;
     /** Shell `id` prints `text`. */
     printTerminal: (id: string, text: string) => void;
+    /** Another window, used last, gives shell `id` its size. */
+    resizeFromElsewhere: (id: string, cols: number, rows: number) => void;
     /** Shell `id`'s program reports itself (`app`, as Claude Code's "claude-code"), or none: it left. */
     reportStatus: (id: string, app: string | null, state?: string) => void;
     /** An agent edits project `project`'s list `list`, as through the MCP server. */
@@ -112,6 +114,7 @@ const terminalEvents: Record<string, Channel<unknown>> = {};
 window.exitTerminal = (id) => terminalEvents[id]!.onmessage({ kind: "exit", code: 0 });
 window.giveUpReconnecting = (id) => terminalEvents[id]!.onmessage({ kind: "unreachable" });
 window.printTerminal = (id, text) => terminalEvents[id]!.onmessage([...new TextEncoder().encode(text)]);
+window.resizeFromElsewhere = (id, cols, rows) => terminalEvents[id]!.onmessage({ kind: "size", cols, rows });
 window.reportStatus = (id, app, state = "idle") =>
   terminalEvents[id]!.onmessage({ kind: "status", status: app && { state, kind: null, app } });
 // As notes.rs, without its checks (notes_tests.rs): a change is heard by every window.

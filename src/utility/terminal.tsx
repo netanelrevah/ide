@@ -16,6 +16,7 @@ import {
   type TerminalDisplay,
   type TerminalMessage,
   write_terminal,
+  write_terminal_reply,
 } from "../ipc/runner";
 import { isMac } from "../keymap";
 import { readClipboard, showMenu } from "../menu";
@@ -163,12 +164,15 @@ export function openXterm(host: HTMLElement) {
     return buffer.baseY + buffer.cursorY;
   };
   // Output sits at the bottom, the blank rows over it, until it fills the view; only drawn there, the shell's rows
-  // stay as they are (a full-screen program's buffer isn't moved).
+  // stay as they are (a full-screen program's buffer isn't moved). Drawn at another window's more rows, the first ones
+  // are cut, not the prompt.
+  let fittingRows = term.rows;
   term.onRender(() => {
     const buffer = term.buffer.active,
       screen = host.querySelector<HTMLElement>(".xterm-screen")!;
     const blank = buffer.type === "normal" && buffer.baseY === 0 ? term.rows - 1 - lastWrittenRow() : 0;
-    screen.style.transform = blank > 0 ? `translateY(${(blank * screen.clientHeight) / term.rows}px)` : "";
+    const moved = Math.max(0, blank) + Math.min(0, fittingRows - term.rows);
+    screen.style.transform = moved ? `translateY(${(moved * screen.clientHeight) / term.rows}px)` : "";
   });
   // The rows under the output are blank space, not text: a selection stops at the last written row.
   term.onSelectionChange(() => {
@@ -186,7 +190,8 @@ export function openXterm(host: HTMLElement) {
   // A hidden one (a restored shell's tab) proposes NaN rows, which xterm throws on.
   const fit = () => {
     Object.assign(term.options, readHostFont(host));
-    term.resize(80, fitAddon.proposeDimensions()?.rows || term.rows);
+    fittingRows = fitAddon.proposeDimensions()?.rows || fittingRows;
+    term.resize(80, fittingRows);
   };
   fit();
   // herdr-core answers a program's cell size query (CSI 16 t) in the whole device pixels display() sends; xterm's
@@ -383,9 +388,16 @@ export function Terminal({
       term.onTitleChange(onTitle);
     }
     let state: ProgramStatus["state"] | undefined;
+    let followingSize = false;
     const print = (message: TerminalMessage) => {
       if (!("kind" in message)) {
         return term.write(new Uint8Array(message));
+      }
+      if (message.kind === "size") {
+        followingSize = true;
+        term.resize(message.cols, message.rows);
+        followingSize = false;
+        return;
       }
       setStopped(message.kind === "unreachable");
       if (message.kind === "unreachable") {
@@ -436,8 +448,24 @@ export function Terminal({
       (error) => term.write(String(error)),
     );
     // xterm answers ConPTY's startup cursor query before the id is back, so input waits on it.
-    term.onData((data) => opened.then((id) => write_terminal(id, data)));
-    term.onResize(({ cols, rows }) => opened.then((id) => resize_terminal(id, cols, rows)));
+    // What the user typed or clicked is announced right before its data; the rest xterm answered by itself, and mustn't
+    // take the shell's size from the window in use. `_core` is xterm's own, not its API.
+    let fromUser = false;
+    const { coreService } = (
+      term as unknown as { _core: { coreService: { onUserInput: (listener: () => void) => void } } }
+    )._core;
+    coreService.onUserInput(() => {
+      fromUser = true;
+    });
+    term.onData((data) => {
+      const write = fromUser ? write_terminal : write_terminal_reply;
+      fromUser = false;
+      opened.then((id) => write(id, data));
+    });
+    // Another window's size is only drawn at: sent back, it would make this window the one in use.
+    term.onResize(({ cols, rows }) => !followingSize && opened.then((id) => resize_terminal(id, cols, rows)));
+    // The window in use has its own size again.
+    term.textarea?.addEventListener("focus", fit);
     // A full-screen program redraws on every resize: the size goes once a drag (of the window, or a pane) ends.
     let settling: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {

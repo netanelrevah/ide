@@ -18,13 +18,15 @@ export type ProgramStatus = {
   kind: "permission" | "question" | "auth" | null;
   app: string | null;
 };
-/** Raw output, the program's status when it changes (null: cleared), `unreachable` once reconnecting gave up, or the
-    exit event (last). Output is an ArrayBuffer, or a number array once Tauri fell back from its custom protocol to
-    postMessage for the page. */
+/** Raw output, the program's status when it changes (null: cleared), the shell's size when it changes (that of the
+    window used last, of any IDE or `hc attach`), `unreachable` once reconnecting gave up, or the exit event (last).
+    Output is an ArrayBuffer, or a number array once Tauri fell back from its custom protocol to postMessage for the
+    page. */
 export type TerminalMessage =
   | ArrayBuffer
   | number[]
   | { kind: "status"; status: ProgramStatus | null }
+  | { kind: "size"; cols: number; rows: number }
   | { kind: "unreachable" }
   | Extract<Event, { kind: "exit" }>;
 /** Runs the user's shell in herdr-core, in `checkout`: project `cwd`'s folder or one of its worktrees, starting in
@@ -61,6 +63,8 @@ export const programs_on_path = (names: string[]) => invoke<string[]>("programs_
 /** The shell `open_terminal` runs: a path or program name, e.g. `pwsh.exe`, `/bin/zsh`. */
 export const default_shell = () => invoke<string>("default_shell");
 export const write_terminal = (id: string, data: string) => invoke<void>("write_terminal", { id, data });
+/** What xterm answers a program by itself: unlike keys and resizes, it doesn't give the shell this window's size. */
+export const write_terminal_reply = (id: string, data: string) => invoke<void>("write_terminal_reply", { id, data });
 export const resize_terminal = (id: string, cols: number, rows: number) =>
   invoke<void>("resize_terminal", { id, cols, rows });
 /** Mirrors herdr-core's `Display`: colours as `#rrggbb`, the cell as [width, height] pixels. */

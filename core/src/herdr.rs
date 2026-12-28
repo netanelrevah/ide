@@ -16,6 +16,7 @@ pub const CREDIT: u8 = 1;
 pub const CLOSE: u8 = 2;
 pub const RESIZE: u8 = 3;
 pub const FACTS: u8 = 5;
+pub const AUTOMATIC_INPUT: u8 = 6;
 
 /// Gets a stream's frames as (kind, payload): DATA output, RESIZE, then CLOSE with hc's JSON reason (empty when the
 /// connection itself ended).
@@ -35,6 +36,8 @@ pub struct Herdr {
     frames: mpsc::UnboundedSender<Vec<u8>>,
     requested: AtomicU64,
     routes: Routes,
+    /// The core knows AUTOMATIC_INPUT; an older one drops it.
+    pub takes_automatic_input: bool,
     _connect: tokio::process::Child,
 }
 
@@ -115,7 +118,8 @@ impl Herdr {
         input.write_all(format!("{hello}\n").as_bytes()).await?;
         let mut answer = String::new();
         output.read_line(&mut answer).await?;
-        answer_of(serde_json::from_str(&answer)?)?;
+        let hello = answer_of(serde_json::from_str(&answer)?)?;
+        let features = hello["features"].as_array();
         let (frames, mut sent) = mpsc::unbounded_channel::<Vec<u8>>();
         tokio::spawn(async move {
             while let Some(frame) = sent.recv().await {
@@ -130,6 +134,7 @@ impl Herdr {
             frames,
             requested: AtomicU64::new(0),
             routes,
+            takes_automatic_input: features.is_some_and(|features| features.contains(&json!("automatic_input"))),
             _connect: connect,
         })
     }

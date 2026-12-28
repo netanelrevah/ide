@@ -672,6 +672,37 @@ test("a window resize mid-drag doesn't reach the shell: its size goes once, 200 
   expect(last.rows as number).toBeLessThan(before.rows as number);
 });
 
+test("a shell another window is using draws at that window's size, its last rows shown, until it's focused here", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  const terminal = page.locator(".panes:not([inert]) .layer:not([hidden]) .terminal:not(.xterm)");
+  const rows = terminal.locator(".xterm-rows > div");
+  await expect(terminal.locator(".xterm-rows")).toContainText("shell t7");
+  await page.locator(".xterm-helper-textarea").first().blur();
+  const [own, box] = [await rows.count(), (await terminal.boundingBox())!];
+  const before = await calls(page, "resize_terminal");
+  await page.evaluate(() => {
+    window.resizeFromElsewhere("t7", 200, 90);
+    window.printTerminal("t7", `${"line\r\n".repeat(100)}\x1b[6nprompt`);
+  });
+  await expect(rows).toHaveCount(90);
+  await expect(rows.last()).toHaveText("prompt");
+  await expect
+    .poll(async () => {
+      const last = (await rows.last().boundingBox())!;
+      return last.y + last.height <= box.y + box.height && last.y > box.y + box.height / 2;
+    })
+    .toBe(true);
+  expect(await terminal.boundingBox()).toEqual(box);
+  await expect.poll(() => calls(page, "write_terminal_reply")).toEqual([{ id: "t7", data: "\x1b[90;1R" }]);
+  expect(await calls(page, "write_terminal")).toEqual([]);
+  expect(await calls(page, "resize_terminal")).toEqual(before);
+  await page.locator(".xterm-helper-textarea").first().focus();
+  await expect(rows).toHaveCount(own);
+  await expect.poll(() => calls(page, "resize_terminal")).toEqual([...before, { id: "t7", cols: 80, rows: own }]);
+});
+
 test("a shell opened behind another draws its letters a cell apart once shown", async ({ page }) => {
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] } });
   const utility = page.locator(".panes:not([inert])");

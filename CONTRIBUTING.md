@@ -262,7 +262,9 @@ drops, comes back, and every shown tab reattaches; after 5 minutes of failed tri
 Reconnect (`reconnect_terminals`), which tries for 5 minutes again. Shells start with `keep: true`, so a shell lost
 with its holder (or a machine restart) gets a fresh one in its last folder and the tab reattaches on `restarted`. Only
 an exit, a shell tab's × or the tray's Kill end a tab. Stopping the core is hc's business (`hc server stop`), as it ends
-the herdr app's terminals too. Rust tests run their own core (`HC_SESSION=ide-test-…`), never the user's.
+the herdr app's terminals too. A shell several IDEs (or `hc attach`) show has the size of the one used last: typed in,
+focused or resized. The others draw at that size, cut or with room left, until they're focused. Rust tests run
+their own core (`HC_SESSION=ide-test-…`), never the user's.
 
 ## Adding / bumping dependencies
 
