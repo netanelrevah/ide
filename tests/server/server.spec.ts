@@ -64,7 +64,7 @@ test("git starts a repository, and lists its new file", async ({ page }) => {
   writeFileSync(join(await openProject(page), "notes.txt"), "a line\n");
   await page.getByRole("button", { name: "Initialize one…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Yes" }).click();
-  await expect(page.getByRole("region", { name: "Utility pane" })).toContainText("notes.txt");
+  await expect(page.getByRole("region", { name: "Terminal pane" })).toContainText("notes.txt");
 });
 
 test("a file written beside the IDE shows in git's list, no reload", async ({ page }) => {
@@ -72,7 +72,7 @@ test("a file written beside the IDE shows in git's list, no reload", async ({ pa
     execFileSync("git", ["init"], { cwd: folder });
     writeFileSync(join(folder, "early.txt"), "a line\n");
   });
-  const pane = page.getByRole("region", { name: "Utility pane" });
+  const pane = page.getByRole("region", { name: "Terminal pane" });
   await expect(pane).toContainText("early.txt");
   // Written again until it shows: nothing says when the watch has started.
   await expect(async () => {

@@ -4,8 +4,9 @@
    box's keys while they're open. */
 import { useEffect, useRef, useState } from "preact/hooks";
 
-/** Where a binding applies: the focused pane, the utility pane's shells and Context or the editing pane (the rest). */
-type Where = "anywhere" | "editing" | "utility";
+/** Where a binding applies: the focused pane, the terminal pane (the shells, the sidebar) or the editing pane (the
+    rest). */
+type Where = "anywhere" | "editing" | "terminal";
 /** `keys`: modifiers (Ctrl, Alt, Shift, Meta, in that order) + the key's position (`KeyboardEvent.code`, so any
     keyboard layout works): "Alt+ArrowLeft", "Ctrl+KeyO"; a modifier pressed twice (300 ms apart at most, nothing
     between, as IntelliJ's Search Everywhere) as "Shift Shift". Ctrl is ⌘ on a Mac (`commandKey`); `mac`: its own keys
@@ -34,7 +35,7 @@ export class Keymap {
   }
 
   static bindingsOfFocusedPane() {
-    const where = document.activeElement?.closest(".utility") ? "utility" : "editing";
+    const where = document.activeElement?.closest(".terminal-pane") ? "terminal" : "editing";
     return Keymap.bindings.filter((binding) => binding.where === "anywhere" || binding.where === where);
   }
 

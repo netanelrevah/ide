@@ -53,6 +53,13 @@ impl Pages for NativeWindows {
         Ok(window.label().to_owned())
     }
 
+    fn open_file_window(&self, label: &str, title: &str) -> Result<(), BoxError> {
+        let window = window_builder(&self.0, label, title).inner_size(900.0, 700.0).build()?;
+        #[cfg(windows)]
+        keep_lone_alt_out_of_system_menu(&window)?;
+        Ok(show(&window)?)
+    }
+
     fn show(&self, label: &str) -> Result<(), BoxError> {
         if let Some(window) = self.0.get_webview_window(label) {
             show(&window)?
@@ -208,8 +215,14 @@ pub fn on_launch(app: &AppHandle, args: &[String], cwd: &Path) {
     };
     if launch.is_self_update() {
         let app = app.clone();
+        let program = cwd.join(&args[0]);
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = updater::update_now(&app, launch.update_lane()).await {
+            let updated = if cfg!(target_os = "linux") {
+                updater::restart_updated(&app, &program).await
+            } else {
+                updater::update_now(&app, launch.update_lane()).await
+            };
+            if let Err(e) = updated {
                 eprintln!("self update: {e}");
                 let _ = open_panel(&app);
             }
@@ -503,13 +516,10 @@ fn stay_on_page(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'stati
     }
 }
 
-/// A new project window titled `path`, built hidden at the project's last place, for the caller to show.
-fn build_window(app: &AppHandle, path: &str) -> tauri::Result<WebviewWindow> {
-    static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(0);
-    let label = format!("project-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed));
-    let builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
-        .title(path)
-        .inner_size(1200.0, 800.0)
+/// What a project window and a file window share.
+fn window_builder<'a>(app: &'a AppHandle, label: &str, title: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    WebviewWindowBuilder::new(app, label, WebviewUrl::default())
+        .title(title)
         .visible(false) // shown once placed
         .accept_first_mouse(true) // macOS: else the click that focuses the window is dropped, not sent to the page
         .focused(false) // WebView2 would take focus on creation, over what the user works in on a session restore
@@ -518,7 +528,14 @@ fn build_window(app: &AppHandle, path: &str) -> tauri::Result<WebviewWindow> {
         .on_new_window(|url, _| {
             let _ = open_url(url.as_str());
             tauri::webview::NewWindowResponse::Deny
-        });
+        })
+}
+
+/// A new project window titled `path`, built hidden at the project's last place, for the caller to show.
+fn build_window(app: &AppHandle, path: &str) -> tauri::Result<WebviewWindow> {
+    static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(0);
+    let label = format!("project-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed));
+    let builder = window_builder(app, &label, path).inner_size(1200.0, 800.0);
     // The top bar draws the window's buttons; a Mac's traffic lights stay, over it.
     #[cfg(target_os = "macos")]
     let builder = builder

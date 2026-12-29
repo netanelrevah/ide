@@ -51,8 +51,8 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 
 - One stylesheet per component, named after its `.tsx` (`context.tsx` → `context.css`), linked in `index.html` and
   `design.html` after `project.css` so it can override the shared rules. A component's rules nest under its root.
-- Panes: the **editing pane** (left) and the **utility pane** (terminal or other things), classes `.editing` /
-  `.utility`.
+- Panes: the **editing pane** (120 columns: files and diffs) and the **terminal pane** (80 columns: shells and git
+  outputs, picked in its sidebar), classes `.editing` / `.terminal-pane`.
 - The custom properties live in `src/tokens.css`.
 - Pane widths in `ch` of the pane's own code font (`calc(120ch + …)`), never px.
 - Icons: a shell's is one colour, a Devicon "plain" SVG (Simple Icons where Devicon has none) as an `.icon.mask` over
@@ -66,7 +66,7 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
   main.tsx            Entry: renders <App /> once web-tauri.ts is connected
   web-tauri.ts        Tauri's IPC over the socket, in a browser tab (`ide server run`) only; it answers the window's
                       commands and the pickers (a typed path) itself, and its `tab` hides what a tab can't do
-  app.tsx             App shell: tray panel, or project window (top bar, editing pane, utility pane)
+  app.tsx             App shell: tray panel, or project window (top bar, editing pane, terminal pane)
   index.html          The app's page; design.html: dev-only design system page (design/design.tsx)
   tokens.css          Design tokens (colours, fonts, shapes) + local fonts; linked first
   ask.tsx             ask(): a Yes / No question in a modal <dialog>, styled like the IDE
@@ -79,7 +79,7 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       settings.tsx: its Settings page (update lane and folder, Claude Code registration);
                       language-server-settings.tsx: its per-project language servers (on / off, command, environment, JSON)
   window/             Project window: topbar.tsx (project tabs, "+", own buttons, drag strip), project.css (layout, panes)
-  context/            Context's utility tabs (context.tsx): git-section.tsx, compared-files.tsx ("Compare with"),
+  context/            Context's sidebar tabs (context.tsx): git-section.tsx, compared-files.tsx ("Compare with"),
                       branches-section.tsx, pull-requests-section.tsx (through `gh`), change-list.tsx (files that open
                       their diff, editor/diff-view.tsx) and section.tsx (the rows it shares with the search tree); watches its project (ipc/watcher.ts);
                       caret-history.tsx (the held-Alt box)
@@ -91,8 +91,8 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       diagram.tsx: a mermaid file's Preview (mermaid loaded on first use). An agent's (MCP) highlights
                       (lines, a diagram's elements, a tooltip above) stay until a click or a key there, or their timeout,
                       then blink and go; its tour steps through them under a bar (editing-pane.tsx)
-  utility/            Utility pane: one tab bar over Context's tabs, the shells and git outputs (utility.tsx;
-                      with the sidebar, the shown shell's header leads it; its cards: the shell's commands, newest
+  terminal/           Terminal pane: the sidebar beside a shell or the git outputs (terminal-pane.tsx;
+                      its cards: the shell's commands, newest
                       last, pasted back on click, or its tasks while Claude runs there; snippets, copied on click;
                       bookmarks, files or URLs); terminal.tsx: xterm.js; program-status.tsx: Claude's dot and sounds
   sounds/             Claude finished, Claude needs input (NotificationSounds.com, CC BY 4.0: keep the credit)
@@ -113,11 +113,12 @@ Cargo.toml            The workspace: core, cli, desktop; Cargo.lock, deny.toml, 
 core/                 ide-core: the IDE's Rust without Tauri (a library); build.rs embeds dist/ for the webapp server
   src/app.rs          App: the states every command reads, over `Pages` (native windows or browser tabs)
   src/cli.rs          The `ide` command tree (clap): `desktop`, `server`, `self`, `config`, `ide <path>`
-  src/file_to_open.rs `ide desktop open-file`: the open project holding the file (else its git root's), kept until its
-                      page takes it (`take_file_to_open`)
+  src/file_to_open.rs `ide desktop open-file`: a file window per file (label `file-<n>`, page `src/editor/file-window.tsx`),
+                      whose commands may work in the file's git root, else its folder
   src/windows_path.rs `bin\` on the user's PATH, for the Windows installer and uninstaller
   src/linux_install.rs  The Linux install's launcher entry and `ide self uninstall`
-  src/linux_update.rs  `ide self update` on Linux: the lane's tarball, verified as the updater does, swapped in
+  src/self_update.rs  `ide self update`: the lane's newer version, the question, then the desktop app or linux_update.rs
+  src/linux_update.rs  Its install on Linux: the lane's tarball, verified as the updater does, swapped in
   src/windows.rs      Which projects each window shows, recent projects, `open` (`ide <path>`)
   src/webapp_server.rs  `ide server run`: the page and `Commands` over a socket to browser tabs
   src/ipc/            Webview commands, one file per module; mod.rs registers them in `Commands`
@@ -199,7 +200,9 @@ The installed IDE updates itself from GitHub releases (`desktop/src/updater.rs`)
 Settings page. `.github/workflows/release.yml` publishes them:
 
 - **canary**: every master push, `<package.json version>-canary.<unix time>`; only the newest is kept.
-- **beta**: a `v0.2.0-beta.N` tag. **stable**: a `v0.2.0` tag.
+  `gh workflow run release.yml` publishes one with a macOS build too; the next master push replaces it, or cancels it
+  while it still builds.
+- **beta**: a `v0.2.0-beta.N` tag. **stable**: a `v0.2.0` tag, always with a macOS build.
 
 `package.json`'s version (tauri.conf.json reads it) is the *next* one: after a stable tag,
 `npm version minor --no-git-tag-version` on master. Semver orders `0.2.0-beta.1 < 0.2.0-canary.57 < 0.2.0`, so each lane
@@ -209,7 +212,8 @@ The IDE checks at startup and every 6 hours, downloads silently, and the panel o
 the setup runs `/S /UPDATE /R`: a per-user install into `%LOCALAPPDATA%\ide`, no admin. It replaces only the install's two
 exes (a dev IDE, herdr-core and a running `ide server run` live on) and starts it with `--restore-session`, which brings back the same windows, tabs and
 stacking; the shells survive in herdr-core. The first install runs a setup by hand. `ide self update [--lane <lane>]`
-has the app check now and install at once, without the panel's "Restart to update"; up to date, it shows the panel.
+(`core/src/self_update.rs`) looks in the terminal and asks `[y/N]` (`--yes` doesn't, `--check` only looks), then has the
+app download and install at once, without the panel's "Restart to update": it starts the app with the hidden `--approved`.
 
 The updater checks every download against `plugins.updater.pubkey` (tauri.conf.json). CI signs with the repo secrets
 `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD`, and a local `npm run release` needs them in the environment too. The repo's
@@ -243,7 +247,9 @@ and asks about the app data.
 `release.yml`'s `linux` job packs it on Ubuntu 22.04 (x86_64 and aarch64) and signs it with the updater's key; `lanes`
 uploads both and adds them to latest.json as `linux-<arch>`, by the URL `install.sh` finds them with. `site.yml` publishes
 `install.sh`. Tauri updates only an AppImage on Linux, so the app doesn't update itself there: `ide self update` does
-(needs `curl` and `tar`), refusing a tarball whose signature isn't ours or names another version.
+(needs `curl` and `tar`), refusing a tarball whose signature isn't ours or names another version. It then starts the new
+app with `--approved`: single-instance hands that to a running app, which closes and lets the new one take its place;
+where none runs it exits. Without a display (a server, a container) it isn't started.
 
 ## Config
 
@@ -319,4 +325,4 @@ commits; Dependabot (`.github/dependabot.yml`) bumps them and the packages, 14 d
 ## Releasing
 
 Bump `version` in `package.json`, push, then tag `v<version>` and push the tag: `release.yml` publishes the
-Windows installer, the macOS app/dmg (not notarized) and the Linux tarballs as a GitHub Release.
+Windows installer, the macOS app/dmg (not notarized; not for a beta) and the Linux tarballs as a GitHub Release.

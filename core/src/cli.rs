@@ -1,6 +1,7 @@
 // The `ide` command line, `ide <group> <command>` as uv's. A launch parses it before Tauri starts; the running desktop
 // app parses a second launch's arguments with it too (tray::on_launch), which that launch parsed first, so they parse.
 use crate::file_to_open::{Place, split_place};
+use crate::self_update::{self, UpdateOptions};
 use crate::update_lane::Lane;
 use crate::webapp_server;
 use clap::{Parser, Subcommand};
@@ -43,7 +44,7 @@ enum Desktop {
     Run,
     /// Opens a project folder in a window.
     OpenProject { path: PathBuf },
-    /// Opens a file, `<path>[:line[:column]]`.
+    /// Opens a file in a small window of its own, `<path>[:line[:column]]`.
     OpenFile {
         path: String,
         /// Returns once the file is closed.
@@ -72,12 +73,8 @@ enum Server {
 
 #[derive(Subcommand, Debug)]
 enum Itself {
-    /// Updates the IDE from its lane.
-    Update {
-        /// The lane to update from, and to keep; the saved one by default.
-        #[arg(long, value_enum)]
-        lane: Option<Lane>,
-    },
+    /// Updates the IDE from its lane, asking first.
+    Update(UpdateOptions),
     /// Prints the IDE's version.
     Version,
     /// Removes the IDE (the Linux install; Windows and macOS uninstall their own way).
@@ -103,13 +100,14 @@ enum Config {
 }
 
 impl Cli {
-    /// `run_desktop`: the desktop app's launch, in its own process or (the `ide` command) by starting it.
-    pub fn run(self, run_desktop: impl FnOnce()) {
+    /// `run_desktop`: the desktop app's launch, in its own process or (the `ide` command) by starting it with this
+    /// launch's arguments and those given.
+    pub fn run(self, run_desktop: impl FnOnce(&[&str])) {
         match self.command {
-            None | Some(Command::Desktop(Desktop::Run | Desktop::OpenProject { .. })) => run_desktop(),
+            None | Some(Command::Desktop(Desktop::Run | Desktop::OpenProject { .. })) => run_desktop(&[]),
             Some(Command::Desktop(Desktop::OpenFile { path, wait: false })) => {
                 exit_on_error("desktop open-file", check_is_file(split_place(&path).0));
-                run_desktop()
+                run_desktop(&[])
             }
             Some(Command::Server(Server::Run { listen, port, data })) => {
                 exit_on_error("server run", webapp_server::run(listen, port, data))
@@ -123,9 +121,8 @@ impl Cli {
             Some(Command::Itself(Itself::Uninstall)) => {
                 exit_on_error("self uninstall", crate::linux_install::uninstall())
             }
-            #[cfg(target_os = "linux")]
-            Some(Command::Itself(Itself::Update { lane })) => {
-                exit_on_error("self update", crate::linux_update::update(lane))
+            Some(Command::Itself(Itself::Update(options))) => {
+                exit_on_error("self update", self_update::update(&options, run_desktop))
             }
             #[cfg(windows)]
             Some(Command::Itself(Itself::AddToPath)) => {
@@ -134,11 +131,6 @@ impl Cli {
             #[cfg(windows)]
             Some(Command::Itself(Itself::RemoveFromPath)) => {
                 exit_on_error("self remove-from-path", crate::windows_path::remove_command_folder())
-            }
-            #[cfg(not(target_os = "linux"))]
-            Some(Command::Itself(Itself::Update { .. })) => {
-                println!("The desktop app checks its lane, and restarts if there's a newer IDE");
-                run_desktop()
             }
             Some(_) => not_implemented_yet(),
         }
@@ -160,12 +152,12 @@ impl Cli {
     }
 
     pub fn is_self_update(&self) -> bool {
-        matches!(self.command, Some(Command::Itself(Itself::Update { .. })))
+        matches!(self.command, Some(Command::Itself(Itself::Update(_))))
     }
 
     pub fn update_lane(&self) -> Option<Lane> {
-        match self.command {
-            Some(Command::Itself(Itself::Update { lane })) => lane,
+        match &self.command {
+            Some(Command::Itself(Itself::Update(options))) => options.lane,
             _ => None,
         }
     }

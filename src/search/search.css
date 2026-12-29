@@ -212,7 +212,7 @@
    stays the preview. The terminal's `.views` is the anchor (project.css names it). Back in the editor's card while the
    terminal has the keys. */
 @media (min-width: 990px), (max-device-width: 1920px) and (min-width: 918px) {
-  [data-view="stacked"] .panes:has(.views):not(:has(.views:focus-within)) .over-utility {
+  [data-view="stacked"] .panes:has(.views):not(:has(.views:focus-within)) .over-terminal {
     position: fixed;
     position-anchor: --views;
     inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
@@ -221,7 +221,7 @@
     flex-direction: column;
     border: 1px solid var(--border-control);
     border-radius: var(--radius-8);
-    background: var(--bg-utility);
+    background: var(--bg-terminal-pane);
     overflow: hidden;
     .search-tree {
       flex: 1;

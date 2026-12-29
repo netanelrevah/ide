@@ -8,7 +8,7 @@ import { isMac, platformKeys } from "../keymap";
 import { type MenuItems, pathItems, showMenu } from "../menu";
 import { Panel, renderBadge, renderIcon, renderLogo, techOf } from "../panel/panel";
 import { TechIcon, techOfFile } from "../shell-icon";
-import { StatusDot } from "../utility/program-status";
+import { StatusDot } from "../terminal/program-status";
 import { inBrowserTab } from "../web-tauri";
 
 /** Each project's most urgent program status (cwd → status). */
@@ -75,7 +75,7 @@ function describeDetection(project: Tab["project"], detectError?: string) {
 }
 
 /* × or a middle click closes the tab (mousedown stopped, or WebView2 starts autoscroll); right-click opens its menu.
-   The current tab carries a chip per manifest (design §Config chips) that opens it in the utility pane. */
+   The current tab carries a chip per manifest (design §Config chips) that opens it in the editor, or closes it. */
 function ProjectTab({
   cwd,
   project,
@@ -86,17 +86,15 @@ function ProjectTab({
   onClick,
   onClose,
   onMove,
-  onQuickLook,
-  onOpenInEditor,
+  onToggleFile,
 }: Tab & {
   status?: ProgramStatus | null;
   current: boolean;
-  showing: string[];
+  showing: string;
   onClick: () => void;
   onClose: () => void;
   onMove: MoveProject;
-  onQuickLook: (path: string) => void;
-  onOpenInEditor: (path: string) => void;
+  onToggleFile: (path: string) => void;
 }) {
   const tech = techOf(project);
   return (
@@ -124,15 +122,13 @@ function ProjectTab({
             <button
               key={path}
               class="config-chip"
-              aria-label={`Quick look at ${file}`}
-              title={`${file} (double-click to edit)`}
-              aria-pressed={showing.includes(path)}
-              onClick={() => onQuickLook(path)}
-              onDblClick={() => onOpenInEditor(path)}
+              aria-label={file}
+              title={file}
+              aria-pressed={showing === path}
+              onClick={() => onToggleFile(path)}
               onContextMenu={(event) =>
                 showMenu(event, `${file} actions`, [
-                  { label: "Quick look", action: () => onQuickLook(path) },
-                  { label: "Open in the editor", action: () => onOpenInEditor(path) },
+                  { label: showing === path ? "Close" : "Open", action: () => onToggleFile(path) },
                   "-",
                   ...pathItems(path),
                 ])
@@ -186,10 +182,9 @@ type TopBarProps = {
   onSelect: (cwd: string) => void;
   onClose: (cwd: string) => void;
   onMove: MoveProject;
-  onQuickLook: (path: string) => void;
-  onOpenInEditor: (path: string) => void;
-  /** The current project's files on screen (editor, quick look on top), slashed: their chips are highlighted. */
-  showing: string[];
+  onToggleFile: (path: string) => void;
+  /** The current project's file on screen, slashed: its chip is highlighted. */
+  showing: string;
 };
 
 /* The projects' tabs, `crowded` when they don't all fit: only the current one shows, a hamburger before it lists them
@@ -221,8 +216,7 @@ export function TopBar({
   onSelect,
   onClose,
   onMove,
-  onQuickLook,
-  onOpenInEditor,
+  onToggleFile,
   showing,
 }: TopBarProps) {
   const picker = useRef<HTMLDivElement>(null);
@@ -255,8 +249,7 @@ export function TopBar({
             onClick={() => onSelect(tab.cwd)}
             onClose={() => onClose(tab.cwd)}
             onMove={onMove}
-            onQuickLook={onQuickLook}
-            onOpenInEditor={onOpenInEditor}
+            onToggleFile={onToggleFile}
             showing={showing}
           />
         ))}

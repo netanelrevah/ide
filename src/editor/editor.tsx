@@ -44,11 +44,12 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import { highlightTree, type Tag, tagHighlighter, tags } from "@lezer/highlight";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { changeBarLines, coalesce } from "../git/git";
 import { git } from "../git/git-output";
-import { read_file, write_file } from "../ipc/files";
+import { read_file } from "../ipc/files";
 import {
   call_git_diff_base,
   call_git_diff_head,
@@ -713,6 +714,15 @@ export const saveAllEditors = () => {
   return Promise.allSettled(savesInFlight);
 };
 
+/* Alt+F4 and the window's close button: the editor's blur may not come before the webview goes. Tauri destroys the
+   window once this is done. */
+export function useSaveOnWindowClose() {
+  useEffect(() => {
+    const unlisten = getCurrentWindow().onCloseRequested(async () => void (await saveAllEditors()));
+    return () => void unlisten.then((stopListening) => stopListening());
+  }, []);
+}
+
 /** Where the caret is: `line` and `column` from 1, `text` its line trimmed, `time` when it got there. */
 export type Caret = { path: string; offset: number; line: number; column: number; text: string; time: number };
 
@@ -731,7 +741,6 @@ type EditorProps = {
   doc: string;
   path: string;
   restore?: EditorSnapshot;
-  live?: boolean;
   minimap?: boolean;
   /** `expected`: the text the file should still hold, null to save over whatever it holds. */
   onSave?: (text: string, expected: string | null) => Promise<void>;
@@ -760,20 +769,18 @@ const changedSpan = (now: Text, next: Text) => {
 
 /* CodeMirror on `doc` (project `cwd`'s file `path`), or on `restore` when given; a new doc is a new editor. Change
    bars come from git when the file opens, after each save and when git's view changes (`onGitChanged`, the file's
-   own changes among them); only while the editor holds what's on disk, as git's line numbers are the file's. Quick look's isn't `live`: a moving
-   project takes its main editor only. Saves like IntelliJ: when the editor loses focus (the window's too), when it
-   goes (another file, the project closing), and on Ctrl+S; only text that differs from the last saved, and a failed
-   save is tried again next time. Never over a change made on disk since (see `save`). The file's line ending is kept
-   on save. The language comes from the file name (@codemirror/language-data), loaded lazily: plain text until
-   it arrives. Each file's caret and scroll are kept in localStorage, so it opens where it was left, even after it
-   closed. The caret goes to `onCaret` when the editor opens
+   own changes among them); only while the editor holds what's on disk, as git's line numbers are the file's. Saves
+   like IntelliJ: when the editor loses focus (the window's too), when it goes (another file, the project closing), and
+   on Ctrl+S; only text that differs from the last saved, and a failed save is tried again next time. Never over a
+   change made on disk since (see `save`). The file's line ending is kept on save. The language comes from the file name
+   (@codemirror/language-data), loaded lazily: plain text until it arrives. Each file's caret and scroll are kept in
+   localStorage, so it opens where it was left, even after it closed. The caret goes to `onCaret` when the editor opens
    and on each move; `goTo` (a new object each time) moves it there, centred, instead of where the file was left. */
 export function Editor({
   cwd,
   doc,
   path,
   restore,
-  live = true,
   minimap = false,
   onSave,
   goTo,
@@ -1202,14 +1209,12 @@ export function Editor({
       }),
       onFileChanged(cwd, relative, reload),
     ];
-    if (live) {
-      liveEditors.set(path, () => ({
-        path,
-        state: view.state.toJSON(snapshotFields),
-        saved: savedText(),
-        scrollTop: view.scrollDOM.scrollTop,
-      }));
-    }
+    liveEditors.set(path, () => ({
+      path,
+      state: view.state.toJSON(snapshotFields),
+      saved: savedText(),
+      scrollTop: view.scrollDOM.scrollTop,
+    }));
     if (!describeLanguage(path)?.support) {
       loadLanguage(path)?.then((support) => destroyed || view.dispatch({ effects: language.reconfigure(support) }));
     }
@@ -1221,9 +1226,7 @@ export function Editor({
       closeOriginal();
       save(view);
       editorSavers.delete(saveEditor);
-      if (live) {
-        liveEditors.delete(path);
-      }
+      liveEditors.delete(path);
       onView?.();
       view.destroy();
     };
@@ -1326,26 +1329,5 @@ export function StatusLine({
         <span key={part}>{part}</span>
       ))}
     </footer>
-  );
-}
-
-export function QuickLook({ cwd, path }: { cwd: string; path: string }) {
-  const [text, setText] = useState<string>();
-  const [error, setError] = useState("");
-  useEffect(() => {
-    read_file(cwd, path).then(setText, (failure) => setError(String(failure)));
-  }, [path]);
-  return text === undefined ? (
-    <p class="hint">{error}</p>
-  ) : (
-    <Editor
-      key={path}
-      cwd={cwd}
-      doc={text}
-      path={path}
-      live={false}
-      onSave={(edited, expected) => write_file(cwd, path, edited, expected)}
-      onGone={() => setText(undefined)}
-    />
   );
 }

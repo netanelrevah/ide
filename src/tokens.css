@@ -10,7 +10,7 @@
   --bg-chrome: #16191d;
   /* Behind the panes' cards, a step darker than them. */
   --bg-app: #101215;
-  --bg-utility: #16191d;
+  --bg-terminal-pane: #16191d;
   --bg-panel: #16191d;
   --bg-editor: #16191d;
   --bg-input: #1d1f23;

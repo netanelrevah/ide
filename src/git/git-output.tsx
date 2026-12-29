@@ -1,5 +1,5 @@
-/* Git outputs: a project's git runs, each its command line and live output, shown as a utility pane tab. git() runs
-   and logs one. */
+/* Git outputs: a project's git runs, each its command line and live output, shown in the terminal pane. git() runs and
+   logs one. */
 import { Component } from "preact";
 import { useEffect, useLayoutEffect, useReducer, useRef } from "preact/hooks";
 import type { Call, Event } from "../ipc/runner";
@@ -8,7 +8,7 @@ import { forgetOldRuns, RUN_LINES_KEPT, trimRunOutput } from "./git";
 
 /** `argv`: what Rust runs, known once it started. */
 type Run = { cwd: string; argv: string[]; events: Event[] };
-// The window's runs, all its projects'; each project's tab shows its own.
+// The window's runs, all its projects'; each project's git outputs show its own.
 const runs: Run[] = [];
 const listeners = new Set<() => void>();
 const rerenderAll = () => {
@@ -65,7 +65,7 @@ function useRerenderOnRuns() {
 
 const exitOf = (run: Run) => run.events.find((event) => event.kind === "exit");
 
-/* The tab's label: a red dot while the project's last finished run failed. */
+/* The sidebar row's label: a red dot while the project's last finished run failed. */
 export function GitOutputLabel({ cwd }: { cwd: string }) {
   useRerenderOnRuns();
   const last = runs.findLast((run) => run.cwd === cwd && exitOf(run));

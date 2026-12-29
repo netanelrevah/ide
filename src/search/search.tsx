@@ -676,7 +676,7 @@ export function Search(props: SearchProps) {
       setOptions((all) => ({ ...all, ...Object.fromEntries(mode.options.map((option) => [option, values[option]])) }));
     });
   };
-  // Into the shell shown in the utility pane, without Enter: the user runs it there.
+  // Into the shell shown in the terminal pane, without Enter: the user runs it there.
   const writeToShell = (text?: string) => {
     const shell = input.current!.closest(".panes")?.querySelector<HTMLElement>(".layer[data-shell]:not([hidden])");
     if (!text || !shell?.dataset.shell) {
@@ -804,7 +804,7 @@ export function Search(props: SearchProps) {
         ) : (
           <div key="folder" class="preview" />
         ))}
-      <div class={searching && path ? "search-results over-utility" : "search-results"}>
+      <div class={searching && path ? "search-results over-terminal" : "search-results"}>
         {shown && error && <p class="section-note problem">{error}</p>}
         {shown && (
           <section class="search-tree" ref={rows} aria-label="Results">

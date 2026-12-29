@@ -4,6 +4,7 @@ use crate::tray;
 use ide_core::app::App;
 use ide_core::config::Config;
 use ide_core::update_lane::Lane;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Url};
@@ -109,8 +110,7 @@ pub fn set_pending(app: &AppHandle, update: Option<(Update, Vec<u8>)>) -> tauri:
 }
 
 /// Windows: the installer closes the IDE and starts it again with `--restore-session` (`installerArgs`). macOS: the
-/// bundle is swapped in place; a shell waits for this process to exit, since single-instance would hand an earlier
-/// launch to it, then opens the new one.
+/// bundle is swapped in place, then opened.
 pub async fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let Some((update, bytes)) = app
         .state::<PendingUpdate>()
@@ -126,15 +126,31 @@ pub async fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> 
         tray::reopen_project_windows(app)?;
         return Err(e.into());
     }
-    #[cfg(target_os = "macos")]
-    std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!(
-            "while kill -0 {} 2>/dev/null; do sleep 0.2; done; open -b {} --args --restore-session",
-            std::process::id(),
-            app.config().identifier,
-        ))
-        .spawn()?;
+    if cfg!(target_os = "macos") {
+        start_after_exit(&["open", "-b", &app.config().identifier, "--args"])?;
+    }
     app.exit(0);
+    Ok(())
+}
+
+/// Linux: `ide self update` swapped the installation, and its new desktop app, `program`, takes this one's place.
+pub async fn restart_updated(app: &AppHandle, program: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    tray::close_project_windows(app).await;
+    if let Err(e) = start_after_exit(&[&program.to_string_lossy()]) {
+        tray::reopen_project_windows(app)?;
+        return Err(e.into());
+    }
+    app.exit(0);
+    Ok(())
+}
+
+/// A shell waits for this process to exit, since single-instance would hand an earlier launch to it.
+fn start_after_exit(command: &[&str]) -> std::io::Result<()> {
+    std::process::Command::new("sh")
+        .args(["-c", r#"while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; exec "$@""#])
+        .arg(std::process::id().to_string())
+        .args(command)
+        .arg("--restore-session")
+        .spawn()?;
     Ok(())
 }

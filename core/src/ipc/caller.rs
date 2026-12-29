@@ -62,9 +62,12 @@ pub struct Caller {
 }
 
 impl Caller {
-    /// Fails unless `project` is one of the caller's projects.
+    /// Fails unless `project` is one of the caller's projects, or a file window's folder.
     pub fn check_project(&self, project: &str) -> Result<(), String> {
-        self.app.windows.check_project(&self.label, project)
+        match self.app.window_file(&self.label) {
+            Some(file) if file.folder == project => Ok(()),
+            _ => self.app.windows.check_project(&self.label, project),
+        }
     }
 
     pub fn channel(&self, id: ChannelId) -> Result<Channel, String> {

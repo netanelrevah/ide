@@ -33,14 +33,45 @@ There is no stable release yet, only canary builds, one for every change. Downlo
 [the releases](../../releases):
 
 - **Windows**: `ide_<version>_x64-setup.exe`.
-- **macOS** (Apple silicon): `ide_<version>_aarch64.dmg`. The app isn't notarized, so macOS blocks its first launch.
-  After copying it to Applications, run `xattr -dr com.apple.quarantine /Applications/ide.app`.
+- **macOS** (Apple silicon): from the first stable release, `ide_<version>_aarch64.dmg`; until then,
+  [build it](#build-from-source). The app isn't notarized, so macOS blocks its first launch. After copying it to
+  Applications, run `xattr -dr com.apple.quarantine /Applications/ide.app`.
 - **Linux** (x86_64 and aarch64): `curl -fsSL https://netanelrevah.github.io/ide/install.sh | IDE_LANE=canary sh`. Then
   `ide server run` for a browser, or `ide desktop install-launcher` and `ide desktop run` for the desktop app, which
   needs WebKitGTK.
 
 To keep getting canary builds, pick "Canary updates" in the tray panel's Settings; on Linux run
 `ide self update --lane canary`.
+
+## Command line
+
+Windows' installer puts `ide` on your PATH, Linux's in `~/.local/bin`; on macOS it isn't on PATH yet.
+`ide <group> --help` lists a group's commands and options.
+
+```sh
+ide .                                     # open this folder as a project
+ide desktop open-file notes.md:12         # edit one file in a small window of its own, at line 12
+ide desktop run                           # start the app, or show the running one's panel
+
+ide server run                            # serve browser tabs; open the URL it prints
+ide server run --port 8080                # on a port of your choice (47310 by default)
+
+ide self version
+ide self update                           # look for a newer version, and ask before updating
+ide self update --check                   # only look
+ide self update --yes                     # don't ask, for scripts
+ide self update --lane canary             # switch lanes: stable, beta or canary
+ide self uninstall                        # Linux only
+```
+
+The server listens on this machine only. To use one running elsewhere, forward its port, then open the URL it prints:
+
+```sh
+ssh -L 47310:127.0.0.1:47310 you@server
+```
+
+In a container, run it with `--listen 0.0.0.0` and publish the port. Its URL holds the sign-in token and gives access to
+your shells, so don't share it or put the port on an open network.
 
 ## Build from source
 

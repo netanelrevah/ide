@@ -8,7 +8,7 @@ import { uriOf } from "../../src/editor/file-uri";
 import type { LanguageServerEvent, LanguageServerSettings } from "../../src/ipc/language-servers";
 import type { ExcludeList, Workspace } from "../../src/ipc/modules";
 import type { Note, NoteEdit } from "../../src/ipc/notes";
-import type { FileToOpen, Project } from "../../src/ipc/projects";
+import type { Project, WindowFile } from "../../src/ipc/projects";
 import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
 
 /** `projects`: this window's tabs; `workspaces`, `excludes`: every project's modules, every row's exclude lists; `files`: path → text for read_file, and the folders list_dir sees; `recent`: the "+" list's projects;
@@ -24,8 +24,8 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     started exits with 2 before it answers; `messages`: what it asks to show the user (window/showMessage) once a file
     opens; `languageServerSettings`: "project:language" → what Rust holds for it
     (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset); `notes`: a list's
-    name → its items, in every project; `failedNoteReads`: how many read_notes fail first; `filesToOpen`: project → the file `ide desktop open-file` asked for before the
-    page was there. */
+    name → its items, in every project; `failedNoteReads`: how many read_notes fail first;
+    `windowFile`: when set the page is that file's window, `ide desktop open-file`'s. */
 export type Scenario = {
   languageServer?: {
     stderr?: string[];
@@ -52,7 +52,7 @@ export type Scenario = {
   updateFolder?: string;
   notes?: Record<string, Note[]>;
   failedNoteReads?: number;
-  filesToOpen?: Record<string, FileToOpen>;
+  windowFile?: WindowFile;
 };
 export type Call = { cmd: string; args: Record<string, unknown> };
 declare global {
@@ -73,7 +73,8 @@ declare global {
     reportStatus: (id: string, app: string | null, state?: string) => void;
     /** An agent edits project `project`'s list `list`, as through the MCP server. */
     agentEditsNotes: (project: string, list: string, edit: NoteEdit) => Note[];
-    openFileFromCommandLine: (project: string, file: FileToOpen) => void;
+    /** `ide desktop open-file` names the window's file again, at `place`. */
+    openWindowFileAgain: (place: WindowFile["place"]) => void;
   }
 }
 
@@ -98,13 +99,12 @@ const {
   updateFolder,
   notes = {},
   failedNoteReads = 0,
-  filesToOpen = {},
+  windowFile,
 } = window.scenario;
 let noteReads = 0;
-window.openFileFromCommandLine = (project, file) => {
-  filesToOpen[project] = file;
-  emit("show-project", project);
-  emit("file-to-open");
+window.openWindowFileAgain = (place) => {
+  windowFile!.place = place;
+  emit("window-file-changed");
 };
 window.calls = [];
 window.emit = emit;
@@ -142,8 +142,8 @@ function editNotes(project: string, list: string, edit: NoteEdit) {
   return [...items];
 }
 window.agentEditsNotes = editNotes;
-// As Rust: the file commands take only a project open in this window.
-const open = new Set(projects);
+// As Rust: the file commands take only a project open in this window, or a file window's folder.
+const open = new Set(windowFile ? [windowFile.folder] : projects);
 function checkProject(root: string) {
   if (!open.has(root)) {
     throw `${root}: not a project of this window`;
@@ -187,7 +187,8 @@ function answerLanguageServer(events: Channel<LanguageServerEvent>, { id, method
     send({ id, result: null });
   }
 }
-mockWindows(listed ? "main" : "project-1");
+const pageLabel = windowFile ? "file-0" : "project-1";
+mockWindows(listed ? "main" : pageLabel);
 mockIPC(
   (cmd, payload) => {
     const args = JSON.parse(JSON.stringify(payload ?? {}));
@@ -269,11 +270,8 @@ mockIPC(
         return;
       case "window_projects":
         return projects;
-      case "take_file_to_open": {
-        const file = filesToOpen[args.path];
-        delete filesToOpen[args.path];
-        return file ?? null;
-      }
+      case "window_file":
+        return windowFile ? { ...windowFile } : null;
       case "project_windows":
         return { "project-1": projects };
       case "terminals":

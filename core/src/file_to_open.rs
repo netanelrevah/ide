@@ -2,6 +2,7 @@ use crate::app::{App, BoxError};
 use crate::git;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Place {
@@ -9,10 +10,13 @@ pub struct Place {
     pub column: u32,
 }
 
-#[derive(Serialize)]
+/// A file window's file. `folder`: the root its page's commands work in, the file's git root, else its own folder.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct FileToOpen {
-    path_in_project: String,
+pub struct WindowFile {
+    pub folder: String,
+    in_repository: bool,
+    path: String,
     place: Option<Place>,
 }
 
@@ -32,58 +36,60 @@ fn split_number(text: &str) -> Option<(&str, u32)> {
 }
 
 impl App {
+    /// A window of the file's editor alone; the file's window, when it has one, comes forward at the new place.
     pub fn open_file(&self, file: &Path, place: Option<Place>) -> Result<(), BoxError> {
-        let open_projects: Vec<String> = self
-            .windows
-            .0
-            .lock()
-            .expect("windows lock")
-            .values()
-            .flatten()
-            .cloned()
-            .collect();
-        let (project, path_in_project) = match find_project_holding(file, open_projects) {
-            Some(found) => found,
-            None => find_project_holding(file, [find_project_folder(file)?])
-                .ok_or_else(|| format!("{}: no such file", file.display()))?,
-        };
-        self.files_to_open
-            .lock()
-            .expect("files to open lock")
-            .insert(project.clone(), FileToOpen { path_in_project, place });
-        let label = self.open(Path::new(&project), None)?;
-        self.notify(Some(&label), "file-to-open", ());
-        Ok(())
+        static NEXT_WINDOW: AtomicUsize = AtomicUsize::new(0);
+        let file = find_window_file(file, place).map_err(|e| format!("{}: {e}", file.display()))?;
+        // The lock isn't held while the window is built: that needs the main thread, where a page's command may wait.
+        let mut files = self.window_files.lock().expect("window files lock");
+        let open = files.iter_mut().find(|(_, open)| open.path == file.path);
+        if let Some((label, open)) = open {
+            open.place = place;
+            let label = label.clone();
+            drop(files);
+            self.notify(Some(&label), "window-file-changed", ());
+            return self.pages.show(&label);
+        }
+        let label = format!("file-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed));
+        let title = file.path.clone();
+        files.insert(label.clone(), file);
+        drop(files);
+        self.pages
+            .open_file_window(&label, &title)
+            .inspect_err(|_| self.forget_window_file(&label))
     }
 
-    pub fn take_file_to_open(&self, project: &str) -> Option<FileToOpen> {
-        self.files_to_open.lock().expect("files to open lock").remove(project)
+    pub fn window_file(&self, label: &str) -> Option<WindowFile> {
+        self.window_files.lock().expect("window files lock").get(label).cloned()
+    }
+
+    pub fn forget_window_file(&self, label: &str) {
+        let forgotten = self.window_files.lock().expect("window files lock").remove(label);
+        if let Some(file) = forgotten {
+            self.watchers.unwatch(label, &file.folder)
+        }
     }
 }
 
-fn find_project_holding(file: &Path, projects: impl IntoIterator<Item = String>) -> Option<(String, String)> {
-    let file = file.canonicalize().ok()?;
-    projects
-        .into_iter()
-        .filter_map(|project| {
-            let folder = Path::new(&project).canonicalize().ok()?;
-            let path_in_project = join_with_slashes(file.strip_prefix(folder).ok()?);
-            Some((project, path_in_project))
-        })
-        .min_by_key(|(_, path_in_project)| path_in_project.len())
-}
-
-fn join_with_slashes(path: &Path) -> String {
-    let names: Vec<_> = path.iter().map(|name| name.to_string_lossy()).collect();
-    names.join("/")
-}
-
-fn find_project_folder(file: &Path) -> std::io::Result<String> {
-    let file = std::path::absolute(file)?;
-    let folder = file.parent().unwrap_or(&file);
-    let git_root = git::read_output(folder, &["rev-parse", "--show-toplevel"]);
-    let project = git_root.map_or_else(|| folder.to_owned(), |root| PathBuf::from(root.trim_end()));
-    Ok(std::path::absolute(project)?.to_string_lossy().into_owned())
+fn find_window_file(file: &Path, place: Option<Place>) -> Result<WindowFile, BoxError> {
+    // A link into a repository opens there. Not on Windows, whose canonical paths (`\\?\`) git doesn't take.
+    let file = if cfg!(windows) {
+        std::path::absolute(file)?
+    } else {
+        file.canonicalize()?
+    };
+    let own_folder = file.parent().ok_or("not a file")?;
+    let git_root = git::read_output(own_folder, &["rev-parse", "--show-toplevel"]);
+    let in_repository = git_root.is_some();
+    let folder = git_root.map_or_else(|| own_folder.to_owned(), |root| PathBuf::from(root.trim_end()));
+    let folder = std::path::absolute(folder)?;
+    let path_in_folder = file.canonicalize()?.strip_prefix(folder.canonicalize()?)?.to_owned();
+    Ok(WindowFile {
+        path: folder.join(path_in_folder).to_string_lossy().into_owned(),
+        folder: folder.to_string_lossy().into_owned(),
+        in_repository,
+        place,
+    })
 }
 
 #[cfg(test)]

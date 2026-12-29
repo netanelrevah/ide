@@ -106,7 +106,7 @@
       <p>Shells run in <a href="https://github.com/herdrdev/herdr-core">herdr-core</a>, so install <code>hc</code> first. There is no stable release yet, only canary builds, one for every change. Download yours from <a href="https://github.com/netanelrevah/ide/releases">the releases</a>:</p>
       <ul>
         <li><strong>Windows:</strong> <code>ide_&lt;version&gt;_x64-setup.exe</code></li>
-        <li><strong>macOS</strong> (Apple silicon): <code>ide_&lt;version&gt;_aarch64.dmg</code>. The app isn't notarized yet, so after copying it to Applications run:</li>
+        <li><strong>macOS</strong> (Apple silicon): from the first stable release, <code>ide_&lt;version&gt;_aarch64.dmg</code>; until then, <a href="#build">build it</a>. The app isn't notarized yet, so after copying it to Applications run:</li>
       </ul>
       <pre><code>xattr -dr com.apple.quarantine /Applications/ide.app</code></pre>
       <p><strong>Linux</strong> (x86_64 and aarch64):</p>
@@ -114,7 +114,7 @@
 ide server run    # in a browser
 ide desktop run   # the desktop app, needs WebKitGTK</code></pre>
       <p>To keep getting canary builds, pick "Canary updates" in the tray panel's Settings; on Linux run <code>ide self update --lane canary</code>.</p>
-      <h2>Build from source</h2>
+      <h2 id="build">Build from source</h2>
       <p>You need Node.js 24, Rust, Tauri's <a href="https://tauri.app/start/prerequisites/">system dependencies</a> and <code>hc</code>.</p>
       <pre><code>npm ci
 npm run release   # installers under target/release/bundle</code></pre>
@@ -128,7 +128,7 @@ npm run release   # installers under target/release/bundle</code></pre>
         const assets = releases.sort((a, b) => a.prerelease - b.prerelease).flatMap((release) => release.assets);
         for (const button of document.querySelectorAll("[data-installer]")) {
           const asset = assets.find(({ name }) => name.endsWith(button.dataset.installer));
-          if (asset) button.href = asset.browser_download_url;
+          button.href = asset ? asset.browser_download_url : "#install";
         }
       });
   </script>
