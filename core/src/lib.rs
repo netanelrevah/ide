@@ -23,6 +23,7 @@ pub mod notes;
 pub mod project;
 pub mod runner;
 pub mod search;
+mod self_update;
 pub mod shell_integration;
 pub mod terminals;
 pub mod update_lane;

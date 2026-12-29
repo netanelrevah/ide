@@ -35,12 +35,13 @@ glob = "=0.3.4"
 toml_edit = "=0.25.17"
 # The project of a `claude` that connects: its process's environment, by pid. Newer ones need a newer Rust.
 sysinfo = { version = "=0.38.4", default-features = false, features = ["system"] }
+# Already in the tree (the updater plugin's): whether `ide self update` has a newer version.
+semver = "=1.0.28"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Already in the tree (the updater plugin's): `ide self update` checks a tarball as the plugin checks a bundle.
 base64 = "=0.23.1"
 minisign-verify = "=0.3.2"
-semver = "=1.0.28"
 
 [target.'cfg(windows)'.dependencies]
 # Already in the tree (hyper-util's): the user's PATH, which the installer adds `ide` to.

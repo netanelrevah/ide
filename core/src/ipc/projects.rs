@@ -3,7 +3,7 @@ use super::caller::Caller;
 use super::commands::Commands;
 use super::files::File;
 use crate::app::BoxError;
-use crate::file_to_open::FileToOpen;
+use crate::file_to_open::WindowFile;
 use crate::windows::projects_of_line;
 use crate::{files, project};
 use serde::Deserialize;
@@ -20,7 +20,7 @@ pub fn add(commands: Commands) -> Commands {
         .add("project_windows", project_windows)
         .add_inline("quit", quit)
         .add("window_projects", window_projects)
-        .add("take_file_to_open", take_file_to_open)
+        .add("window_file", window_file)
         .add("recent_projects", recent_projects)
         .add("forget_project", forget_project)
         .add("detect_project", detect_project)
@@ -115,9 +115,9 @@ fn window_projects(caller: Caller, _: IgnoredAny) -> Result<Vec<String>, Infalli
     Ok(projects.unwrap_or_default())
 }
 
-fn take_file_to_open(caller: Caller, Folder { path }: Folder) -> Result<Option<FileToOpen>, String> {
-    caller.check_project(&path)?;
-    Ok(caller.app.take_file_to_open(&path))
+/// The calling file window's file.
+fn window_file(caller: Caller, _: IgnoredAny) -> Result<Option<WindowFile>, Infallible> {
+    Ok(caller.app.window_file(&caller.label))
 }
 
 fn recent_projects(caller: Caller, _: IgnoredAny) -> Result<Vec<String>, Infallible> {

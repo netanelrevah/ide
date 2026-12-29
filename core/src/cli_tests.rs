@@ -84,7 +84,9 @@ fn every_command_parses() {
     for arguments in [
         &["desktop", "open-file", "a.rs:3:4", "--wait"][..],
         &["desktop", "install-launcher"],
-        &["self", "update", "--lane", "canary"],
+        &["self", "update", "--lane", "canary", "--yes"],
+        &["self", "update", "--check"],
+        &["self", "update", "--yes", "--approved"],
         &["self", "version"],
         &["self", "uninstall"],
         &["config", "get", "key"],
@@ -100,6 +102,7 @@ fn a_usage_error_is_refused() {
     for arguments in [
         &["server"][..],
         &["self", "update", "--lane", "nightly"],
+        &["self", "update", "--check", "--yes"],
         &["C:\\proj", "server", "run"],
     ] {
         assert!(try_parse(arguments).is_err(), "{arguments:?}");

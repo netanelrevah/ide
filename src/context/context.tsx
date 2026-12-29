@@ -1,4 +1,4 @@
-/* Context (design §Context drawer), as utility tabs: Git (the files are in the editing pane's search tree).
+/* Context (design §Context drawer), the sidebar's pages: Git (the files are in the editing pane's search tree).
    It watches its project (ipc/watcher): git refreshes on open and when git's view changes, the search tree's folders
    list their files when they open and when they change. */
 import type { ComponentChildren } from "preact";
@@ -26,7 +26,7 @@ import {
 import type { Call } from "../ipc/runner";
 import { onGitChanged, unwatch, watch } from "../ipc/watcher";
 import { useRemembered } from "../remembered";
-import type { UtilityPage } from "../utility/utility";
+import type { ContextPage } from "../terminal/terminal-pane";
 import { Branches } from "./branches-section";
 import { type Against, ComparedFiles, ComparePicker } from "./compared-files";
 import { Git } from "./git-section";
@@ -57,7 +57,7 @@ const describeFileState = ({ staged, changes }: Status, path: string) =>
 
 /* `path` is the open file (absolute). `statuses`: each changed path's status letter, for the search tree. */
 export function useContextPages({ cwd, path, onOpen, onDiff, onShowOutputs, actions }: Props): {
-  pages: UtilityPage[];
+  pages: ContextPage[];
   statuses: Map<string, string>;
   fileGitState: string;
 } {
@@ -131,7 +131,7 @@ export function useContextPages({ cwd, path, onOpen, onDiff, onShowOutputs, acti
   const openRelative = (relativePath: string) => onOpen(`${cwd}/${relativePath}`);
   const fileGitState = typeof status === "object" ? describeFileState(status, open) : "";
   const listBranches = (remote: boolean) => git(cwd, call_git_branch_list(remote)).then(parseBranches);
-  const pages: UtilityPage[] = [
+  const pages: ContextPage[] = [
     {
       key: "git",
       name: "Changes",

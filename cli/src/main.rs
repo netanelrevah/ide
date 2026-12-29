@@ -5,18 +5,22 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn main() {
-    ide_core::cli::Cli::parse().run(start_desktop)
+    // Found first: Linux's `ide self update` swaps this binary's folder before starting the new app from the same path.
+    let desktop = find_desktop();
+    ide_core::cli::Cli::parse().run(|added| start_desktop(desktop, added))
 }
 
-/// Starts the desktop app with this launch's arguments and returns, the console free: it doesn't wait or share stdio.
-fn start_desktop() {
-    let Some(desktop) = find_desktop() else {
+/// Starts the desktop app with this launch's arguments and `added` ones and returns, the console free: it doesn't wait
+/// or share stdio.
+fn start_desktop(desktop: Option<PathBuf>, added: &[&str]) {
+    let Some(desktop) = desktop else {
         eprintln!("ide: the desktop app isn't installed");
         std::process::exit(1)
     };
     let mut command = Command::new(desktop);
     command
         .args(std::env::args_os().skip(1))
+        .args(added)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

@@ -1,11 +1,10 @@
-/* Utility pane: one tab bar over Context's tabs, the shells and other views (git outputs, quick look); with the
-   sidebar, the shells are its rows and Context's tabs its bottom half instead. One view shows at a time; all stay mounted, so hidden shells keep running. */
+/* Terminal pane: the sidebar beside one view, a shell or the git outputs, picked by its row in the sidebar. The shells
+   all stay mounted, so hidden ones keep running. */
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { copyText } from "../clipboard";
-import { type Diff, DiffView } from "../editor/diff-view";
+import { outputIcon } from "../context/git-section";
 import { absolutePath } from "../editor/editing-pane";
-import { QuickLook } from "../editor/editor";
 import { GitOutput, GitOutputLabel } from "../git/git-output";
 import { edit_notes, forget_notes, type Note, type NoteEdit, onNotesChanged, open_url, read_notes } from "../ipc/notes";
 import {
@@ -22,49 +21,35 @@ import { folderName } from "../window/topbar";
 import { mostUrgent, StatusDot } from "./program-status";
 import { type Command, Terminal } from "./terminal";
 
-export type UtilityTabKey = UtilityPage["key"] | number; // a number is a shell's tab
+export type TerminalView = "git-outputs" | number; // a number is a shell's
 type OpenFile = (path: string, at?: { line: number; column: number }) => void;
 
 type Props = {
   cwd: string;
-  /** Context's tabs, first and always open. */
-  context: UtilityPage[];
-  view: UtilityTabKey;
-  setView: (view: UtilityTabKey) => void;
-  git: boolean;
-  setGit: (open: boolean) => void;
-  /** Quick look's config file, null when closed; double-clicking its tab locks it: moves it to the editing pane. */
-  look: string | null;
-  setLook: (path: string | null) => void;
-  diff: Diff | null;
-  setDiff: (diff: Diff | null) => void;
+  context: ContextPage[];
+  view: TerminalView;
+  setView: (view: TerminalView) => void;
   onOpen: OpenFile;
-  /** The sidebar's project list, the shells under their checkouts; when given, the sidebar (left of the views) holds
-      them and Context. */
-  projects?: false | ((shells: Shells) => ComponentChildren);
+  /** The sidebar's project list, the shells under their checkouts. */
+  projects: (shells: Shells) => ComponentChildren;
   /** Hears the most urgent status of the programs in its shells, for its project's tab. */
   onStatus: (status: ProgramStatus | null) => void;
   /** Each new object opens a shell in `checkout`, starting in its project-relative folder `startIn` ("" for its own). */
   newShell?: { checkout: string; startIn: string };
 };
-/** Project `cwd`'s shells for the sidebar: `checkouts` those with one, `of` a checkout's rows (`onPick` hears a row
-    picked), `add` a new one there. */
+/** Project `cwd`'s shells for the sidebar: `checkouts` those with one, `of` a checkout's rows (`onPick` hears a shell
+    picked; the project's own end with its git outputs), `add` a new one there. */
 export type Shells = {
   cwd: string;
   checkouts: string[];
   of: (checkout: string, name: string, onPick: () => void) => ComponentChildren;
   add: (checkout: string) => void;
 };
-// A view that isn't a shell; one with `close` comes and goes with `open`, one without is always there.
-export type UtilityPage = {
-  key: "git" | "branches" | "pulls" | "git-outputs" | "look" | "diff";
+export type ContextPage = {
+  key: "git" | "branches" | "pulls";
   name: string;
   label: ComponentChildren;
-  open?: boolean;
-  close?: () => void;
-  onDoubleClick?: () => void;
   hint?: string;
-  items?: MenuItems;
   content: ComponentChildren;
 };
 
@@ -75,13 +60,12 @@ type TabProps = {
   hint?: string;
   onSelect: () => void;
   onClose?: () => void;
-  onDoubleClick?: () => void;
   items?: MenuItems;
 };
 
 /* One tab: its label + × (none without `onClose`); a middle click closes it too (mousedown stopped, or WebView2
-   starts autoscroll). `hint` (the title) says what a double-click does. */
-export function Tab({ name, label, selected, hint, onSelect, onClose, onDoubleClick, items = [] }: TabProps) {
+   starts autoscroll). `hint`: its title, when not its name. */
+export function Tab({ name, label, selected, hint, onSelect, onClose, items = [] }: TabProps) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: the tab button inside is the control; the span only catches the middle click and the right one
     <span
@@ -93,14 +77,7 @@ export function Tab({ name, label, selected, hint, onSelect, onClose, onDoubleCl
       onMouseDown={(event) => event.button === 1 && event.preventDefault()}
       onAuxClick={(event) => event.button === 1 && onClose?.()}
     >
-      <button
-        role="tab"
-        aria-selected={selected}
-        aria-label={name}
-        title={hint ?? name}
-        onClick={onSelect}
-        onDblClick={onDoubleClick}
-      >
+      <button role="tab" aria-selected={selected} aria-label={name} title={hint ?? name} onClick={onSelect}>
         {label}
       </button>
       {onClose && (
@@ -125,10 +102,10 @@ const dragHeight = (setHeight: (height: number) => void) => (down: PointerEvent)
 /* The sidebar: Spaces (`children`: the projects and the shells) over Context's pages (Git, Branches), their own tabs
    showing one. Stacked it's too short for both halves: `Spaces | Git | Branches` tabs show one (project.css);
    otherwise a drag on the line between them sizes Spaces. The choices and the size are the same in every project. */
-function Sidebar({ context, children }: { context: UtilityPage[]; children: ComponentChildren }) {
-  const [half, setHalf] = useRemembered<"spaces" | UtilityPage["key"]>("sidebar-half", "spaces");
-  const [page, setPage] = useRemembered<UtilityPage["key"]>("sidebar-page", context[0]!.key);
-  const contextTabs = (selected: (key: UtilityPage["key"]) => boolean) =>
+function Sidebar({ context, children }: { context: ContextPage[]; children: ComponentChildren }) {
+  const [half, setHalf] = useRemembered<"spaces" | ContextPage["key"]>("sidebar-half", "spaces");
+  const [page, setPage] = useRemembered<ContextPage["key"]>("sidebar-page", context[0]!.key);
+  const contextTabs = (selected: (key: ContextPage["key"]) => boolean) =>
     context.map(({ key, name, label, hint }) => (
       <Tab
         key={key}
@@ -544,7 +521,7 @@ export const focusedShellKey = (cwd: string) => `focused-shell:${cwd}`;
 /* The tabs wait for herdr-core's word on the project's shells: after a reload, a move or a restart they come back,
    the one that had the keys selected and taking them again. Which one is read first: the editor arriving meanwhile
    takes the keys, and that forgets it. A key or a press meanwhile leaves the keys where the user put them. */
-export function Utility(props: Props) {
+export function TerminalPane(props: Props) {
   const [restored, setRestored] = useState<ProjectTerminal[]>();
   const [focused, setFocused] = useState(-1);
   useEffect(() => {
@@ -568,63 +545,22 @@ export function Utility(props: Props) {
       )
       .finally(onAct);
   }, []);
-  return restored ? <UtilityTabs {...props} restored={restored} focused={focused} /> : <div class="tabbed" />;
+  return restored ? <TerminalViews {...props} restored={restored} focused={focused} /> : <div class="tabbed" />;
 }
 
-/* Git outputs and quick look stay open until closed (quick look also until locked). */
-type TabsProps = Props & { restored: ProjectTerminal[]; focused: number };
-function UtilityTabs({
+type ViewsProps = Props & { restored: ProjectTerminal[]; focused: number };
+function TerminalViews({
   cwd,
   context,
   view,
   setView,
-  git,
-  setGit,
-  look,
-  setLook,
-  diff,
-  setDiff,
   onOpen,
   projects,
   onStatus,
   newShell,
   restored,
   focused,
-}: TabsProps) {
-  const lookName = look?.split("/").at(-1) ?? "";
-  const diffName = `Diff: ${diff?.change.path.split("/").at(-1)}`;
-  // With the sidebar, Context's pages are its bottom half, not the strip's.
-  const strip = projects ? [] : context;
-  const pages: UtilityPage[] = [
-    ...strip,
-    {
-      key: "git-outputs",
-      name: "git outputs",
-      label: <GitOutputLabel cwd={cwd} />,
-      open: git,
-      close: () => setGit(false),
-      content: <GitOutput cwd={cwd} shown={view === "git-outputs"} />,
-    },
-    {
-      key: "look",
-      name: lookName,
-      label: lookName,
-      open: look !== null,
-      close: () => setLook(null),
-      onDoubleClick: () => onOpen(look!),
-      hint: "Double-click to open in the editor",
-      items: look ? [{ label: "Open in the editor", action: () => onOpen(look) }, "-", ...pathItems(look)] : [],
-      content: look && <QuickLook cwd={cwd} path={look} />,
-    },
-    {
-      key: "diff",
-      name: diffName,
-      label: diffName,
-      open: diff !== null,
-      close: () => setDiff(null),
-      content: diff && <DiffView diff={diff} onOpen={onOpen} />,
-    },
-  ];
+}: ViewsProps) {
   // A restored shell's tab reattaches to it; a tab without a checkout runs in the project's folder.
   const [ids, setIds] = useState<Record<number, string>>(() => ({ ...restored.map(({ id }) => id) }));
   const [checkouts, setCheckouts] = useState<Record<number, string>>(() => ({
@@ -635,18 +571,11 @@ function UtilityTabs({
   );
   const [startIns, setStartIns] = useState<Record<number, string>>({});
   const checkoutOf = (tab: number) => checkouts[tab] ?? cwd;
-  // Tabs in the order they opened; a page's tab joins at the end when it opens, leaves when it closes. There's always
-  // a shell tab (the last one has no ×); its shell starts when it's clicked, so a project opening runs none.
-  const [order, setOrder] = useState<UtilityTabKey[]>(() => (restored.length ? restored.map((_, tab) => tab) : [0]));
+  // The shells' tabs in the order they opened. There's always one (the last has no ×); its shell starts when it's
+  // clicked, so a project opening runs none.
+  const [shells, setShells] = useState<number[]>(() => (restored.length ? restored.map((_, tab) => tab) : [0]));
   const [started, setStarted] = useState(() => restored.map((_, tab) => tab));
   const start = (id: number) => started.includes(id) || setStarted([...started, id]);
-  const opened = pages.filter((page) => page.open ?? true).map((page) => page.key);
-  const fixed = strip.map((page) => page.key);
-  const tabs: UtilityTabKey[] = [
-    ...order.filter((tab) => typeof tab === "number" || opened.includes(tab)),
-    ...opened.filter((key) => !fixed.includes(key) && !order.includes(key)),
-  ];
-  const shells = tabs.filter((tab) => typeof tab === "number");
   const [statuses, setStatuses] = useState<Record<number, ProgramStatus | null>>({});
   const [titles, setTitles] = useState<Record<number, string>>({});
   const [commands, setCommands] = useState<Record<number, Command[]>>({});
@@ -656,29 +585,13 @@ function UtilityTabs({
   useEffect(() => {
     default_shell().then((program) => setShell(shellName(program)));
   }, []);
-  const lastShell = useRef(0);
-  if (typeof view === "number") {
-    lastShell.current = view;
-  }
-  const back = () => setView(shells.includes(lastShell.current) ? lastShell.current : (shells.at(-1) ?? 0));
-  // A page closed from outside (quick look's file went to the editor) or gone after a restart: back to the terminal.
-  useEffect(() => {
-    if (typeof view === "string" && !opened.includes(view)) {
-      back();
-    }
-  }, [view, git, look, diff]);
-  const closePage = (page: UtilityPage) => {
-    page.close!();
-    setOrder(tabs.filter((tab) => tab !== page.key));
-    back();
-  };
   const add = (checkout: string, folder = "") => {
     const id = next.current++;
     setCheckouts({ ...checkouts, [id]: checkout });
     if (folder) {
       setStartIns({ ...startIns, [id]: folder });
     }
-    setOrder([...tabs, id]);
+    setShells([...shells, id]);
     setStarted([...started, id]);
     setView(id);
   };
@@ -702,7 +615,7 @@ function UtilityTabs({
       forget_notes(cwd, `tasks/${keys[id]}`);
     }
     const fresh = shells.length > 1 ? [] : [next.current++];
-    setOrder([...tabs.filter((tab) => tab !== id), ...fresh]);
+    setShells([...shells.filter((tab) => tab !== id), ...fresh]);
     if (view === id) {
       setView(shells[index - 1] ?? shells[index + 1] ?? fresh[0] ?? 0);
     }
@@ -712,12 +625,12 @@ function UtilityTabs({
   closeExited.current = close;
   // A program reporting its status (Claude Code, app "claude-code") gives the tab its icon while it runs, and its
   // title its name (Claude's session name, the state glyph it leads with, a spinner while working, dropped as it
-  // comes: each turn would render the pane again); `named`: the sidebar's.
+  // comes: each turn would render the pane again).
   const shellTitle = (tab: number) => {
     const app = statuses[tab]?.app;
     return app ? titles[tab] || app : shell;
   };
-  const renderShellTab = (tab: number, named: boolean, onPick?: () => void) => {
+  const renderShellTab = (tab: number, onPick: () => void) => {
     const app = statuses[tab]?.app;
     const title = shellTitle(tab);
     return (
@@ -727,7 +640,7 @@ function UtilityTabs({
         label={
           <>
             <ShellIcon name={app?.split(/[ -]/)[0]?.toLowerCase() ?? shell} />
-            {named && title}
+            {title}
             <StatusDot status={statuses[tab]} />
           </>
         }
@@ -735,7 +648,7 @@ function UtilityTabs({
         onSelect={() => {
           setView(tab);
           start(tab);
-          onPick?.();
+          onPick();
           // The picked shell takes the keys, once shown (a new one takes them itself, focusOnOpen).
           requestAnimationFrame(() =>
             document.querySelector<HTMLElement>(`[data-shell="${ids[tab]}"] textarea`)?.focus(),
@@ -750,16 +663,33 @@ function UtilityTabs({
     cwd,
     checkouts: shells.map(checkoutOf),
     of: (checkout, name, onPick) => (
-      <div class="sidebar-shells" role="tablist" aria-label={`Shells of ${name}`} aria-orientation="vertical">
-        {shells.filter((tab) => checkoutOf(tab) === checkout).map((tab) => renderShellTab(tab, true, onPick))}
-      </div>
+      <>
+        <div class="sidebar-shells" role="tablist" aria-label={`Shells of ${name}`} aria-orientation="vertical">
+          {shells.filter((tab) => checkoutOf(tab) === checkout).map((tab) => renderShellTab(tab, onPick))}
+        </div>
+        {checkout === cwd && (
+          <div class="sidebar-shells" role="tablist" aria-label={`Outputs of ${name}`} aria-orientation="vertical">
+            <Tab
+              name="git outputs"
+              label={
+                <>
+                  {outputIcon}
+                  <GitOutputLabel cwd={cwd} />
+                </>
+              }
+              selected={view === "git-outputs"}
+              onSelect={() => setView("git-outputs")}
+            />
+          </div>
+        )}
+      </>
     ),
     add,
   };
   return (
     <div class="tabbed">
-      {projects && <Sidebar context={context}>{projects(sidebarShells)}</Sidebar>}
-      {projects && typeof view === "number" && (
+      <Sidebar context={context}>{projects(sidebarShells)}</Sidebar>
+      {typeof view === "number" && (
         <Notes
           cwd={cwd}
           commands={commands[view] ?? []}
@@ -769,55 +699,16 @@ function UtilityTabs({
         />
       )}
       <div class="views">
-        <div class="tabs" role="tablist" aria-label="Utility pane">
-          {/* With the sidebar the shells' tabs are its rows: the shown one's header (as the editor's) stands here. */}
-          {projects && typeof view === "number" && (
-            <header class="shell-header">
-              <nav class="crumbs" aria-label="Shell">
-                <span>{folderName(checkoutOf(view))}</span>
-                <span>{shellTitle(view)}</span>
-              </nav>
-              <StatusDot status={statuses[view]} />
-            </header>
-          )}
-          {[...fixed, ...tabs].map((tab) => {
-            const page = pages.find(({ key }) => key === tab);
-            if (!page) {
-              return !projects && renderShellTab(tab as number, false);
-            }
-            return (
-              <Tab
-                key={tab}
-                name={page.name}
-                label={page.label}
-                hint={page.hint}
-                selected={view === tab}
-                onSelect={() => setView(page.key)}
-                onDoubleClick={page.onDoubleClick}
-                items={page.items}
-                onClose={page.close && (() => closePage(page))}
-              />
-            );
-          })}
-          {!projects && (
-            <button
-              class="new-shell"
-              aria-label={`New shell in ${folderName(cwd)}`}
-              title="New shell"
-              onClick={() => add(cwd)}
-            >
-              +
-            </button>
-          )}
+        <header class="pane-header">
+          <nav class="crumbs" aria-label="Terminal">
+            <span>{folderName(typeof view === "number" ? checkoutOf(view) : cwd)}</span>
+            <span>{typeof view === "number" ? shellTitle(view) : "git outputs"}</span>
+          </nav>
+          {typeof view === "number" && <StatusDot status={statuses[view]} />}
+        </header>
+        <div class="layer" hidden={view !== "git-outputs"}>
+          <GitOutput cwd={cwd} shown={view === "git-outputs"} />
         </div>
-        {pages.map(
-          (page) =>
-            opened.includes(page.key) && (
-              <div key={page.key} class="layer" hidden={view !== page.key}>
-                {page.content}
-              </div>
-            ),
-        )}
         {shells.map(
           (tab) =>
             started.includes(tab) && (

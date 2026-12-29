@@ -1,7 +1,7 @@
 // The app's states, one of each per process, which every command reaches through its caller. The desktop app and
 // `ide server run` build the same one, each with its own pages.
 use crate::claude_code::OpenFiles;
-use crate::file_to_open::FileToOpen;
+use crate::file_to_open::WindowFile;
 use crate::ipc::{Channel, ChannelId};
 use crate::language_servers::LanguageServers;
 use crate::mcp_server::{Relay, Token};
@@ -33,6 +33,10 @@ pub trait Pages: Send + Sync {
     fn open(&self, opener: &str, projects: Vec<&str>) -> Result<(), BoxError>;
     /// A new window for project `path`, shown; its label.
     fn open_window(&self, path: &str) -> Result<String, BoxError>;
+    /// A new window `label` for one file (`App::window_file`), shown.
+    fn open_file_window(&self, _label: &str, _title: &str) -> Result<(), BoxError> {
+        Err("only the desktop app has file windows".into())
+    }
     /// Brings window `label` forward.
     fn show(&self, label: &str) -> Result<(), BoxError>;
     /// The windows' projects changed (`App::edit_windows`), with the windows' lock held.
@@ -44,7 +48,9 @@ pub trait Pages: Send + Sync {
 pub struct App {
     pub pages: Arc<dyn Pages>,
     pub windows: Arc<Windows>,
-    pub files_to_open: Mutex<HashMap<String, FileToOpen>>,
+    /// File window label → its file. Apart from `windows`: a file window holds no project, so agents, the recents and the
+    /// restored session don't see it.
+    pub window_files: Mutex<HashMap<String, WindowFile>>,
     pub runs: Runs,
     pub file_lists: FileLists,
     pub modules: Modules,
@@ -98,7 +104,7 @@ impl App {
         Ok(Self {
             pages,
             windows,
-            files_to_open: Mutex::default(),
+            window_files: Mutex::default(),
             runs: Runs::default(),
             file_lists: FileLists::default(),
             modules: Modules::new(data_folder.join("modules")),
@@ -134,6 +140,7 @@ impl App {
     /// A closed window or tab. Its shells live on in herdr-core until its projects open again.
     pub fn forget_window(&self, label: &str) {
         self.edit_windows(|windows| windows.remove(label));
+        self.forget_window_file(label);
         self.terminals.detach(label, None);
         self.language_servers.stop_window(label);
     }

@@ -30,7 +30,8 @@ async function launch(page: Page, scenario: Scenario, storage: Record<string, st
   });
   await page.goto("/");
   // The window's projects arrive by `window_projects`; until one is current, nothing listens for keys.
-  await expect(page.locator(scenario.listed ? ".panel" : ".project-tab[aria-current=page]")).toBeVisible();
+  const firstShown = scenario.windowFile ? ".file-window" : ".project-tab[aria-current=page]";
+  await expect(page.locator(scenario.listed ? ".panel" : firstShown)).toBeVisible();
 }
 
 const calls = (page: Page, command: string) =>
@@ -49,7 +50,7 @@ const stagings = async (page: Page) =>
   );
 // The sidebar's projects: the window is wide enough for the sidebar.
 const tab = (page: Page, name: string) => page.locator(".panes:not([inert]) .sidebar-project .name", { hasText: name });
-const showUtilityTab = (page: Page, name: string) =>
+const showSidebarTab = (page: Page, name: string) =>
   page.locator(".panes:not([inert])").getByRole("tab", { name, exact: true }).click();
 const searchRows = (page: Page) => page.locator(".panes:not([inert]) .search-tree .section-row");
 const searchTree = (page: Page) => page.locator(".panes:not([inert]) .search-tree");
@@ -180,14 +181,14 @@ test("an opened shell takes the keys; back to a project by its top bar tab, its 
 
 test("a shell tab's × kills its shell; closing the project only detaches the rest", async ({ page }) => {
   await launch(page, { projects: [alpha, beta] });
-  const utility = page.locator(".panes:not([inert])");
-  await utility.getByText("Click to open Terminal").click();
-  await utility.locator(".sidebar-project-row", { hasText: "alpha" }).hover();
-  await utility.getByRole("button", { name: "New shell" }).click();
+  const panes = page.locator(".panes:not([inert])");
+  await panes.getByText("Click to open Terminal").click();
+  await panes.locator(".sidebar-project-row", { hasText: "alpha" }).hover();
+  await panes.getByRole("button", { name: "New shell" }).click();
   await expect.poll(() => calls(page, "open_terminal")).toHaveLength(2);
-  await utility.locator(".tab button[aria-label^=Close]").first().click();
+  await panes.locator(".tab button[aria-label^=Close]").first().click();
   await expect.poll(() => calls(page, "kill_terminal")).toEqual([{ id: "t1" }]);
-  await expect(utility.getByRole("tablist", { name: "Shells of alpha" }).getByRole("tab")).toHaveCount(1);
+  await expect(panes.getByRole("tablist", { name: "Shells of alpha" }).getByRole("tab")).toHaveCount(1);
   await page.getByRole("button", { name: "Close alpha" }).click();
   await expect.poll(() => calls(page, "close_project")).toEqual([{ path: alpha }]);
   expect(await calls(page, "kill_terminal")).toHaveLength(1);
@@ -195,26 +196,26 @@ test("a shell tab's × kills its shell; closing the project only detaches the re
 
 test("a shell that exits closes its tab, nothing killed; the last one leaves a fresh tab", async ({ page }) => {
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] } });
-  const utility = page.locator(".panes:not([inert])");
-  const shellTabs = utility.getByRole("tablist", { name: "Shells" }).getByRole("tab");
+  const panes = page.locator(".panes:not([inert])");
+  const shellTabs = panes.getByRole("tablist", { name: "Shells" }).getByRole("tab");
   await expect.poll(() => calls(page, "attach_terminal")).toHaveLength(2);
   await page.evaluate(() => window.exitTerminal("t7"));
   await expect(shellTabs).toHaveCount(1);
-  await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
+  await expect(panes.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
   await page.evaluate(() => window.exitTerminal("t8"));
-  await expect(utility.getByText("Click to open Terminal")).toBeVisible();
+  await expect(panes.getByText("Click to open Terminal")).toBeVisible();
   expect(await calls(page, "kill_terminal")).toHaveLength(0);
 });
 
 test("a shell whose core stayed unreachable shows Reconnect, which asks Rust to try again", async ({ page }) => {
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
-  const utility = page.locator(".panes:not([inert])");
-  await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t7");
+  const panes = page.locator(".panes:not([inert])");
+  await expect(panes.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t7");
   await page.evaluate(() => window.giveUpReconnecting("t7"));
-  await expect(utility.getByText("herdr-core unreachable: stopped trying")).toBeVisible();
-  await utility.getByRole("button", { name: "Reconnect" }).click();
+  await expect(panes.getByText("herdr-core unreachable: stopped trying")).toBeVisible();
+  await panes.getByRole("button", { name: "Reconnect" }).click();
   await expect.poll(() => calls(page, "reconnect_terminals")).toHaveLength(1);
-  await expect(utility.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
+  await expect(panes.getByRole("button", { name: "Reconnect" })).toHaveCount(0);
 });
 
 test("a shell's marked commands list beside it, newest last, and again after a reload; ⎘ pastes one, Ctrl+↑ scrolls to it", async ({
@@ -222,8 +223,8 @@ test("a shell's marked commands list beside it, newest last, and again after a r
 }) => {
   await page.setViewportSize({ width: 2400, height: 1080 });
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
-  const utility = page.locator(".panes:not([inert])");
-  const commands = utility.getByRole("region", { name: "Commands" });
+  const panes = page.locator(".panes:not([inert])");
+  const commands = panes.getByRole("region", { name: "Commands" });
   await expect(commands).toContainText("The shell's commands show here");
   const prompt = "\x1b]133;D;0\x07\x1b]7;file:///C:/work/my%20app\x07\x1b]133;A\x07\r\nPS> \x1b]133;B\x07";
   await page.evaluate((prompt) => window.printTerminal("t7", prompt), prompt);
@@ -243,7 +244,7 @@ test("a shell's marked commands list beside it, newest last, and again after a r
   await expect.poll(() => calls(page, "write_terminal")).toContainEqual({ id: "t7", data: "git status" });
   await page.evaluate(() => window.printTerminal("t7", "\r\nout".repeat(80)));
   await page.locator(".xterm-helper-textarea").press("Control+ArrowUp");
-  await expect(utility.locator(".xterm-rows > div").first()).toHaveText(/^PS> git status/);
+  await expect(panes.locator(".xterm-rows > div").first()).toHaveText(/^PS> git status/);
   await page.reload();
   await expect(rows).toHaveText([/^✗ 1npm test\s*my app/, /^✓git status\s*my app/]);
 });
@@ -253,10 +254,10 @@ test("the commands card stacks commands over snippets over bookmarks; a drag on 
 }) => {
   await page.setViewportSize({ width: 2400, height: 1080 });
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
-  const utility = page.locator(".panes:not([inert])");
-  const sections = utility.locator(".notes > section");
+  const panes = page.locator(".panes:not([inert])");
+  const sections = panes.locator(".notes > section");
   await expect(sections.locator(".pane-header")).toHaveText(["Commands", "Snippets+", "Bookmarks+"]);
-  await utility
+  await panes
     .locator(".notes-split")
     .first()
     .dragTo(sections.first(), { targetPosition: { x: 10, y: 119 } }); // counted from inside the card's 1px border
@@ -393,9 +394,9 @@ test("a note shows its title, cut after two lines, over what it holds, cut after
       ],
     },
   });
-  const utility = page.locator(".panes:not([inert])");
+  const panes = page.locator(".panes:not([inert])");
   const lines = (name: string) =>
-    utility
+    panes
       .getByRole("region", { name })
       .locator(".note")
       .evaluateAll((notes) => notes.map((note) => [...note.children].map((line) => line.textContent)));
@@ -407,8 +408,8 @@ test("a note shows its title, cut after two lines, over what it holds, cut after
     ["the docs", "https://example.com/docs/"],
   ]);
   const height = async (line: Locator) => (await line.boundingBox())!.height;
-  expect(await height(utility.locator(".note-context").first())).toBe(16);
-  expect(await height(utility.locator(".note-title", { hasText: "docker run" }))).toBe(40);
+  expect(await height(panes.locator(".note-context").first())).toBe(16);
+  expect(await height(panes.locator(".note-title", { hasText: "docker run" }))).toBe(40);
 });
 
 test("a bookmark opens its file at its line in the editor, or its URL in the browser", async ({ page }) => {
@@ -442,15 +443,15 @@ test("a shell running Claude shows its tasks in the commands' place; a glyph ste
     terminals: { [alpha]: [{ id: "t7", checkout: alpha, key: "k7" }] },
     notes: { "tasks/k7": [{ id: "x1", text: "write tests", state: "in_progress" }] },
   });
-  const utility = page.locator(".panes:not([inert])");
-  await expect(utility.getByRole("region", { name: "Commands" })).toBeVisible();
+  const panes = page.locator(".panes:not([inert])");
+  await expect(panes.getByRole("region", { name: "Commands" })).toBeVisible();
   await page.evaluate(() => window.reportStatus("t7", "claude-code"));
-  const tasks = utility.getByRole("region", { name: "Tasks" });
+  const tasks = panes.getByRole("region", { name: "Tasks" });
   await expect(tasks.getByRole("listitem")).toHaveText(["◐write testsin progress✎×"]);
   await tasks.getByRole("button", { name: "write tests: in progress" }).click();
   await expect(tasks.getByRole("button", { name: "write tests: done" })).toHaveText("●");
   await page.evaluate(() => window.reportStatus("t7", null));
-  await expect(utility.getByRole("region", { name: "Commands" })).toBeVisible();
+  await expect(panes.getByRole("region", { name: "Commands" })).toBeVisible();
   await page.evaluate(() => window.exitTerminal("t7"));
   await expect.poll(() => calls(page, "forget_notes")).toEqual([{ project: alpha, list: "tasks/k7" }]);
 });
@@ -475,10 +476,10 @@ test("Claude finishing and needing input each sound once; a reattached shell's f
 
 test("each new shell gets its own key for its agent's endpoint", async ({ page }) => {
   await launch(page, { projects: [alpha] });
-  const utility = page.locator(".panes:not([inert])");
-  await utility.getByText("Click to open Terminal").click();
-  await utility.locator(".sidebar-project-row", { hasText: "alpha" }).hover();
-  await utility.getByRole("button", { name: "New shell" }).click();
+  const panes = page.locator(".panes:not([inert])");
+  await panes.getByText("Click to open Terminal").click();
+  await panes.locator(".sidebar-project-row", { hasText: "alpha" }).hover();
+  await panes.getByRole("button", { name: "New shell" }).click();
   await expect.poll(() => calls(page, "open_terminal")).toHaveLength(2);
   const [first, second] = (await calls(page, "open_terminal")).map((args) => args.shellKey);
   expect(first).toMatch(/^[0-9a-f-]{36}$/);
@@ -488,8 +489,8 @@ test("each new shell gets its own key for its agent's endpoint", async ({ page }
 test("the scrollbar and its marks stand 8 px past the 80th column, at the card's edge", async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
-  const utility = page.locator(".panes:not([inert])");
-  const box = async (selector: string) => (await utility.locator(selector).first().boundingBox())!;
+  const panes = page.locator(".panes:not([inert])");
+  const box = async (selector: string) => (await panes.locator(selector).first().boundingBox())!;
   const gaps = async () => {
     const [screen, ruler, terminal] = [
       await box(".xterm-screen"),
@@ -616,24 +617,24 @@ test("the projects list moves the keys: a shell's row to that shell, a project's
     { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] }, files: { [file]: "line\n" } },
     { [`last-file:${alpha}`]: file },
   );
-  const utility = page.locator(".panes:not([inert])");
+  const panes = page.locator(".panes:not([inert])");
   await expect(page.locator(".cm-content")).toBeVisible();
-  await utility.getByRole("tablist", { name: "Shells of alpha" }).getByRole("tab").nth(1).click();
-  await expect(utility.locator('[data-shell="t8"] .xterm-helper-textarea')).toBeFocused();
-  await utility.locator(".sidebar-project", { hasText: "alpha" }).click();
+  await panes.getByRole("tablist", { name: "Shells of alpha" }).getByRole("tab").nth(1).click();
+  await expect(panes.locator('[data-shell="t8"] .xterm-helper-textarea')).toBeFocused();
+  await panes.locator(".sidebar-project", { hasText: "alpha" }).click();
   await expect(page.locator(".cm-content")).toBeFocused();
 });
 
 test("herdr-core's shells come back as tabs, reattached at the view's size: none opens", async ({ page }) => {
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] } });
-  const utility = page.locator(".panes:not([inert])");
-  await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t7");
+  const panes = page.locator(".panes:not([inert])");
+  await expect(panes.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t7");
   await expect.poll(() => calls(page, "attach_terminal")).toMatchObject([{ id: "t7", cols: 80 }, { id: "t8" }]);
   const [shown, hidden] = await calls(page, "attach_terminal");
   expect(hidden?.rows).toBe(shown?.rows);
   expect(shown?.rows).toBeGreaterThan(24);
-  await utility.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
-  await expect(utility.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
+  await panes.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
+  await expect(panes.locator(".layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
   expect(await calls(page, "open_terminal")).toHaveLength(0);
 });
 
@@ -709,9 +710,9 @@ test("a shell another window is using draws at that window's size, its last rows
 
 test("a shell opened behind another draws its letters a cell apart once shown", async ({ page }) => {
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7", "t8"] } });
-  const utility = page.locator(".panes:not([inert])");
-  await utility.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
-  const rows = utility.locator(".layer:not([hidden]) .xterm-rows");
+  const panes = page.locator(".panes:not([inert])");
+  await panes.getByRole("tablist", { name: "Shells" }).getByRole("tab").nth(1).click();
+  const rows = panes.locator(".layer:not([hidden]) .xterm-rows");
   await expect(rows).toContainText("shell t8");
   expect(Math.abs(Number.parseFloat(await rows.evaluate((element) => element.style.letterSpacing)))).toBeLessThan(1);
 });
@@ -942,19 +943,19 @@ test("git outputs open at the last run and stay when focus leaves", async ({ pag
   await page.setViewportSize({ width: 1600, height: 720 });
   await expect(page.locator(".project")).toHaveAttribute("data-view", "stacked");
   const output = page.locator(".output");
-  await showUtilityTab(page, "Changes");
+  await showSidebarTab(page, "Changes");
   await page.getByRole("button", { name: "Git outputs" }).click();
   await expect(output.locator(".run").last()).toBeInViewport();
   expect(await output.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   await page.locator(".editing").click();
-  await expect(page.getByRole("tab", { name: "git outputs" })).toBeVisible();
+  await expect(output).toBeVisible();
 });
 
 test("a progress bar in git outputs redraws one line in place", async ({ page }) => {
   await launch(page, { projects: [alpha], progress: { [status]: ["Receiving 1%", "Receiving 50%"] } });
   await page.setViewportSize({ width: 1600, height: 720 });
   await expect(page.locator(".project")).toHaveAttribute("data-view", "stacked");
-  await showUtilityTab(page, "Changes");
+  await showSidebarTab(page, "Changes");
   await page.getByRole("button", { name: "Git outputs" }).click();
   await expect(page.locator(".output pre > span")).toHaveText(["Receiving 50%"]);
 });
@@ -970,32 +971,28 @@ test("a project's git outputs show its own git runs only", async ({ page }) => {
   await expect.poll(async () => (await panes.locator(".output b").count()) === (await betaRuns())).toBe(true);
 });
 
-test("with the sidebar the shown shell's header leads the utility pane's row; the pages' tabs stand at its end", async ({
+test("the sidebar's rows pick what the terminal pane shows, a shell or the git outputs; its header names it, no tabs", async ({
   page,
 }) => {
   await launch(page, { projects: [alpha] });
-  await page.setViewportSize({ width: 1904, height: 1080 });
   const panes = page.locator(".panes:not([inert])");
-  const header = panes.locator(".views .shell-header");
-  await expect(header.locator(".crumbs > span")).toHaveText(["alpha", "pwsh"]);
-  await panes.getByRole("button", { name: "Git outputs" }).click();
-  await expect(header).toHaveCount(0);
-  await panes.locator(".sidebar").getByRole("tab", { name: "pwsh" }).click();
-  const [row, outputs] = [panes.locator(".views .tabs"), panes.getByRole("tab", { name: "git outputs" })];
-  const [rowBox, outputsBox] = [(await row.boundingBox())!, (await outputs.locator("..").boundingBox())!];
-  expect(rowBox.x + rowBox.width - (outputsBox.x + outputsBox.width)).toBeLessThan(10);
-  await page.setViewportSize({ width: 800, height: 900 }); // no sidebar: the shells are the row's tabs
-  await expect(header).toHaveCount(0);
+  for (const width of [1904, 800]) {
+    await page.setViewportSize({ width, height: 1080 });
+    const [sidebar, names] = [panes.locator(".sidebar"), panes.locator(".views .crumbs > span")];
+    await sidebar.getByRole("tab", { name: "pwsh" }).click();
+    await expect(names).toHaveText(["alpha", "pwsh"]);
+    await sidebar.getByRole("tab", { name: "git outputs" }).click();
+    await expect(names).toHaveText(["alpha", "git outputs"]);
+    await expect(panes.locator(".output")).toBeVisible();
+    await expect(panes.locator(".views").getByRole("tab")).toHaveCount(0);
+  }
 });
 
-test("Context's tabs come first in the utility pane, without ×; git's label counts the changed files", async ({
-  page,
-}) => {
+test("Context's tabs have no ×; git's label counts the changed files", async ({ page }) => {
   await launch(page, { projects: [alpha], stdout: { [status]: ["## main", "M  src/main.ts", " M src/main.ts"] } });
-  await page.setViewportSize({ width: 800, height: 900 }); // no sidebar to hold them
-  const tabs = page.locator(".panes:not([inert]) .utility .views .tab");
+  const tabs = page.locator(".panes:not([inert]) .sidebar-pages .tab");
   await expect(tabs.first()).toHaveText("Changes1");
-  await expect(tabs.getByRole("button", { name: /^Close Changes$/ })).toHaveCount(0);
+  await expect(tabs.getByRole("button", { name: /^Close/ })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Changes", exact: true })).toHaveAttribute(
     "title",
     "1 changed file on main",
@@ -1008,9 +1005,9 @@ test("the sidebar and terminal stand left of the editor from an FHD screen's wid
   await launch(page, { projects: [alpha] });
   const box = async (selector: string) => (await page.locator(`.panes:not([inert]) ${selector}`).boundingBox())!;
   await page.setViewportSize({ width: 1903, height: 1080 });
-  await expect.poll(async () => (await box(".editing")).y).toBeGreaterThan((await box(".utility")).y);
+  await expect.poll(async () => (await box(".editing")).y).toBeGreaterThan((await box(".terminal-pane")).y);
   await page.setViewportSize({ width: 1904, height: 1080 });
-  await expect.poll(async () => (await box(".utility")).y).toBe((await box(".editing")).y);
+  await expect.poll(async () => (await box(".terminal-pane")).y).toBe((await box(".editing")).y);
   const editing = await box(".editing");
   expect(editing.x + editing.width).toBeLessThanOrEqual(1904);
   expect((await box(".sidebar")).width).toBeGreaterThanOrEqual(218); // 28 columns
@@ -1107,9 +1104,6 @@ test("with the sidebar Git and Branches leave the strip for its bottom half, tab
   await sidebar.getByRole("tab", { name: "branches" }).click();
   await expect(branches).toBeVisible();
   await expect(spaces).toBeHidden();
-  await page.setViewportSize({ width: 800, height: 900 });
-  await expect(sidebar).toHaveCount(0);
-  await expect(strip.getByRole("tab", { name: "Changes" })).toHaveText("Changes1");
 });
 
 test("with the sidebar side by side, Git and Branches are tabs under Spaces: one shows at a time, the choice stays", async ({
@@ -1133,15 +1127,19 @@ test("with the sidebar side by side, Git and Branches are tabs under Spaces: one
 test("the tabs view shows one card at a time, Alt+F12 switches; a full screen has side by side only", async ({
   page,
 }) => {
-  await launch(page, { projects: [alpha] });
+  await launch(page, { projects: [alpha], stdout: { [status]: ["## main", " M src/main.ts"] } });
   await expect(page.getByRole("button", { name: /^Tabs/ })).toHaveCount(0);
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.getByRole("button", { name: /^Tabs/ }).click();
   const panes = page.locator(".panes:not([inert])");
-  await expect(panes.locator(".utility")).toBeHidden();
+  await expect(panes.locator(".terminal-pane")).toBeHidden();
   await page.keyboard.press("Alt+F12");
   await expect(panes.locator(".editing")).toBeHidden();
-  await expect(panes.locator(".utility")).toBeVisible();
+  await expect(panes.locator(".terminal-pane")).toBeVisible();
+  // A file opened from the terminal pane is what the user looks at next.
+  await panes.locator(".sidebar").getByRole("tab", { name: "Changes", exact: true }).click();
+  await panes.locator(".git-row", { hasText: "main.ts" }).click();
+  await expect(panes.locator(".editing")).toBeVisible();
   await page.getByRole("button", { name: "Stacked" }).click();
   await expect(panes.locator(".editing")).toBeVisible();
 });
@@ -1681,29 +1679,29 @@ test("a worktree's click makes it the editor's checkout, Git there; the project'
   expect(await page.evaluate((key) => localStorage.getItem(key), `checkout:${alpha}`)).toBe(alpha);
 });
 
-test("`ide desktop open-file`: a new window's page opens the file asked for before it was there, at its place; a later one switches tabs and takes the editor back from a worktree", async ({
+const windowFile = { folder: alpha, inRepository: true, path: file, place: { line: 2, column: 3 } };
+
+test("`ide desktop open-file`: the window is the file's editor and status line alone, at the place asked for; asked again, the caret moves; an edit saves", async ({
   page,
 }) => {
-  const other = `${beta}/src/other.ts`;
-  await launch(
-    page,
-    {
-      projects: [alpha, beta],
-      files: { [file]: "one\ntwo\n", [other]: "three\n" },
-      filesToOpen: { [alpha]: { pathInProject: "src/main.ts", place: { line: 2, column: 3 } } },
-      stdout: { call_git_worktree_list: worktreeList },
-    },
-    { [`checkout:${alpha}`]: feature, [`checkout:${beta}`]: feature },
-  );
-  const text = page.locator(".panes:not([inert]) .cm-content");
-  await expect(text).toHaveText("onetwo");
-  await expect.poll(async () => (await caretEntries(page)).at(-1)).toMatchObject({ path: file, line: 2, column: 3 });
-  await page.evaluate((project) => {
-    window.openFileFromCommandLine(project, { pathInProject: "src/other.ts", place: null });
-  }, beta);
-  await expect(page.locator(".project-tab[aria-current=page] .name")).toHaveText("beta");
-  await expect(text).toHaveText("three");
-  expect(await page.evaluate((key) => localStorage.getItem(key), `checkout:${beta}`)).toBe(beta);
+  await page.setViewportSize({ width: 900, height: 700 });
+  await launch(page, { projects: [], files: { [file]: "one\ntwo\n" }, windowFile });
+  await expect(page.locator(".cm-content")).toHaveText("onetwo");
+  await expect(page.locator(".topbar, .context, .terminal-pane")).toHaveCount(0);
+  await expect(page.locator(".file-window .status-line")).toContainText("2:3");
+  expect(await page.locator(".file-window").boundingBox()).toEqual({ x: 0, y: 0, width: 900, height: 700 });
+
+  await page.evaluate(() => window.openWindowFileAgain({ line: 1, column: 2 }));
+  await expect(page.locator(".file-window .status-line")).toContainText("1:2");
+  await page.locator(".cm-content").press("x");
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => calls(page, "write_file")).toMatchObject([{ root: alpha, path: file, text: "oxne\ntwo\n" }]);
+});
+
+test("a file window says why its file can't be read", async ({ page }) => {
+  await launch(page, { projects: [], windowFile });
+  await expect(page.locator(".file-window .problem")).toBeVisible();
+  await expect(page.locator(".cm-content")).toHaveCount(0);
 });
 
 test("every checkout's shells show under it at once, any one a click away; a worktree with shells stays, without ×, marked gone once git drops it", async ({
@@ -1722,7 +1720,7 @@ test("every checkout's shells show under it at once, any one a click away; a wor
   await expect(shellsOf("alpha-removed").getByRole("tab")).toHaveCount(1);
   await shellsOf("feature").getByRole("tab").click();
   await expect(page.locator(".panes:not([inert]) .layer:not([hidden]) .xterm-rows")).toContainText("shell t8");
-  await expect(page.locator(".shell-header .crumbs")).toContainText("alpha-feature");
+  await expect(page.locator(".views .crumbs")).toContainText("alpha-feature");
   await sidebar.locator(".sidebar-worktree-row", { hasText: "feature" }).hover();
   await sidebar.getByRole("button", { name: "New shell in feature" }).click();
   await expect.poll(() => calls(page, "open_terminal")).toMatchObject([{ cwd: alpha, checkout: feature }]);
@@ -1782,7 +1780,7 @@ test("branches: local with ahead / behind, remote ones listed only once opened; 
   const remoteListed = async () =>
     (await gitCalls(page)).some(({ cmd, args }) => cmd === "call_git_branch_list" && args.remote);
   const rows = page.locator(".section-row[title]");
-  await showUtilityTab(page, "Branches");
+  await showSidebarTab(page, "Branches");
   await expect(rows).toContainText(["main↑1 ↓2", "fix"]);
   expect(await remoteListed()).toBe(false);
   await page.getByRole("button", { name: /Remote$/ }).click();
@@ -1819,7 +1817,7 @@ test("branches: the filter searches the remote ones too; New asks again with git
     },
   });
   const question = page.getByRole("dialog");
-  await showUtilityTab(page, "Branches");
+  await showSidebarTab(page, "Branches");
   await page.getByRole("searchbox", { name: "Filter branches" }).fill("FI");
   await expect(page.locator(".section-row[title]")).toContainText(["fix", "origin/fix"]);
   await page.getByRole("button", { name: "New…" }).click();
@@ -1865,10 +1863,18 @@ test("Compare with a branch lists every file since it, untracked too, in place o
   await expect(page.getByText("Changed files · 2")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Commit message" })).toHaveCount(0);
   await page.locator(".section-row", { hasText: "main.ts" }).click();
-  const diff = page.getByRole("region", { name: "Diff" });
+  const diff = page.locator(".editing").getByRole("region", { name: "Diff" });
   await expect(diff.locator(".cm-deletedChunk")).toContainText("before");
   await expect(diff.locator(".cm-changedLine")).toContainText("now");
   await expect(diff).toContainText("aaaaaaa → now");
+  // Esc closes it, so do the keys going to what's under it.
+  await expect(diff.locator(".cm-content")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(diff).toHaveCount(0);
+  await page.locator(".section-row", { hasText: "main.ts" }).click();
+  await expect(diff.locator(".cm-content")).toBeFocused();
+  await searchBar(page).focus();
+  await expect(diff).toHaveCount(0);
 });
 
 test("pull requests: a group is asked for once opened; one lists its files without a checkout; Check out runs gh", async ({
@@ -1898,7 +1904,7 @@ test("pull requests: a group is asked for once opened; one lists its files witho
     },
     stderr: { "call_gh_pull_request_list all": ["To get started with GitHub CLI, please run:  gh auth login"] },
   });
-  await showUtilityTab(page, "Pull requests");
+  await showSidebarTab(page, "Pull requests");
   await expect(page.getByRole("button", { name: "Waiting for my review" })).toBeVisible();
   expect(await calls(page, "call_gh_pull_request_list")).toEqual([]);
   await page.getByRole("button", { name: "Waiting for my review" }).click();
@@ -1907,7 +1913,7 @@ test("pull requests: a group is asked for once opened; one lists its files witho
   await page.locator(".pull-request-files .section-row", { hasText: "login.ts" }).click();
   await expect(page.getByRole("region", { name: "Diff" })).toContainText("login()");
   expect(await calls(page, "call_gh_pull_request_checkout")).toEqual([]);
-  await showUtilityTab(page, "Pull requests");
+  await showSidebarTab(page, "Pull requests");
   await page.getByRole("button", { name: "Check out", exact: true }).click();
   await expect
     .poll(async () => (await calls(page, "call_gh_pull_request_checkout")).map((args) => args.number))
@@ -2590,19 +2596,20 @@ test("the watcher refreshes the search tree, Git and an unedited editor; a delet
   await expect(page.locator(".search-pane .problem")).toHaveCount(0);
 });
 
-test("a config chip's click toggles its quick look; a double-click opens it in the editor", async ({ page }) => {
+test("a config chip's click opens it in the editor; another closes it", async ({ page }) => {
   const biome = `${alpha}/biome.json`;
   await launch(page, {
     projects: [alpha],
     detected: { kind: "Rust crate", manifests: ["Cargo.toml"], configs: ["biome.json"] },
     files: { [biome]: "{}\n" },
   });
-  const chip = page.getByRole("button", { name: "Quick look at biome.json" });
+  const chip = page.locator(".config-chip[aria-label='biome.json']");
   await chip.click();
-  await expect(chip).toHaveAttribute("aria-pressed", "true");
-  await chip.dblclick();
   await expect(page.locator(".editing .cm-content")).toHaveText("{}");
   await expect(chip).toHaveAttribute("aria-pressed", "true");
+  await chip.click();
+  await expect(chip).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("tab", { name: "In file", exact: true })).toBeDisabled();
 });
 
 const holdDoubleAlt = async (page: Page) => {

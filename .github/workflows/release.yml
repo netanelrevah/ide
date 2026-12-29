@@ -1,12 +1,14 @@
 # Publishes the updater's lanes. A tag publishes stable (v0.2.0) or beta (v0.2.0-beta.N); a master push publishes a canary
 # (<package.json version>-canary.<unix time>) and deletes the older one. A release's latest.json is then copied to the
 # fixed-tag `beta` / `canary` releases at or below its lane, where the updater reads them (stable is GitHub's latest).
+# macOS is built for stable and for a canary run by hand on master only: its runners are too often out of reach.
 name: release
 
 on:
   push:
     branches: [master]
     tags: ["v*"]
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -17,10 +19,12 @@ permissions:
 
 jobs:
   version:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       lanes: ${{ steps.version.outputs.lanes }}
+      runners: ${{ steps.version.outputs.runners }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,13 +43,16 @@ jobs:
           [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta|canary)\.[0-9]+)?$ ]] || { echo "::error::bad version $version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
+          runners='["windows-latest", "macos-latest"]'
+          [[ $version != *-* || $GITHUB_EVENT_NAME == workflow_dispatch ]] || runners='["windows-latest"]'
+          echo "runners=$runners" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-latest, macos-latest]
+        runner: ${{ fromJSON(needs.version.outputs.runners) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:

@@ -1,6 +1,7 @@
 // The desktop app (`ide`, `ide desktop run`): the tray, its panel and project windows, the agents' MCP server and the
 // updater. One process per user. Its pages are Tauri's windows, its commands core's and its own (`commands`).
 use crate::{commands, tray, updater};
+use clap::Parser;
 use ide_core::app::App;
 use ide_core::{claude_code, mcp_server};
 use std::sync::Arc;
@@ -15,6 +16,10 @@ pub fn run_desktop() {
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            // Linux's `ide self update` restarts a running app; here none runs.
+            if cfg!(target_os = "linux") && ide_core::cli::Cli::parse().is_self_update() {
+                std::process::exit(0)
+            }
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let _ = commands::HANDLE.set(app.handle().clone());

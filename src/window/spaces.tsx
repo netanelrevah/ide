@@ -10,8 +10,8 @@ import { call_git_worktree_add, call_git_worktree_list, call_git_worktree_remove
 import { onGitChanged } from "../ipc/watcher";
 import { copyItem, pathItems, showMenu } from "../menu";
 import { renderBadge, renderIcon, techOf } from "../panel/panel";
-import { StatusDot } from "../utility/program-status";
-import type { Shells } from "../utility/utility";
+import { StatusDot } from "../terminal/program-status";
+import type { Shells } from "../terminal/terminal-pane";
 import {
   dragProject,
   folderName,

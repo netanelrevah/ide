@@ -1,5 +1,5 @@
-/* App shell. One bundle serves both windows: the panel ("main") and project windows.
-   A project window: top bar (one tab per project) over the current project's editing pane and utility pane. */
+/* App shell. One bundle serves every window: the panel ("main"), project windows and file windows (file-window.tsx).
+   A project window: top bar (one tab per project) over the current project's editing pane and terminal pane. */
 import type { ViewUpdate } from "@codemirror/view";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { ComponentChildren } from "preact";
@@ -7,25 +7,26 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { type CaretHistory, CaretHistoryBox, mapCarets, reachableCaret, recordCaret } from "./context/caret-history";
 import { useContextPages } from "./context/context";
 import { outputIcon } from "./context/git-section";
-import type { Diff } from "./editor/diff-view";
+import { type Diff, DiffView } from "./editor/diff-view";
 import { EditingPane } from "./editor/editing-pane";
-import { type Caret, type EditorSnapshot, Header, liveEditors, saveAllEditors } from "./editor/editor";
+import {
+  type Caret,
+  type EditorSnapshot,
+  Header,
+  liveEditors,
+  saveAllEditors,
+  useSaveOnWindowClose,
+} from "./editor/editor";
+import { FileWindow } from "./editor/file-window";
 import { missing_files } from "./ipc/files";
 import { open_checkout } from "./ipc/git";
-import {
-  close_project,
-  detect_project,
-  type FileToOpen,
-  move_project,
-  take_file_to_open,
-  window_projects,
-} from "./ipc/projects";
+import { close_project, detect_project, move_project, window_projects } from "./ipc/projects";
 import type { ProgramStatus } from "./ipc/runner";
 import { onGitChanged } from "./ipc/watcher";
 import { KeymapHelp, useBinding } from "./keymap";
 import { Panel } from "./panel/panel";
 import { useRemembered } from "./remembered";
-import { focusedShellKey, type Shells, Utility, type UtilityTabKey } from "./utility/utility";
+import { focusedShellKey, type Shells, TerminalPane, type TerminalView } from "./terminal/terminal-pane";
 import { inBrowserTab, projectPage } from "./web-tauri";
 import { ProjectList, useWorktrees } from "./window/spaces";
 import { folderName, type SplitView, type Tab, TopBar, withForwardSlashes } from "./window/topbar";
@@ -75,7 +76,9 @@ function useHandoff(cwd: string, root: string) {
   return handedTo.current ? handoff : undefined;
 }
 
+/* `diff` shows over the file until one opens. */
 function useOpenFile(root: string) {
+  const [diff, setDiff] = useState<Diff>();
   const [opened, setOpened] = useState<{ root: string; path: string }>();
   const path = opened?.root === root ? opened.path : (localStorage.getItem(lastFileKey(root)) ?? "");
   const [goTo, setGoTo] = useState<{ path: string; line: number; column: number }>();
@@ -84,8 +87,9 @@ function useOpenFile(root: string) {
     localStorage.setItem(lastFileKey(root), newPath);
     setOpened({ root, path: newPath });
     setGoTo(at && { path: newPath, line: at.line, column: at.column });
+    setDiff(undefined);
   };
-  return { path, goTo, open };
+  return { path, goTo, open, diff: diff?.cwd === root ? diff : undefined, setDiff };
 }
 type OpenFile = ReturnType<typeof useOpenFile>;
 
@@ -188,84 +192,66 @@ function useCaretHistory(root: string, file: OpenFile, active: boolean) {
   return { history, missing, boxShown: box !== undefined, goFromBox, record, edited };
 }
 
-/** A config chip's file: a click toggles its quick look, a double-click opens it in the editor, as `ide desktop
-    open-file` does, at its place. */
-type FileRequest = { path: string; inEditor?: boolean; place?: { line: number; column: number } };
-
-/* A config chip toggles its file: one on screen closes, another opens in the quick look tab; a file the editor opens
-   leaves quick look. */
-function useUtilityPane(cwd: string, file: OpenFile, fileRequest?: FileRequest) {
-  // A shell's id doesn't outlive its window, so a remembered shell view becomes the first shell.
-  const [view, setView] = useRemembered<UtilityTabKey>(`utility-view:${cwd}`, 0, (remembered) =>
-    typeof remembered === "number" ? 0 : remembered,
-  );
-  const [git, setGit] = useRemembered(`utility-git:${cwd}`, false, Boolean);
-  const [look, setLook] = useRemembered<string | null>(`utility-look:${cwd}`, null);
-  const editorFile = withForwardSlashes(file.path);
-  useEffect(() => {
-    if (!fileRequest) {
-      return;
-    }
-    if (fileRequest.inEditor) {
-      file.open(fileRequest.path, fileRequest.place);
-    } else if (fileRequest.path === editorFile) {
-      file.open("");
-    } else if (view === "look" && look === fileRequest.path) {
-      setLook(null);
-    } else {
-      setLook(fileRequest.path);
-      setView("look");
-    }
-  }, [fileRequest]);
-  useEffect(() => {
-    if (look === editorFile) {
-      setLook(null);
-    }
-  }, [editorFile]);
-  const showGitOutputs = () => {
-    setGit(true);
-    setView("git-outputs");
-  };
-  const [diff, setDiff] = useState<Diff | null>(null);
-  const showDiff = (nextDiff: Diff) => {
-    setDiff(nextDiff);
-    setView("diff");
-  };
-  const lookOnTop = view === "look" ? look : null;
-  return { view, setView, git, setGit, look, setLook, lookOnTop, showGitOutputs, diff, setDiff, showDiff };
-}
+/** A config chip's click, which closes its file when it's the open one. */
+type FileRequest = { path: string };
 
 type ProjectProps = {
   cwd: string;
-  /** The editor's checkout: the editor, Files and Git work in it; the shells and the utility pane stay the project's. */
+  /** The editor's checkout: the editor, Files and Git work in it; the shells and git outputs stay the project's. */
   root: string;
   current: boolean;
   /** The window has room for the editor's minimap (project.css). */
   minimap: boolean;
   fileRequest?: FileRequest;
-  onShowing: (paths: string[]) => void;
-  /** The sidebar's project list, its shells under their checkouts, when the window is wide enough for the sidebar. */
-  projects?: false | ((shells: Shells) => ComponentChildren);
+  /** Hears the file on screen, slashed, "" for none. */
+  onShowing: (path: string) => void;
+  /** The user opened a file or a diff from outside the editor: the tabs view turns to it. */
+  onShowEditor: () => void;
+  /** The sidebar's project list, its shells under their checkouts. */
+  projects: (shells: Shells) => ComponentChildren;
   onStatus: (status: ProgramStatus | null) => void;
 };
 
 /* A hidden project stays mounted (inert, invisible), so its shells and editor live on. */
-function Project({ cwd, root, current, minimap, fileRequest, onShowing, projects, onStatus }: ProjectProps) {
+function Project(props: ProjectProps) {
+  const { cwd, root, current, minimap, fileRequest, onShowing, onShowEditor, projects, onStatus } = props;
   const handoff = useHandoff(cwd, root);
   const file = useOpenFile(root);
   const carets = useCaretHistory(root, file, current);
-  const utility = useUtilityPane(cwd, file, fileRequest);
+  // A shell's number doesn't outlive its window, so a remembered shell view becomes the first shell.
+  const [view, setView] = useRemembered<TerminalView>(`terminal-view:${cwd}`, 0, (remembered) =>
+    typeof remembered === "number" ? 0 : remembered,
+  );
+  const showGitOutputs = () => setView("git-outputs");
+  const openFile: OpenFile["open"] = (path, at) => {
+    file.open(path, at);
+    onShowEditor();
+  };
+  useEffect(() => {
+    if (!fileRequest) {
+      return;
+    }
+    const { path } = fileRequest;
+    if (!file.diff && path === withForwardSlashes(file.path)) {
+      file.open("");
+    } else {
+      openFile(path);
+    }
+  }, [fileRequest]);
   const [newShell, setNewShell] = useState<{ checkout: string; startIn: string }>();
   const context = useContextPages({
     cwd: root,
     path: file.path,
-    onOpen: file.open,
-    onDiff: utility.showDiff,
-    onShowOutputs: utility.showGitOutputs,
+    onOpen: openFile,
+    onDiff: (diff) => {
+      file.setDiff(diff);
+      onShowEditor();
+    },
+    onShowOutputs: showGitOutputs,
     actions: (
       <button
-        aria-pressed={utility.view === "git-outputs"}
-        onClick={utility.showGitOutputs}
+        aria-pressed={view === "git-outputs"}
+        onClick={showGitOutputs}
         aria-label="Git outputs"
         title="Git outputs"
       >
@@ -273,12 +259,13 @@ function Project({ cwd, root, current, minimap, fileRequest, onShowing, projects
       </button>
     ),
   });
-  // The top bar lights the chips of the files on screen.
+  // The top bar lights the chip of the file on screen.
+  const showing = file.diff ? "" : withForwardSlashes(file.path);
   useEffect(() => {
     if (current) {
-      onShowing([withForwardSlashes(file.path), utility.lookOnTop].filter((path) => path !== null));
+      onShowing(showing);
     }
-  }, [current, file.path, utility.lookOnTop]);
+  }, [current, showing]);
   // Back to the project by its top bar tab, the keys go where they typed when it was left: its editor, a shell (the
   // sidebar's rows send them on, spaces.tsx). Not a button: the tab that switched away is one. Which shell outlives the
   // window, for a restart.
@@ -302,7 +289,13 @@ function Project({ cwd, root, current, minimap, fileRequest, onShowing, projects
   };
   return (
     <main class="panes" inert={!current} onFocusIn={remember}>
-      <section class="editing" aria-label="Editing pane">
+      {/* The keys going under the diff, to the editor or its search bar, close it. */}
+      <section
+        class="editing"
+        aria-label="Editing pane"
+        onFocusIn={({ target }) => (target as Element).closest(".diff-view") || file.setDiff(undefined)}
+      >
+        {file.diff && <DiffView diff={file.diff} onOpen={file.open} onClose={() => file.setDiff(undefined)} />}
         <EditingPane
           key={root}
           project={cwd}
@@ -333,19 +326,13 @@ function Project({ cwd, root, current, minimap, fileRequest, onShowing, projects
       {/* The editor's minimap, beside it when the window has room, empty with no file so the first doesn't move the
           editor; the editor puts it here (editor.tsx). */}
       <section class="minimap" aria-label="Minimap" hidden={!minimap} />
-      <section class="utility" aria-label="Utility pane">
-        <Utility
+      <section class="terminal-pane" aria-label="Terminal pane">
+        <TerminalPane
           cwd={cwd}
           context={context.pages}
-          view={utility.view}
-          setView={utility.setView}
-          git={utility.git}
-          setGit={utility.setGit}
-          look={utility.look}
-          setLook={utility.setLook}
-          diff={utility.diff}
-          setDiff={utility.setDiff}
-          onOpen={file.open}
+          view={view}
+          setView={setView}
+          onOpen={openFile}
           projects={projects}
           onStatus={onStatus}
           newShell={newShell}
@@ -388,12 +375,7 @@ function useProjectTabs() {
       () => localStorage.removeItem(handoffKey(cwd)),
     );
   };
-  // Alt+F4 and the window's close button: the editor's blur may not come before the webview goes. Tauri destroys the
-  // window once this is done.
-  useEffect(() => {
-    const unlisten = getCurrentWindow().onCloseRequested(async () => void (await saveAllEditors()));
-    return () => void unlisten.then((stopListening) => stopListening());
-  }, []);
+  useSaveOnWindowClose();
   useEffect(() => {
     const unlisten = getCurrentWindow().listen<string>("show-project", ({ payload: cwd }) => {
       setCwds((all) => (all.includes(cwd) ? all : [...all, cwd]));
@@ -474,36 +456,22 @@ function useMedia(query: string) {
 }
 
 /* The view (views.md): side by side on a full screen; stacked or tabs on a split one, the choice remembered. Tabs
-   shows one card at a time, Alt+F12 switches. When stacked fits (project.css) the sidebar lists the projects too. */
+   shows one card at a time, Alt+F12 switches. */
 function useViews() {
   const full = useMedia("(min-width: 1904px)");
-  const wide = useMedia("(min-width: 990px), (max-device-width: 1920px) and (min-width: 918px)");
   const fits = useMedia(
     "(min-width: 1098px) and (max-width: 1903px), (max-device-width: 1920px) and (min-width: 1026px) and (max-width: 1903px), (min-width: 2012px)",
   );
   const [splitView, setSplitView] = useRemembered<SplitView>("split-view", "stacked");
   const minimap = fits && (full || splitView === "stacked");
-  const [shown, setShown] = useState<"editing" | "utility">("editing");
+  const [shown, setShown] = useState<"editing" | "terminal">("editing");
   useBinding(true, {
     keys: "Alt+F12",
     where: "anywhere",
     name: "Editor ↔ terminal (tabs view)",
-    action: () => setShown((pane) => (pane === "editing" ? "utility" : "editing")),
+    action: () => setShown((pane) => (pane === "editing" ? "terminal" : "editing")),
   });
-  return { view: full ? "side" : splitView, full, wide, minimap, setSplitView, shown };
-}
-
-function useFilesToOpen(cwds: string[], onFile: (cwd: string, file: FileToOpen) => void) {
-  const [event, setEvent] = useState<object>();
-  useEffect(() => {
-    const unlisten = getCurrentWindow().listen("file-to-open", setEvent);
-    return () => void unlisten.then((stopListening) => stopListening());
-  }, []);
-  useEffect(() => {
-    for (const cwd of cwds) {
-      take_file_to_open(cwd).then((file) => file && onFile(cwd, file));
-    }
-  }, [cwds.join("\n"), event]);
+  return { view: full ? "side" : splitView, full, minimap, setSplitView, shown, showEditor: () => setShown("editing") };
 }
 
 function ProjectWindow() {
@@ -511,18 +479,11 @@ function ProjectWindow() {
   const tabs = useDetectedTabs(cwds);
   // Its project's only: another tab becoming current mustn't take it.
   const [fileRequest, setFileRequest] = useState<FileRequest & { cwd: string }>();
-  const [showing, setShowing] = useState<string[]>([]);
-  const { view, full, wide, minimap, setSplitView, shown } = useViews();
+  const [showing, setShowing] = useState("");
+  const { view, full, minimap, setSplitView, shown, showEditor } = useViews();
   const [statuses, setStatuses] = useState<Record<string, ProgramStatus | null>>({});
   const worktrees = useWorktrees(cwds);
   const { checkouts, choose } = useCheckouts(cwds);
-  useFilesToOpen(
-    cwds.filter((cwd) => cwd in checkouts),
-    async (cwd, { pathInProject, place }) => {
-      await choose(cwd, cwd);
-      setFileRequest({ cwd, path: `${cwd}/${pathInProject}`, inEditor: true, place: place ?? undefined });
-    },
-  );
   return (
     <div class="project" data-view={view} data-shown={shown}>
       <KeymapHelp />
@@ -536,8 +497,7 @@ function ProjectWindow() {
         onSelect={setCurrent}
         onClose={close}
         onMove={move}
-        onQuickLook={(path) => setFileRequest({ cwd: current, path })}
-        onOpenInEditor={(path) => setFileRequest({ cwd: current, path, inEditor: true })}
+        onToggleFile={(path) => setFileRequest({ cwd: current, path })}
         showing={showing}
       />
       <div class="projects">
@@ -552,25 +512,23 @@ function ProjectWindow() {
               minimap={minimap}
               fileRequest={fileRequest?.cwd === tab.cwd ? fileRequest : undefined}
               onShowing={setShowing}
-              projects={
-                wide &&
-                ((shells: Shells) => (
-                  <ProjectList
-                    tabs={tabs}
-                    statuses={statuses}
-                    current={current}
-                    worktrees={worktrees}
-                    shells={shells}
-                    checkouts={checkouts}
-                    onCheckout={(cwd, checkout) => {
-                      setCurrent(cwd);
-                      choose(cwd, checkout);
-                    }}
-                    onMove={move}
-                    onClose={close}
-                  />
-                ))
-              }
+              onShowEditor={showEditor}
+              projects={(shells) => (
+                <ProjectList
+                  tabs={tabs}
+                  statuses={statuses}
+                  current={current}
+                  worktrees={worktrees}
+                  shells={shells}
+                  checkouts={checkouts}
+                  onCheckout={(cwd, checkout) => {
+                    setCurrent(cwd);
+                    choose(cwd, checkout);
+                  }}
+                  onMove={move}
+                  onClose={close}
+                />
+              )}
               onStatus={(status) => setStatuses((all) => ({ ...all, [tab.cwd]: status }))}
             />
           ))}
@@ -582,5 +540,8 @@ function ProjectWindow() {
 // A browser tab's panel is `panel-<n>`.
 export function App() {
   const { label } = getCurrentWindow();
+  if (label.startsWith("file-")) {
+    return <FileWindow />;
+  }
   return label === "main" || label.startsWith("panel-") ? <Panel tray /> : <ProjectWindow />;
 }

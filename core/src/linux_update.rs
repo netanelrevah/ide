@@ -1,58 +1,42 @@
-use crate::app;
 use crate::linux_install::find_installation;
-use crate::update_lane::Lane;
+use crate::self_update::Manifest;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use minisign_verify::{PublicKey, Signature};
-use semver::Version;
-use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 #[derive(serde::Deserialize)]
-struct Manifest {
-    version: String,
-    platforms: HashMap<String, Download>,
-}
-
-#[derive(serde::Deserialize)]
-struct Download {
+pub struct Download {
     signature: String,
     url: String,
 }
 
-pub fn update(lane: Option<Lane>) -> Result<(), Box<dyn Error>> {
+pub fn install(manifest: Manifest) -> Result<(), Box<dyn Error>> {
     let installation = find_installation()?;
-    let data = app::data_folder().ok_or("no home folder")?;
-    let lane = lane.unwrap_or_else(|| Lane::load(&data));
     let temporary = installation.with_file_name(format!("ide-update.{}", std::process::id()));
     fs::create_dir(&temporary)?;
-    let updated = install_newer(lane, &installation, &temporary);
+    let installed = replace_installation(&manifest, &installation, &temporary);
     let removed = fs::remove_dir_all(&temporary);
-    match updated? {
-        Some(version) => println!("Updated to {version}; a running IDE is still {}", crate::VERSION),
-        None => println!("ide {} is up to date", crate::VERSION),
-    }
-    removed?;
-    Ok(lane.save(&data)?)
+    installed?;
+    println!("Updated to {}", manifest.version);
+    Ok(removed?)
 }
 
-fn install_newer(lane: Lane, installation: &Path, temporary: &Path) -> Result<Option<String>, Box<dyn Error>> {
-    let manifest = temporary.join("latest.json");
-    run(download(lane.endpoint(), &manifest).arg("--silent"))?;
-    let Manifest { version, mut platforms } = serde_json::from_slice(&fs::read(manifest)?)?;
-    if Version::parse(&version)? <= Version::parse(crate::VERSION)? {
-        return Ok(None);
-    }
+fn replace_installation(manifest: &Manifest, installation: &Path, temporary: &Path) -> Result<(), Box<dyn Error>> {
+    let Manifest { version, platforms } = manifest;
     let platform = format!("linux-{}", std::env::consts::ARCH);
     let Download { signature, url } = platforms
-        .remove(&platform)
+        .get(&platform)
         .ok_or_else(|| format!("{version} has no build for {platform}"))?;
     let tarball = temporary.join("ide.tar.gz");
-    run(download(&url, &tarball).arg("--progress-bar"))?;
-    verify(&fs::read(&tarball)?, &signature, &public_key()?, &version)?;
+    run(Command::new("curl")
+        .args(["--proto", "=https", "--fail", "--location", "--show-error"])
+        .args(["--progress-bar", "--url", url, "--output"])
+        .arg(&tarball))?;
+    verify(&fs::read(&tarball)?, signature, &public_key()?, version)?;
     run(Command::new("tar")
         .args(["--extract", "--gzip", "--file"])
         .arg(&tarball)
@@ -60,17 +44,7 @@ fn install_newer(lane: Lane, installation: &Path, temporary: &Path) -> Result<Op
         .arg(temporary))?;
     let unpacked = temporary.join("ide.app");
     run(Command::new(unpacked.join("bin/ide")).args(["self", "version"]))?;
-    swap(&unpacked, installation, &temporary.join("old"))?;
-    Ok(Some(version))
-}
-
-fn download(url: &str, file: &PathBuf) -> Command {
-    let mut curl = Command::new("curl");
-    curl.args(["--proto", "=https", "--fail", "--location", "--show-error"])
-        .arg("--output")
-        .arg(file)
-        .args(["--url", url]);
-    curl
+    Ok(swap(&unpacked, installation, &temporary.join("old"))?)
 }
 
 fn run(command: &mut Command) -> Result<(), Box<dyn Error>> {

@@ -14,9 +14,8 @@ import { Settings } from "../panel/settings";
 import { type Modules, ModuleToggle, moduleToggles, WorkspaceLines } from "../search/modules";
 import { SearchBar, searchModes } from "../search/search";
 import { ShellIcon } from "../shell-icon";
+import { openXterm, ReconnectBar } from "../terminal/terminal";
 import tokensCss from "../tokens.css?raw";
-import { openXterm, ReconnectBar } from "../utility/terminal";
-import { Tab } from "../utility/utility";
 import { TopBar } from "../window/topbar";
 
 const tokenValues = new Map(
@@ -31,9 +30,9 @@ const tokenUsages: [string, Record<string, string>][] = [
     {
       "bg-chrome": "Top bar, output panels",
       "bg-app": "Window ground behind the panes",
-      "bg-utility": "Utility pane around the terminal",
+      "bg-terminal-pane": "Terminal pane around the terminal",
       "bg-panel": "Pane headers, Context drawer, file status line",
-      "bg-editor": "Editing pane, terminal, quick look, locked second editor, popovers",
+      "bg-editor": "Editing pane, terminal, diff, locked second editor, popovers",
       "bg-input": "Text inputs",
       "bg-section": "Section headers inside a drawer, a band above their rows",
       "bg-hover": "Row hover in lists and drawers",
@@ -73,7 +72,7 @@ const tokenUsages: [string, Record<string, string>][] = [
     {
       "own-work": "Amber: your uncommitted work. Unsaved dot, git M, staged / modified",
       computed: "Blue: a view the IDE computed, or running. Links, running shell dot, In progress",
-      "computed-light": "Blue fill: the Quick look label, formatted-line tags; text on it is --on-set-state",
+      "computed-light": "Blue fill: formatted-line tags; text on it is --on-set-state",
       "computed-edge": "Left edge of a formatted long line",
       passing: "Green: passing tests and checks, + counts, Done",
       "change-bar-local": "Green: uncommitted changes, in the editor margin (editorGutter.addedBackground)",
@@ -304,7 +303,7 @@ function Design() {
           </span>
         </div>
         <div>
-          <small>utility · 12/18 mono</small>
+          <small>terminal · 13/20 mono</small>
           <span style={{ font: "13px/20px var(--font-mono)" }}>❯ cargo test --package ferrite -- --nocapture</span>
         </div>
         <div>
@@ -324,7 +323,7 @@ function Design() {
       <h3>Top bar</h3>
       <p>
         One tab per project in the window: its main tech's icon, name, kind (hover for the manifests). The current tab
-        carries the kind's colour on its top edge and a chip per manifest, which opens it in a utility pane tab.
+        carries the kind's colour on its top edge and a chip per manifest, which opens it in the editor, or closes it.
         Right-click a tab to move it to another window. "+" opens a project; the window's own buttons sit at the right,
         the empty strip drags the window. Beside them, the views: side by side on a full screen, stacked or tabs on a
         split one. A dot after the kind is the status Claude Code (or another OSC 7501 program) reports in the project's
@@ -344,9 +343,8 @@ function Design() {
           onSelect={() => {}}
           onClose={() => {}}
           onMove={() => {}}
-          onQuickLook={() => {}}
-          onOpenInEditor={() => {}}
-          showing={["C:/data/quill/package.json"]}
+          onToggleFile={() => {}}
+          showing="C:/data/quill/package.json"
           tabs={[
             { cwd: "C:/data/quill", project: sampleProject },
             { cwd: "C:/data/ferrite", project: { kind: "Rust crate", manifests: ["Cargo.toml"], configs: [] } },
@@ -372,27 +370,16 @@ function Design() {
       </div>
       <SampleEditor />
 
-      <h3>Utility tabs</h3>
-      <p>A shell tab is its shell's icon; "git outputs" stays until closed.</p>
-      <div class="box utility" style={{ height: "auto" }}>
-        <div class="tabs" role="tablist">
-          <Tab name="pwsh" label={<ShellIcon name="pwsh" />} selected onSelect={noop} onClose={noop} />
-          <Tab name="bash" label={<ShellIcon name="bash" />} selected={false} onSelect={noop} onClose={noop} />
-          <Tab name="git outputs" label="git outputs" selected={false} onSelect={noop} onClose={noop} />
-          <button aria-label="New shell">+</button>
-        </div>
-        <div style={{ display: "grid", height: "80px" }}>
-          <button class="hint">Click to open Terminal</button>
-        </div>
-      </div>
-
       <h3>Terminal</h3>
-      <p>xterm with the tokens' font and colours; bold is drawn at 500, the heaviest bundled weight.</p>
-      <div class="box utility" style={{ height: "auto", width: "640px" }}>
+      <p>
+        xterm with the tokens' font and colours; bold is drawn at 500, the heaviest bundled weight. The sidebar's rows
+        choose what the pane shows: a shell, or the project's git outputs.
+      </p>
+      <div class="box terminal-pane" style={{ height: "auto", width: "640px" }}>
         <SampleTerminal />
       </div>
       <p>Once reconnecting to herdr-core gave up (after 5 minutes), the tab offers Reconnect.</p>
-      <div class="box utility" style={{ height: "auto", width: "640px" }}>
+      <div class="box terminal-pane" style={{ height: "auto", width: "640px" }}>
         <ReconnectBar onReconnect={noop} />
       </div>
 
@@ -408,23 +395,23 @@ function Design() {
 
       <h3>Context: Git</h3>
       <p>
-        Context is the utility pane's first tabs: Changes (a badge counts its files, its hint says of which branch),
-        Branches and Pull requests; they have no ×. "Compare with" lists, in place of the commit view, every file since
-        the branch's start, its pull request's base or a branch; one opens its diff. Caret history has no tab: Alt+← /
-        Alt+→ step through it; double Alt opens a box in the window's middle, the current entry highlighted. It shows
-        while the second Alt is held: ← / → step, an entry clicked goes there, releasing Alt closes it. Esc goes back to
-        where it opened. The Changes tab: staged and unstaged files with their counts; the open file is highlighted;
-        untracked files are U, without counts. Hovering a file (or a list's label) shows + to stage it (or all), − to
-        unstage. ⋮ groups the files under their directories. The commit box at the bottom runs{" "}
-        <code>git commit --message</code> (Ctrl+Enter too); Commit is disabled with nothing staged or no message. A
-        failed commit, stage or unstage keeps the message and shows git's error over the box until the next one or an
-        edit. Push, beside Commit, counts the commits to push (↑) and those on the remote the branch lacks (↓), and is
-        disabled with none to push; a branch with no upstream has Publish. Its ▾ holds Force push, which asks first,
-        then runs <code>git push --force-with-lease</code>. Stashes list under the changes, each its message and age: a
-        click shows its diff in git outputs, hovering shows apply, pop and drop (drop asks); each finds the stash's
-        index by its hash first. "Stash" on Changes' label asks for a message and whether untracked files go too.
-        Outside a repository it offers <code>git init</code> (after a Yes / No question); a status git can't read shows
-        its error in place of the lists. The header's icon opens git outputs.
+        Context is the sidebar's tabs: Changes (a badge counts its files, its hint says of which branch), Branches and
+        Pull requests; they have no ×. "Compare with" lists, in place of the commit view, every file since the branch's
+        start, its pull request's base or a branch; one opens its diff. Caret history has no tab: Alt+← / Alt+→ step
+        through it; double Alt opens a box in the window's middle, the current entry highlighted. It shows while the
+        second Alt is held: ← / → step, an entry clicked goes there, releasing Alt closes it. Esc goes back to where it
+        opened. The Changes tab: staged and unstaged files with their counts; the open file is highlighted; untracked
+        files are U, without counts. Hovering a file (or a list's label) shows + to stage it (or all), − to unstage. ⋮
+        groups the files under their directories. The commit box at the bottom runs <code>git commit --message</code>{" "}
+        (Ctrl+Enter too); Commit is disabled with nothing staged or no message. A failed commit, stage or unstage keeps
+        the message and shows git's error over the box until the next one or an edit. Push, beside Commit, counts the
+        commits to push (↑) and those on the remote the branch lacks (↓), and is disabled with none to push; a branch
+        with no upstream has Publish. Its ▾ holds Force push, which asks first, then runs{" "}
+        <code>git push --force-with-lease</code>. Stashes list under the changes, each its message and age: a click
+        shows its diff in git outputs, hovering shows apply, pop and drop (drop asks); each finds the stash's index by
+        its hash first. "Stash" on Changes' label asks for a message and whether untracked files go too. Outside a
+        repository it offers <code>git init</code> (after a Yes / No question); a status git can't read shows its error
+        in place of the lists. The header's icon opens git outputs.
       </p>
       <div class="side-by-side">
         <div class="layer" style={{ width: "456px", height: "420px", background: "var(--bg-panel)" }}>

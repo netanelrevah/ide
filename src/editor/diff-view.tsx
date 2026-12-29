@@ -1,5 +1,5 @@
-/* A file's diff between two commits, or a commit and the worktree, read-only: a utility pane tab, so it stands beside
-   the editor and nothing is checked out to see it. */
+/* A file's diff between two commits, or a commit and the worktree, read-only: over the open file in
+   the editing pane (app.tsx), nothing is checked out to see it. */
 import { syntaxHighlighting } from "@codemirror/language";
 import { unifiedMergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
@@ -15,7 +15,9 @@ import { editorTheme, Header, highlightStyle, loadLanguage } from "./editor";
 /** `base`, `head`: hashes; the worktree when `head` is null. */
 export type Diff = { cwd: string; base: string; head: string | null; change: Change };
 
-export function DiffView({ diff, onOpen }: { diff: Diff; onOpen: (path: string) => void }) {
+type DiffViewProps = { diff: Diff; onOpen: (path: string) => void; onClose: () => void };
+
+export function DiffView({ diff, onOpen, onClose }: DiffViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const { cwd, base, head, change } = diff;
@@ -55,8 +57,12 @@ export function DiffView({ diff, onOpen }: { diff: Diff; onOpen: (path: string) 
               unifiedMergeView({ original, gutter: false, mergeControls: false, collapseUnchanged: {} }),
             ],
           });
+          const opening = !view;
           view ??= new EditorView({ parent: host.current! });
           view.setState(state);
+          if (opening) {
+            view.focus();
+          }
           view.scrollDOM.scrollTop = scrollTop;
           setError("");
         },
@@ -71,12 +77,20 @@ export function DiffView({ diff, onOpen }: { diff: Diff; onOpen: (path: string) 
     };
   }, [diff]);
   return (
-    <section class="preview" aria-label="Diff">
+    // biome-ignore lint/a11y/noNoninteractiveElementInteractions: Esc from the text inside; × is the control
+    <section
+      class="preview diff-view"
+      aria-label="Diff"
+      onKeyDown={(event) => event.key === "Escape" && !event.defaultPrevented && onClose()}
+    >
       <Header cwd={cwd} path={path}>
         <span class="original-revision">
           {base.slice(0, 7)} → {head?.slice(0, 7) ?? "now"}
         </span>
         <button onClick={() => onOpen(path)}>Open the file</button>
+        <button aria-label="Close the diff" title="Close (Esc)" onClick={onClose}>
+          ×
+        </button>
       </Header>
       {error && <p class="section-note">{error}</p>}
       <div class="editor" ref={host} />
