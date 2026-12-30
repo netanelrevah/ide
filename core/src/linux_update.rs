@@ -8,12 +8,12 @@ use std::path::Path;
 use std::process::Command;
 
 #[derive(serde::Deserialize)]
-pub struct Download {
+pub struct PlatformBuild {
     signature: String,
     url: String,
 }
 
-impl Download {
+impl PlatformBuild {
     pub fn install(&self, version: &str) -> Result<(), Box<dyn Error>> {
         let installation = find_installation()?;
         let temporary = installation.with_file_name(format!("ide-update.{}", std::process::id()));

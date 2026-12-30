@@ -2,11 +2,11 @@
 // (linux_update.rs), Windows and macOS have the desktop app do it.
 use crate::app;
 #[cfg(target_os = "linux")]
-use crate::linux_update::Download;
+use crate::linux_update::PlatformBuild;
 use crate::update_lane::Lane;
 use semver::Version;
 #[cfg(not(target_os = "linux"))]
-use serde::de::IgnoredAny as Download;
+use serde::de::IgnoredAny as PlatformBuild;
 use std::collections::HashMap;
 use std::error::Error;
 use std::io::{BufRead, IsTerminal, Write};
@@ -31,7 +31,7 @@ pub struct UpdateOptions {
 #[derive(serde::Deserialize)]
 struct IdeRelease {
     version: String,
-    platforms: HashMap<String, Download>,
+    platforms: HashMap<String, PlatformBuild>,
 }
 
 impl IdeRelease {
