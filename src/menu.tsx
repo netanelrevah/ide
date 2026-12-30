@@ -57,11 +57,24 @@ export const MenuButtons = ({ items, close }: { items: (MenuItem | "-")[]; close
   </>
 );
 
-/* From a button's click (⋮), it's under the button. The element it's for has the class `menu-open` while it shows. */
+/* The button whose open menu the press that is under way has just closed: its click must not open it again. */
+let closedByPress: EventTarget | null = null;
+addEventListener(
+  "pointerdown",
+  (press) => (closedByPress = (press.target as Element).closest?.("button.menu-open") ?? null),
+  { capture: true },
+);
+
+/* From a button's click (⋮), it's under the button, or over it when there's no room, and a second one closes
+   it. The element it's for has the class `menu-open` while it shows. */
 export async function showMenu(event: MouseEvent, label: string, items: MenuItems | Promise<MenuItems>) {
   event.preventDefault();
   event.stopPropagation();
   const owner = event.currentTarget as HTMLElement;
+  if (event.type === "click" && event.detail > 0 && owner === closedByPress) {
+    closedByPress = null;
+    return;
+  }
   const shown = withoutSpareLines(await items);
   if (shown.length === 0) {
     return;
@@ -85,8 +98,13 @@ export async function showMenu(event: MouseEvent, label: string, items: MenuItem
     menu.remove();
   });
   render(<MenuButtons items={shown} close={() => menu.hidePopover()} />, menu);
-  const under = event.type === "click" && owner.getBoundingClientRect();
-  placeMenu(menu, under ? under.left : event.clientX, under ? under.bottom : event.clientY);
+  if (event.type === "click") {
+    const { left, top, bottom } = owner.getBoundingClientRect();
+    menu.showPopover();
+    placeMenu(menu, left, bottom + menu.offsetHeight > innerHeight ? top - menu.offsetHeight : bottom);
+  } else {
+    placeMenu(menu, event.clientX, event.clientY);
+  }
   // The keyboard's menu key, or its press of a button, has no pointer.
   if ((event as PointerEvent).pointerType === "") {
     menu.querySelector("button")!.focus();
