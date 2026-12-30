@@ -1,6 +1,7 @@
 // The IDE without its front end: the app's states, the commands and what they run, and `ide server run`. The desktop
 // app (Tauri) and the `ide` command build on it; nothing here depends on Tauri.
 pub mod app;
+mod checked_command;
 pub mod claude_code;
 pub mod cli;
 pub mod config;
