@@ -5,9 +5,6 @@
 # Unmaintained or unsound crates fail only when they're ours; Tauri's transitive ones warn.
 unmaintained = "workspace"
 unsound = "workspace"
-ignore = [
-  { id = "RUSTSEC-2026-0724", reason = "Linux only: a local program can cut the app off D-Bus. Until tauri-plugin-single-instance takes zbus 6.9" },
-]
 
 [licenses]
 allow = [
