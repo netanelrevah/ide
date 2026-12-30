@@ -16,8 +16,8 @@ import {
 } from "../ipc/git";
 import type { Call } from "../ipc/runner";
 import { copyItem, showMenu } from "../menu";
-import { ROWS_SHOWN } from "./git-section";
-import { useOnScreen } from "./section";
+import { ROWS_SHOWN } from "./change-list";
+import { GroupRow, moveInRows, useOnScreen } from "./section";
 
 type RunGit = (start: Call) => Promise<string | undefined>;
 type Props = {
@@ -94,24 +94,36 @@ export function Branches({ list, refreshed, onGit }: Props) {
   const [filter, setFilter] = useState("");
   const [localBranches, setLocalBranches] = useState<Branch[]>([]);
   const [remoteBranches, setRemoteBranches] = useState<Branch[]>([]);
+  const [selected, setSelected] = useState<string>();
+  const [listError, setListError] = useState<string>();
   const [error, setError] = useState<string>();
-  const [running, setRunning] = useState(false);
+  const [running, setRunning] = useState<string>();
+  const [note, setNote] = useState<string>();
   const showRemote = remoteOpen || filter !== "";
+  const failToList = ({ message }: Error) =>
+    setListError(message.includes("not a git repository") ? "Not a Git repository." : message);
   useEffect(() => {
     if (onScreen) {
-      list(false).then(setLocalBranches, () => undefined);
+      list(false).then((branches) => {
+        setLocalBranches(branches);
+        setListError(undefined);
+      }, failToList);
     }
   }, [onScreen, refreshed]);
   useEffect(() => {
     if (onScreen && showRemote) {
-      list(true).then(setRemoteBranches, () => undefined);
+      list(true).then(setRemoteBranches, failToList);
     }
   }, [onScreen, showRemote, refreshed]);
-  const run = (start: Call) => {
-    setRunning(true);
+  const run = (start: Call, name: string, done: string) => {
+    setRunning(name);
+    setNote(undefined);
     onGit(start)
-      .then(setError)
-      .finally(() => setRunning(false));
+      .then((gitError) => {
+        setError(gitError);
+        setNote(gitError ? undefined : done);
+      })
+      .finally(() => setRunning(undefined));
   };
   const matching = (branches: Branch[]) =>
     branches.filter((branch) => branch.name.toLowerCase().includes(filter.toLowerCase()));
@@ -119,13 +131,13 @@ export function Branches({ list, refreshed, onGit }: Props) {
     <>
       {branches.slice(0, ROWS_SHOWN).map((branch) => {
         const { name, current, remote, track, time } = branch;
-        const switchToIt = () => run(call_git_switch(name, remote));
+        const switchToIt = () => run(call_git_switch(name, remote), "Switch", `Switched to ${name}.`);
         const deleteIt = () => deleteBranch(onGit, branch).then(setError);
         return (
           // biome-ignore lint/a11y/noStaticElementInteractions: the buttons inside are the controls; the div only catches the right click
           <div
             key={name}
-            class="git-row"
+            class={name === selected ? "git-row selected" : "git-row"}
             onContextMenu={(event) =>
               showMenu(event, "Branch actions", [
                 !current && { label: "Switch to it", action: switchToIt },
@@ -137,8 +149,14 @@ export function Branches({ list, refreshed, onGit }: Props) {
               ])
             }
           >
-            <button class="section-row" title={name} aria-current={current}>
-              <span class="stash-message">{name}</span>
+            <button
+              class="section-row"
+              title={current ? `${name}, checked out here` : name}
+              aria-current={current}
+              onClick={() => setSelected(name)}
+            >
+              <span class="current-mark">{current && "✓"}</span>
+              <span class="row-name">{name}</span>
               {track && (
                 <span class="row-meta" title={track}>
                   {track.replace("ahead ", "↑").replace("behind ", "↓").replace(",", "")}
@@ -147,8 +165,8 @@ export function Branches({ list, refreshed, onGit }: Props) {
               <span class="row-meta age">{relativeTime(time)}</span>
             </button>
             {!current && (
-              <span class="stash-actions">
-                <button class="stage worded" aria-label={`Switch to ${name}`} onClick={switchToIt}>
+              <span class="row-actions">
+                <button class="stage worded" aria-label={`Switch to ${name}`} disabled={!!running} onClick={switchToIt}>
                   Switch
                 </button>
                 <button
@@ -169,20 +187,27 @@ export function Branches({ list, refreshed, onGit }: Props) {
   );
   const [shownLocal, shownRemote] = [matching(localBranches), matching(remoteBranches)];
   return (
-    <section class="context-section" ref={section}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: the rows inside are the controls; the section only catches their arrow keys
+    <section class="context-section" ref={section} onKeyDown={moveInRows}>
       <h2 class="section-header">
         Branches
-        <button disabled={running} title="Get what's new on the remotes" onClick={() => run(call_git_fetch)}>
-          Fetch
+        <button
+          disabled={!!running || !!listError}
+          title="Get what's new on the remotes"
+          onClick={() => run(call_git_fetch, "Fetch", "Fetched.")}
+        >
+          {running === "Fetch" ? "Fetching…" : "Fetch"}
         </button>
         <button
-          disabled={running}
+          disabled={!!running || !!listError}
           title="Bring the remote's commits into this branch"
-          onClick={() => run(call_git_pull)}
+          onClick={() => run(call_git_pull, "Pull", "Pulled.")}
         >
-          Pull
+          {running === "Pull" ? "Pulling…" : "Pull"}
         </button>
-        <button onClick={() => createBranch(onGit, null)}>New…</button>
+        <button disabled={!!listError} onClick={() => createBranch(onGit, null)}>
+          New…
+        </button>
       </h2>
       <input
         type="search"
@@ -198,13 +223,23 @@ export function Branches({ list, refreshed, onGit }: Props) {
             {error}
           </p>
         )}
-        <div class="git-list-header">Local · {shownLocal.length}</div>
-        {rows(shownLocal)}
-        <button class="section-row" aria-expanded={showRemote} onClick={() => setRemoteOpen(!remoteOpen)}>
-          <span class="twisty">{showRemote ? "▾" : "▸"}</span>
-          Remote{showRemote && ` · ${shownRemote.length}`}
-        </button>
-        {showRemote && rows(shownRemote)}
+        {note && <p class="section-note">{note}</p>}
+        {listError ? (
+          <p class="section-note">{listError}</p>
+        ) : (
+          <>
+            <div class="git-list-header">Local · {shownLocal.length}</div>
+            {rows(shownLocal)}
+            <GroupRow
+              label="Remote"
+              count={shownRemote.length}
+              expanded={showRemote}
+              filtering={filter !== ""}
+              onToggle={() => setRemoteOpen(!remoteOpen)}
+            />
+            {showRemote && rows(shownRemote)}
+          </>
+        )}
       </div>
     </section>
   );

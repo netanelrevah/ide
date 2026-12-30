@@ -7,7 +7,7 @@ import { type Change, explainGhError, parseComparison } from "../git/git";
 import { git } from "../git/git-output";
 import { call_gh_pull_request_base, call_git_compare, call_git_compare_base } from "../ipc/git";
 import { showMenu } from "../menu";
-import { ChangeList } from "./change-list";
+import { DiffList, type TreeProps } from "./change-list";
 import { useOnScreen } from "./section";
 
 /** What Changes shows since: the last commit (staged and unstaged), or any other point (every file since it). */
@@ -58,7 +58,7 @@ export function ComparePicker({ against, onAgainst, lastBranch, listBranches }: 
     points.push(`branch:${lastBranch}`);
   }
   return (
-    <div class="compare-with">
+    <div class={against === "commit" ? "compare-with" : "compare-with comparing"}>
       Compare with
       <button
         aria-haspopup="menu"
@@ -78,11 +78,16 @@ export function ComparePicker({ against, onAgainst, lastBranch, listBranches }: 
       >
         {pointName(against)} ▾
       </button>
+      {against !== "commit" && (
+        <button title="Show what's staged and not, and the commit box" onClick={() => onAgainst("commit")}>
+          Back to committing
+        </button>
+      )}
     </div>
   );
 }
 
-type Props = {
+type Props = TreeProps & {
   cwd: string;
   against: Against;
   /** The checked-out branch: its pull request is asked for again when it changes. */
@@ -92,9 +97,6 @@ type Props = {
   untracked: Change[];
   onDiff: (diff: Diff) => void;
   onOpenFile: (path: string) => void;
-  byDirectory: boolean;
-  collapsed: string[];
-  onCollapsed: (collapsed: string[]) => void;
 };
 
 export function ComparedFiles({ cwd, against, branch, refreshed, untracked, onDiff, onOpenFile, ...tree }: Props) {
@@ -104,7 +106,6 @@ export function ComparedFiles({ cwd, against, branch, refreshed, untracked, onDi
   const [point, setPoint] = useState<{ against: Against; name: string | null }>();
   const [compared, setCompared] = useState<{ against: Against; base: string; changes: Change[] }>();
   const [error, setError] = useState<string>();
-  const [open, setOpen] = useState<string>();
   useEffect(() => {
     let stale = false;
     setError(undefined);
@@ -152,14 +153,11 @@ export function ComparedFiles({ cwd, against, branch, refreshed, untracked, onDi
         <div class="git-list-header">{changes ? `Changed files · ${changes.length}` : "Comparing…"}</div>
       )}
       {!error && changes && (
-        <ChangeList
+        <DiffList
           {...tree}
+          name="Compared"
           changes={changes}
-          open={open}
-          onDiff={(change) => {
-            setOpen(change.path);
-            onDiff({ cwd, base: shown.base, head: null, change });
-          }}
+          onDiff={(change) => onDiff({ cwd, base: shown.base, head: null, change })}
           onOpenFile={onOpenFile}
         />
       )}

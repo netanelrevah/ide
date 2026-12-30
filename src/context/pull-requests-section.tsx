@@ -1,7 +1,8 @@
-/* The Context drawer's Pull requests section: GitHub's open ones, through the user's `gh`, in groups each asked for only
-   when opened. One opens to its files, and a file to its diff, from the commits themselves: nothing is checked out
-   until its own button does. */
-import { useEffect, useState } from "preact/hooks";
+/* The Context drawer's Pull requests section: GitHub's open ones, through the user's `gh`, the checked-out branch's
+   first, in groups each asked for only when open and on screen. One opens to its files, and a file to its diff, from
+   the commits themselves: nothing is checked out until its own button does, after asking. */
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { ask } from "../ask";
 import type { Diff } from "../editor/diff-view";
 import {
@@ -14,7 +15,9 @@ import {
 } from "../git/git";
 import { git } from "../git/git-output";
 import {
+  call_gh_branch_pull_request_list,
   call_gh_pull_request_checkout,
+  call_gh_pull_request_create,
   call_gh_pull_request_list,
   call_git_compare,
   call_git_compare_base,
@@ -26,19 +29,26 @@ import {
 import { open_url } from "../ipc/notes";
 import type { Call } from "../ipc/runner";
 import { copyItem, showMenu } from "../menu";
+import { useRemembered } from "../remembered";
 import { withForwardSlashes } from "../window/topbar";
-import { ChangeList } from "./change-list";
+import { DiffList } from "./change-list";
+import { DirectoryToggle, GroupRow, moveInRows, toggleItem, useOnScreen } from "./section";
 
 type Props = {
   cwd: string;
+  /** The checked-out branch; undefined when there is none to push. */
+  branch?: string;
   /** Resolves to git's error, undefined when it succeeded. */
   onGit: (start: Call) => Promise<string | undefined>;
   onDiff: (diff: Diff) => void;
   onOpenFile: (path: string) => void;
   byDirectory: boolean;
+  onByDirectory: (byDirectory: boolean) => void;
 };
 
-const groups: { group: PullRequestGroup; label: string }[] = [
+type Group = PullRequestGroup | "branch";
+const groups: { group: Group; label: string }[] = [
+  { group: "branch", label: "This branch" },
   { group: "review", label: "Waiting for my review" },
   { group: "assigned", label: "Assigned to me" },
   { group: "mine", label: "Created by me" },
@@ -61,33 +71,38 @@ async function compareCommits(cwd: string, { baseHash, headHash }: PullRequest) 
   return { base, changes: parseComparison(await git(cwd, call_git_compare(base, headHash))) };
 }
 
-/* Asks, then checks the pull request out in a folder beside the project's, as a new worktree is. Resolves to what to
-   tell the user. */
-async function checkOutInWorktree(cwd: string, { number, headHash }: PullRequest) {
-  const path = `${withForwardSlashes(cwd)}-worktrees/pull-request-${number}`;
-  const yes = await ask(
-    "New worktree",
-    <>
-      Check #{number} out in <code>{path}</code>?
-    </>,
-  );
-  if (!yes) {
-    return undefined;
-  }
+/* A pull request's worktree is a folder beside the project's, as a new worktree is. */
+const worktreePath = (cwd: string, { number }: PullRequest) =>
+  `${withForwardSlashes(cwd)}-worktrees/pull-request-${number}`;
+
+async function checkOutInWorktree(cwd: string, pull: PullRequest) {
+  const { number, headHash } = pull;
+  const path = worktreePath(cwd, pull);
   await git(cwd, call_git_fetch_commits([headHash]));
   await git(cwd, call_git_worktree_add_detached(path, headHash));
   await open_checkout(cwd, path);
   await git(path, call_gh_pull_request_checkout(number));
-  return `#${number} is checked out in ${path}: open it from the project's + menu.`;
 }
 
-type RowProps = Omit<Props, "onGit"> & { pull: PullRequest; onCheckOut: () => void; onCheckOutInWorktree: () => void };
+type ListProps = Pick<Props, "cwd" | "onDiff" | "onOpenFile" | "byDirectory"> & {
+  /** Changes when the user asks for everything again. */
+  asked: number;
+};
+type RowProps = ListProps & { pull: PullRequest; onCheckOut: () => void; onCheckOutInWorktree: () => void };
 
-function PullRequestRow({ cwd, pull, onDiff, onOpenFile, byDirectory, onCheckOut, onCheckOutInWorktree }: RowProps) {
+function PullRequestRow({
+  cwd,
+  pull,
+  onDiff,
+  onOpenFile,
+  byDirectory,
+  asked,
+  onCheckOut,
+  onCheckOutInWorktree,
+}: RowProps) {
   const [expanded, setExpanded] = useState(false);
   const [compared, setCompared] = useState<{ base: string; changes: Change[] }>();
   const [error, setError] = useState<string>();
-  const [open, setOpen] = useState<string>();
   const [collapsed, setCollapsed] = useState<string[]>([]);
   useEffect(() => {
     if (!expanded) {
@@ -102,9 +117,9 @@ function PullRequestRow({ cwd, pull, onDiff, onOpenFile, byDirectory, onCheckOut
     return () => {
       stale = true;
     };
-  }, [expanded, pull.baseHash, pull.headHash]);
+  }, [expanded, pull.baseHash, pull.headHash, asked]);
   const actions = [
-    { label: "Check out", action: onCheckOut },
+    { label: "Check out…", action: onCheckOut },
     { label: "In a worktree…", action: onCheckOutInWorktree },
     { label: "Open on GitHub", action: () => open_url(pull.url) },
   ];
@@ -141,7 +156,7 @@ function PullRequestRow({ cwd, pull, onDiff, onOpenFile, byDirectory, onCheckOut
         </span>
       </button>
       {expanded && (
-        <div class="pull-request-files">
+        <div class="row-files">
           <div class="pull-request-actions">
             {actions.map(({ label, action }) => (
               <button key={label} onClick={action}>
@@ -159,13 +174,10 @@ function PullRequestRow({ cwd, pull, onDiff, onOpenFile, byDirectory, onCheckOut
             </div>
           )}
           {!error && compared && (
-            <ChangeList
+            <DiffList
+              name={`#${pull.number}`}
               changes={compared.changes}
-              open={open}
-              onDiff={(change) => {
-                setOpen(change.path);
-                onDiff({ cwd, base: compared.base, head: pull.headHash, change });
-              }}
+              onDiff={(change) => onDiff({ cwd, base: compared.base, head: pull.headHash, change })}
               onOpenFile={onOpenFile}
               byDirectory={byDirectory}
               collapsed={collapsed}
@@ -178,27 +190,39 @@ function PullRequestRow({ cwd, pull, onDiff, onOpenFile, byDirectory, onCheckOut
   );
 }
 
-type GroupProps = Omit<Props, "onGit"> & {
-  group: PullRequestGroup;
+type GroupProps = ListProps & {
+  group: Group;
   label: string;
+  branch?: string;
+  expanded: boolean;
+  onToggle: () => void;
   filter: string;
-  /** Changes when the user asks to list them again. */
-  asked: number;
+  onCreate: () => void;
   onCheckOut: (pull: PullRequest) => void;
   onCheckOutInWorktree: (pull: PullRequest) => void;
 };
 
-function PullRequestGroupRows({ group, label, filter, asked, onCheckOut, onCheckOutInWorktree, ...row }: GroupProps) {
-  const [expanded, setExpanded] = useState(false);
+function PullRequestGroupRows({
+  group,
+  label,
+  branch,
+  expanded,
+  onToggle,
+  filter,
+  onCreate,
+  onCheckOut,
+  onCheckOutInWorktree,
+  ...row
+}: GroupProps) {
   const [pulls, setPulls] = useState<PullRequest[]>();
   const [error, setError] = useState<string>();
-  const { cwd } = row;
+  const { cwd, asked } = row;
   useEffect(() => {
     if (!expanded) {
       return;
     }
     let stale = false;
-    git(cwd, call_gh_pull_request_list(group)).then(
+    git(cwd, group === "branch" ? call_gh_branch_pull_request_list(branch!) : call_gh_pull_request_list(group)).then(
       (lines) => {
         if (stale) {
           return;
@@ -215,18 +239,23 @@ function PullRequestGroupRows({ group, label, filter, asked, onCheckOut, onCheck
   const shown = pulls?.filter((pull) => matches(pull, filter));
   return (
     <>
-      <button class="section-row" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <span class="twisty">{expanded ? "▾" : "▸"}</span>
-        {label}
-        {expanded && shown && ` · ${shown.length}`}
-      </button>
+      <GroupRow label={label} count={shown?.length} expanded={expanded} filtering={filter !== ""} onToggle={onToggle} />
       {expanded && error && (
         <p class="git-error" role="alert">
           {error}
         </p>
       )}
       {expanded && !error && !shown && <p class="section-note">Asking GitHub…</p>}
-      {expanded && !error && shown?.length === 0 && <p class="section-note">None{filter && " match"}.</p>}
+      {expanded && !error && shown?.length === 0 && (
+        <p class="section-note">
+          None{filter && " match"}.{" "}
+          {group === "branch" && !filter && (
+            <button class="hint" title="Fill it in on GitHub's page" onClick={onCreate}>
+              Create one…
+            </button>
+          )}
+        </p>
+      )}
       {expanded &&
         !error &&
         shown?.map((pull) => (
@@ -242,23 +271,40 @@ function PullRequestGroupRows({ group, label, filter, asked, onCheckOut, onCheck
   );
 }
 
-export function PullRequests({ onGit, ...props }: Props) {
+export function PullRequests({ onGit, branch, onByDirectory, ...props }: Props) {
+  const section = useRef<HTMLElement>(null);
+  const shown = useRef(false);
+  const onScreen = useOnScreen(section);
+  shown.current ||= onScreen;
+  const [opened, setOpened] = useRemembered<Group[]>("pull-request-groups", ["branch", "review"]);
   const [filter, setFilter] = useState("");
   const [asked, setAsked] = useState(0);
   const [error, setError] = useState<string>();
   const [note, setNote] = useState<string>();
-  const reportCheckout = (checkout: Promise<{ error?: string; note?: string }>) => {
+  /* `start` resolves to an error, undefined when it succeeded. */
+  const run = async (doing: string, done: string, start: () => Promise<string | undefined>) => {
     setError(undefined);
-    setNote("Checking out…");
-    checkout.then((outcome) => {
-      setError(outcome.error && explainGhError(outcome.error));
-      setNote(outcome.note);
-    });
+    setNote(doing);
+    const failure = await start();
+    setError(failure && explainGhError(failure));
+    setNote(failure ? undefined : done);
+  };
+  const askCheckout = async (
+    title: string,
+    question: ComponentChildren,
+    done: string,
+    start: () => Promise<string | undefined>,
+  ) => {
+    if (await ask(title, question)) {
+      run("Checking out…", done, start);
+    }
   };
   return (
-    <section class="context-section">
+    // biome-ignore lint/a11y/noStaticElementInteractions: the rows inside are the controls; the section only catches their arrow keys
+    <section class="context-section" ref={section} onKeyDown={moveInRows}>
       <h2 class="section-header">
         Pull requests
+        <DirectoryToggle pressed={props.byDirectory} onToggle={onByDirectory} />
         <button title="Ask GitHub again" onClick={() => setAsked(asked + 1)}>
           Refresh
         </button>
@@ -278,28 +324,51 @@ export function PullRequests({ onGit, ...props }: Props) {
           </p>
         )}
         {note && <p class="section-note">{note}</p>}
-        {groups.map((group) => (
-          <PullRequestGroupRows
-            key={group.group}
-            {...props}
-            {...group}
-            filter={filter}
-            asked={asked}
-            onCheckOut={(pull) =>
-              reportCheckout(
-                onGit(call_gh_pull_request_checkout(pull.number)).then((gitError) => ({ error: gitError })),
-              )
-            }
-            onCheckOutInWorktree={(pull) =>
-              reportCheckout(
-                checkOutInWorktree(props.cwd, pull).then(
-                  (message) => ({ note: message }),
-                  (failure) => ({ error: failure instanceof Error ? failure.message : String(failure) }),
-                ),
-              )
-            }
-          />
-        ))}
+        {groups
+          .filter(({ group }) => group !== "branch" || branch)
+          .map(({ group, label }) => (
+            <PullRequestGroupRows
+              key={group === "branch" ? `branch:${branch}` : group}
+              {...props}
+              group={group}
+              label={label}
+              branch={branch}
+              expanded={shown.current && (filter !== "" || opened.includes(group))}
+              onToggle={() => setOpened(toggleItem(opened, group))}
+              filter={filter}
+              asked={asked}
+              onCreate={() =>
+                run("Opening GitHub…", "Fill it in on GitHub, then press Refresh.", () =>
+                  onGit(call_gh_pull_request_create),
+                )
+              }
+              onCheckOut={(pull) =>
+                askCheckout(
+                  "Check out the pull request",
+                  <>
+                    Switch this folder to <code>{pull.head}</code>, #{pull.number}'s branch?
+                  </>,
+                  `#${pull.number} is checked out.`,
+                  () => onGit(call_gh_pull_request_checkout(pull.number)),
+                )
+              }
+              onCheckOutInWorktree={(pull) => {
+                const path = worktreePath(props.cwd, pull);
+                askCheckout(
+                  "New worktree",
+                  <>
+                    Check #{pull.number} out in <code>{path}</code>?
+                  </>,
+                  `#${pull.number} is checked out in ${path}: open it from the project's + menu.`,
+                  () =>
+                    checkOutInWorktree(props.cwd, pull).then(
+                      () => undefined,
+                      (failure) => (failure instanceof Error ? failure.message : String(failure)),
+                    ),
+                );
+              }}
+            />
+          ))}
       </div>
     </section>
   );

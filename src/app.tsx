@@ -289,7 +289,6 @@ function Project(props: ProjectProps) {
       file.setDiff(diff);
       onShowEditor();
     },
-    onShowOutputs: showGitOutputs,
     actions: (
       <button
         aria-pressed={view === "git-outputs"}

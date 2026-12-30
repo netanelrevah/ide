@@ -1,20 +1,21 @@
 // Git commands, one per operation the IDE uses: the webview sends the paths, Rust builds and runs git (git.rs).
 use super::caller::Caller;
-use super::commands::Commands;
+use super::commands::{Commands, Project};
 use super::runner::Run;
 use crate::git::{
-    Repository, build_add_pipeline, build_branch_create_pipeline, build_branch_delete_pipeline,
-    build_branch_list_pipeline, build_check_ignore_pipeline, build_commit_pipeline, build_compare_pipeline,
-    build_diff_numstat_pipeline, build_diff_pipeline, build_fetch_commits_pipeline, build_fetch_pipeline,
-    build_hash_pipeline, build_init_pipeline, build_last_commits_pipeline, build_ls_files_pipeline,
-    build_pull_pipeline, build_push_pipeline, build_remote_branch_delete_pipeline, build_reset_pipeline,
-    build_show_base_pipeline, build_stash_list_pipeline, build_stash_pipeline, build_stash_push_pipeline,
-    build_status_pipeline, build_switch_pipeline, build_worktree_add_detached_pipeline, build_worktree_add_pipeline,
+    Operation, Repository, build_abort_pipeline, build_add_pipeline, build_branch_create_pipeline,
+    build_branch_delete_pipeline, build_branch_list_pipeline, build_check_ignore_pipeline, build_commit_pipeline,
+    build_compare_pipeline, build_diff_numstat_pipeline, build_diff_pipeline, build_fetch_commits_pipeline,
+    build_fetch_pipeline, build_hash_pipeline, build_init_pipeline, build_last_commits_pipeline,
+    build_ls_files_pipeline, build_parents_pipeline, build_pull_pipeline, build_push_pipeline,
+    build_remote_branch_delete_pipeline, build_reset_pipeline, build_restore_pipeline, build_show_base_pipeline,
+    build_stash_list_pipeline, build_stash_pipeline, build_stash_push_pipeline, build_status_pipeline,
+    build_switch_pipeline, build_worktree_add_detached_pipeline, build_worktree_add_pipeline,
     build_worktree_list_pipeline, build_worktree_remove_pipeline, check_hash,
 };
 use crate::github::{
-    PullRequests, build_pull_request_base_pipeline, build_pull_request_checkout_pipeline,
-    build_pull_request_list_pipeline,
+    PullRequests, build_branch_pull_request_list_pipeline, build_pull_request_base_pipeline,
+    build_pull_request_checkout_pipeline, build_pull_request_create_pipeline, build_pull_request_list_pipeline,
 };
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -67,7 +68,19 @@ pub fn add(commands: Commands) -> Commands {
             run.start(caller, |_, Maybe { path }| build_reset_pipeline(path.as_deref()))
         })
         .add("call_git_commit", |caller, run: Run<Commit>| {
-            run.start(caller, |_, Commit { message }| build_commit_pipeline(&message))
+            run.start(caller, |_, Commit { message, amend }| {
+                build_commit_pipeline(message.as_deref(), amend)
+            })
+        })
+        .add("call_git_restore", |caller, run: Run<File>| {
+            run.start(caller, |_, File { path }| build_restore_pipeline(&path))
+        })
+        .add("call_git_abort", |caller, run: Run<Abort>| {
+            run.start(caller, |_, Abort { operation }| build_abort_pipeline(operation))
+        })
+        .add("read_git_operation", |caller, Project { cwd }: Project| {
+            caller.check_project(&cwd)?;
+            Ok::<_, String>(Repository::new(cwd).read_operation())
         })
         .add("call_git_stash_list", |caller, run: Run<IgnoredAny>| {
             run.start(caller, |_, _| build_stash_list_pipeline())
@@ -77,19 +90,19 @@ pub fn add(commands: Commands) -> Commands {
                 build_stash_push_pipeline(message.as_deref(), untracked)
             })
         })
-        .add("call_git_stash_show", |caller, run: Run<Stashed>| {
-            run.start(caller, |_, Stashed { index }| {
-                build_stash_pipeline(&["show", "--patch", "--include-untracked"], index)
+        .add("call_git_parents", |caller, run: Run<Hash>| {
+            run.start_with_input(caller, |_, Hash { hash }| {
+                Ok((build_parents_pipeline(check_hash(&hash)?), None))
             })
         })
         .add("call_git_stash_apply", |caller, run: Run<Stashed>| {
-            run.start(caller, |_, Stashed { index }| build_stash_pipeline(&["apply"], index))
+            run.start(caller, |_, Stashed { index }| build_stash_pipeline("apply", index))
         })
         .add("call_git_stash_pop", |caller, run: Run<Stashed>| {
-            run.start(caller, |_, Stashed { index }| build_stash_pipeline(&["pop"], index))
+            run.start(caller, |_, Stashed { index }| build_stash_pipeline("pop", index))
         })
         .add("call_git_stash_drop", |caller, run: Run<Stashed>| {
-            run.start(caller, |_, Stashed { index }| build_stash_pipeline(&["drop"], index))
+            run.start(caller, |_, Stashed { index }| build_stash_pipeline("drop", index))
         })
         .add("call_git_branch_list", |caller, run: Run<Branches>| {
             run.start(caller, |_, Branches { remote }| build_branch_list_pipeline(remote))
@@ -153,6 +166,14 @@ pub fn add(commands: Commands) -> Commands {
         .add("call_gh_pull_request_list", |caller, run: Run<Group>| {
             run.start(caller, |_, Group { group }| build_pull_request_list_pipeline(group))
         })
+        .add("call_gh_branch_pull_request_list", |caller, run: Run<Branch>| {
+            run.start(caller, |_, Branch { branch }| {
+                build_branch_pull_request_list_pipeline(&branch)
+            })
+        })
+        .add("call_gh_pull_request_create", |caller, run: Run<IgnoredAny>| {
+            run.start(caller, |_, _| build_pull_request_create_pipeline())
+        })
         .add("call_gh_pull_request_base", |caller, run: Run<IgnoredAny>| {
             run.start(caller, |_, _| build_pull_request_base_pipeline())
         })
@@ -205,7 +226,18 @@ struct Maybe {
 
 #[derive(Deserialize)]
 struct Commit {
-    message: String,
+    message: Option<String>,
+    amend: bool,
+}
+
+#[derive(Deserialize)]
+struct Abort {
+    operation: Operation,
+}
+
+#[derive(Deserialize)]
+struct Hash {
+    hash: String,
 }
 
 #[derive(Deserialize)]

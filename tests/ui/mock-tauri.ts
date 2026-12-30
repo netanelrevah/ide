@@ -23,8 +23,9 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     it answers initialize and publishes one error on every opened file's first word; `exitsFirst`: the first server
     started exits with 2 before it answers; `messages`: what it asks to show the user (window/showMessage) once a file
     opens; `hover`: its markdown for any place in the code; `languageServerSettings`: "project:language" → what Rust
-    holds for it (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset); `notes`: a list's
-    name → its items, in every project; `failedNoteReads`: how many read_notes fail first;
+    holds for it (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset);
+    `gitOperation`: the merge or the like stopped midway (none when unset); `notes`: a list's name → its items, in
+    every project; `failedNoteReads`: how many read_notes fail first;
     `windowFile`: when set the page is that file's window, `ide desktop open-file`'s. */
 export type Scenario = {
   languageServer?: {
@@ -51,6 +52,7 @@ export type Scenario = {
   listed?: Terminal[];
   notOnPath?: string[];
   updateFolder?: string;
+  gitOperation?: string;
   notes?: Record<string, Note[]>;
   failedNoteReads?: number;
   windowFile?: WindowFile;
@@ -98,6 +100,7 @@ const {
   languageServer = {},
   languageServerSettings = {},
   updateFolder,
+  gitOperation,
   notes = {},
   failedNoteReads = 0,
   windowFile,
@@ -385,6 +388,8 @@ mockIPC(
           .sort(([a, aFolder], [b, bFolder]) => Number(bFolder) - Number(aFolder) || a.localeCompare(b))
           .map(([name, folder]) => [name, folder, Date.now() - 2 * 60 * 60 * 1000]);
       }
+      case "read_git_operation":
+        return gitOperation ?? null;
       case "open_checkout":
         checkProject(args.cwd);
         if (!stdout.call_git_worktree_list?.includes(`worktree ${args.checkout}`)) {

@@ -1746,14 +1746,23 @@ test("every checkout's shells show under it at once, any one a click away; a wor
   await expect(shellsOf("feature").getByRole("tab")).toHaveCount(2);
 });
 
-test("stashes under the changes: apply / drop (asked) / a click's diff run on the hash's index in a fresh list; Stash takes a message and untracked", async ({
+test("stashes under the changes: apply / drop (asked) run on the hash's index in a fresh list; one opens to its files, untracked too, and a file to its diff; Stash takes a message and untracked", async ({
   page,
 }) => {
+  const [parent, untracked] = ["c".repeat(40), "d".repeat(40)];
   await launch(page, {
     projects: [alpha],
     stdout: {
       [status]: ["## main", " M src/main.ts", "?? notes.txt"],
       call_git_stash_list: ["a1\t2 hours ago\tOn main: newer", "b2\t3 days ago\tOn main: older"],
+      "call_git_parents b2": [parent, "e".repeat(40), untracked],
+      [`call_git_compare ${parent} b2`]: [":100644 100644 1a2b3c4 5d6e7f8 M\tlogin.ts", "1\t1\tlogin.ts"],
+      [`call_git_compare 4b825dc642cb6eb9a060e54bf8d69288fbee4904 ${untracked}`]: [
+        ":000000 100644 0000000 1a2b3c4 A\tdraft.ts",
+        "1\t0\tdraft.ts",
+      ],
+      [`call_git_show_commit ${parent} login.ts`]: ["before"],
+      "call_git_show_commit b2 login.ts": ["stashed"],
     },
   });
   const stashCalls = async () =>
@@ -1767,17 +1776,17 @@ test("stashes under the changes: apply / drop (asked) / a click's diff run on th
   await older.getByRole("button", { name: /^Drop/ }).click();
   await expect(question).toContainText("On main: older");
   await question.getByRole("button", { name: "Yes" }).click();
-  await older.locator(".stash-message").click();
-  await expect(page.locator(".output .run b", { hasText: "call_git_stash_show 1" })).toBeVisible();
-  await page.locator(".git-list-header", { hasText: "Changes" }).hover();
-  await page.getByRole("button", { name: "Stash", exact: true }).click();
+  await older.locator(".row-name").click();
+  await expect(page.locator(".row-files .section-row")).toContainText(["login.ts", "draft.ts"]);
+  await page.locator(".row-files .section-row", { hasText: "login.ts" }).click();
+  await expect(page.getByRole("region", { name: "Diff" })).toContainText("stashed");
+  await page.getByRole("button", { name: "Stash…", exact: true }).click();
   await question.getByRole("checkbox").check();
   await question.getByRole("textbox", { name: "Stash message" }).fill("--all");
   await question.getByRole("textbox", { name: "Stash message" }).press("Enter");
   await expect.poll(stashCalls).toEqual([
     ["call_git_stash_apply", 1],
     ["call_git_stash_drop", 1],
-    ["call_git_stash_show", 1],
     ["call_git_stash_push", { message: "--all", untracked: true }],
   ]);
 });
@@ -1896,7 +1905,7 @@ test("Compare with a branch lists every file since it, untracked too, in place o
   await expect(diff).toHaveCount(0);
 });
 
-test("pull requests: a group is asked for once opened; one lists its files without a checkout; Check out runs gh", async ({
+test("pull requests: a group is asked for once opened, all by the filter; one lists its files without a checkout; Check out asks, then runs gh; the branch without one offers to create it", async ({
   page,
 }) => {
   const pull = {
@@ -1916,6 +1925,7 @@ test("pull requests: a group is asked for once opened; one lists its files witho
   await launch(page, {
     projects: [alpha],
     stdout: {
+      [status]: ["## main"],
       "call_gh_pull_request_list review": [JSON.stringify(pull)],
       [`call_git_compare_base ${base} ${head}`]: [base],
       [`call_git_compare ${base} ${head}`]: [":000000 100644 0000000 1a2b3c4 A\tlogin.ts", "1\t0\tlogin.ts"],
@@ -1923,22 +1933,168 @@ test("pull requests: a group is asked for once opened; one lists its files witho
     },
     stderr: { "call_gh_pull_request_list all": ["To get started with GitHub CLI, please run:  gh auth login"] },
   });
+  const question = page.getByRole("dialog");
+  const lists = async () => (await calls(page, "call_gh_pull_request_list")).length;
+  await expect(page.locator(".git-list-header, .section-note").first()).toBeAttached();
+  expect(await lists()).toBe(0);
   await showSidebarTab(page, "Pull requests");
-  await expect(page.getByRole("button", { name: "Waiting for my review" })).toBeVisible();
-  expect(await calls(page, "call_gh_pull_request_list")).toEqual([]);
-  await page.getByRole("button", { name: "Waiting for my review" }).click();
   await expect(page.locator(".pull-request-detail")).toContainText("checks passed · needs review");
+  expect(await lists()).toBe(1);
   await page.locator(".pull-request").click();
-  await page.locator(".pull-request-files .section-row", { hasText: "login.ts" }).click();
+  await page.locator(".row-files .section-row", { hasText: "login.ts" }).click();
   await expect(page.getByRole("region", { name: "Diff" })).toContainText("login()");
-  expect(await calls(page, "call_gh_pull_request_checkout")).toEqual([]);
   await showSidebarTab(page, "Pull requests");
-  await page.getByRole("button", { name: "Check out", exact: true }).click();
-  await expect
-    .poll(async () => (await calls(page, "call_gh_pull_request_checkout")).map((args) => args.number))
-    .toEqual([12]);
-  await page.getByRole("button", { name: "All open" }).click();
+  await page.getByRole("button", { name: "Check out…" }).click();
+  await question.getByRole("button", { name: "No" }).click();
+  expect(await calls(page, "call_gh_pull_request_checkout")).toEqual([]);
+  await page.getByRole("button", { name: "Check out…" }).click();
+  await question.getByRole("button", { name: "Yes" }).click();
+  await expect(page.getByText("#12 is checked out.")).toBeVisible();
+  await page.getByRole("button", { name: "Create one…" }).click();
+  await expect.poll(() => calls(page, "call_gh_pull_request_create")).toHaveLength(1);
+  await page.getByRole("searchbox", { name: "Filter pull requests" }).fill("login");
   await expect(page.getByRole("alert")).toContainText("run gh auth login");
+});
+
+test("a pull request's files that failed to load are asked for again by Refresh", async ({ page }) => {
+  const pull = { number: 12, title: "Fix", url: "", draft: false, author: "dana", base: "main", baseHash: base };
+  const compare = `call_git_compare_base ${base} ${head}`;
+  await launch(page, {
+    projects: [alpha],
+    stdout: {
+      "call_gh_pull_request_list review": [
+        JSON.stringify({
+          ...pull,
+          head: "fix",
+          headHash: head,
+          updated: "2024-01-01T00:00:00Z",
+          review: "",
+          checks: "",
+        }),
+      ],
+      [compare]: [base],
+      [`call_git_compare ${base} ${head}`]: [":000000 100644 0000000 1a2b3c4 A\tlogin.ts", "1\t0\tlogin.ts"],
+    },
+    stderr: { [compare]: ["fatal: no network"] },
+  });
+  await showSidebarTab(page, "Pull requests");
+  await page.locator(".pull-request").click();
+  await expect(page.getByRole("alert")).toHaveText("fatal: no network");
+  await page.evaluate((key) => delete window.scenario.stderr![key], compare);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.locator(".row-files .section-row")).toContainText("login.ts");
+});
+
+test("a merge stopped by conflicts says so and holds the commit until they're marked resolved; Abort asks", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    gitOperation: "merge",
+    stdout: { [status]: ["## main", "UU src/both.ts", "M  src/staged.ts"] },
+  });
+  await expect(page.locator(".git-list-header")).toContainText(["Conflicts · 1", "Staged · 1", "Changes · 0"]);
+  await expect(page.getByText("Resolve the conflicts to commit.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Commit", exact: true })).toBeDisabled();
+  await page.locator(".git-row", { hasText: "both.ts" }).hover();
+  await page.getByRole("button", { name: "Mark resolved src/both.ts" }).click();
+  await expect.poll(() => stagings(page)).toEqual([["call_git_add", "src/both.ts"]]);
+  await page.getByRole("button", { name: "Abort…" }).click();
+  expect(await calls(page, "call_git_abort")).toEqual([]);
+  await page.getByRole("dialog").getByRole("button", { name: "Yes" }).click();
+  await expect.poll(() => calls(page, "call_git_abort")).toMatchObject([{ operation: "merge" }]);
+});
+
+test("↶ discards a file's changes and deletes an untracked one, each after asking", async ({ page }) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: { [status]: ["## main", " M src/main.ts", "?? notes.txt"] },
+  });
+  const discard = async (path: string, answer: string) => {
+    await page.locator(`.git-row:has([title="${path}"])`).hover();
+    await page.getByRole("button", { name: `Discard ${path}` }).click();
+    await page.getByRole("dialog").getByRole("button", { name: answer }).click();
+  };
+  await discard("src/main.ts", "No");
+  await discard("src/main.ts", "Yes");
+  await discard("notes.txt", "Yes");
+  await expect
+    .poll(async () => (await calls(page, "call_git_restore")).map((args) => args.path))
+    .toEqual(["src/main.ts"]);
+  await expect.poll(async () => (await calls(page, "delete_file")).map((args) => args.path)).toEqual(["notes.txt"]);
+});
+
+test("with nothing staged Commit takes every change; the message survives a reload; Amend is in ▾, whose second click closes it", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], stdout: { [status]: ["## main", " M src/main.ts"] } });
+  const box = page.getByRole("textbox", { name: "Commit message" });
+  const commits = async () => (await calls(page, "call_git_commit")).map((args) => [args.message, args.amend]);
+  await expect(page.getByText("Write a message to commit.")).toBeVisible();
+  await box.fill("half done");
+  await page.reload();
+  await expect(box).toHaveValue("half done");
+  await page.getByRole("button", { name: "Commit all" }).click();
+  await expect(box).toHaveValue("");
+  expect(await stagings(page)).toEqual([["call_git_add", null]]);
+  expect(await commits()).toEqual([["half done", false]]);
+  const more = page.getByRole("button", { name: "More commit actions" });
+  await more.click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Amend the last commit with all"]);
+  await more.click();
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  await more.click();
+  await page.getByRole("menuitem").click();
+  await expect.poll(commits).toEqual([
+    ["half done", false],
+    [null, true],
+  ]);
+});
+
+test("a clean project says No changes", async ({ page }) => {
+  await launch(page, { projects: [alpha], stdout: { [status]: ["## main"] } });
+  await expect(page.getByText("No changes.")).toBeVisible();
+});
+
+test("a list over 500 shows the rest when asked and filters by path", async ({ page }) => {
+  const many = Array.from({ length: 620 }, (_, index) => `?? out/file-${index}.txt`);
+  await launch(page, { projects: [alpha], stdout: { [status]: ["## main", ...many] } });
+  const rows = page.locator(".git-row");
+  await expect(rows).toHaveCount(500);
+  await page.getByRole("button", { name: "Show 120 more" }).click();
+  await expect(rows).toHaveCount(620);
+  await page.getByRole("searchbox", { name: "Filter changes files" }).fill("FILE-61");
+  await expect(rows).toHaveCount(11);
+});
+
+test("arrow keys move in the lists, from the filter down; Right and Left open and close a group", async ({ page }) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: { call_git_branch_list: ["*\trefs/heads/main\t\t1700000000", " \trefs/heads/fix\t\t1600000000"] },
+  });
+  await showSidebarTab(page, "Branches");
+  const remote = page.getByRole("button", { name: /Remote/ });
+  const main = page.locator(".section-row[title^=main]");
+  await expect(main).toBeVisible();
+  await page.getByRole("searchbox", { name: "Filter branches" }).press("ArrowDown");
+  await expect(main).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".section-row[title=fix]")).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(remote).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(remote).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("ArrowLeft");
+  await expect(remote).toHaveAttribute("aria-expanded", "false");
+});
+
+test("a branch behind its upstream has Pull beside Commit", async ({ page }) => {
+  await launch(page, {
+    projects: [alpha],
+    stdout: { [status]: ["## main...origin/main [ahead 1, behind 2]"] },
+  });
+  await page.getByRole("button", { name: "Pull ↓2 ↑1" }).click();
+  await expect.poll(() => calls(page, "call_git_pull")).toHaveLength(1);
 });
 
 test("Push sits beside Commit with the commits it sends; Force push in its ▾ only when asked; git's error shows over the box", async ({
@@ -1946,7 +2102,7 @@ test("Push sits beside Commit with the commits it sends; Force push in its ▾ o
 }) => {
   await launch(page, {
     projects: [alpha],
-    stdout: { [status]: ["## main...origin/main [ahead 1, behind 2]"] },
+    stdout: { [status]: ["## main...origin/main [ahead 1]"] },
     stderr: { call_git_push: ["rejected"] },
   });
   const question = page.getByRole("dialog");
@@ -1956,7 +2112,7 @@ test("Push sits beside Commit with the commits it sends; Force push in its ▾ o
     await page.getByRole("menuitem", { name: "Force push…" }).click();
     await question.getByRole("button", { name: answer }).click();
   };
-  await page.getByRole("button", { name: "Push ↑1 ↓2" }).click();
+  await page.getByRole("button", { name: "Push ↑1" }).click();
   await expect(page.getByRole("alert")).toHaveText("rejected");
   expect(await pushes()).toEqual([false]);
   await forcePush("No");
@@ -1998,7 +2154,7 @@ test("Commit (and Ctrl+Enter) is off without a message; it commits the message w
   await expect(page.getByRole("tab", { name: /git outputs/ }).getByRole("img", { name: "Failed" })).toBeVisible();
 });
 
-test("Git's ⋮ shows a folder tree, folders first; a folder stages whole; view and folds survive a reload", async ({
+test("Group by directory shows a folder tree, folders first; a folder stages whole; view and folds survive a reload", async ({
   page,
 }) => {
   await launch(page, {
@@ -2007,10 +2163,7 @@ test("Git's ⋮ shows a folder tree, folders first; a folder stages whole; view 
   });
   const folders = page.locator(".git-row > [aria-expanded]");
   const rows = page.locator(".git-row > .section-row");
-  const toggle = async () => {
-    await page.getByRole("button", { name: "Git view options" }).click();
-    await page.getByRole("menuitemcheckbox", { name: "Group by directory" }).click();
-  };
+  const toggle = () => page.getByRole("button", { name: "Group by directory" }).click();
   await expect(page.locator(".git-row .row-secondary", { hasText: "src/ui" })).toHaveCount(1);
   await toggle();
   await expect(rows).toHaveCount(7);

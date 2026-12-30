@@ -16,12 +16,16 @@ import {
   statusByPath,
 } from "../git/git";
 import { git } from "../git/git-output";
+import { delete_file } from "../ipc/files";
 import {
   call_git_branch_list,
   call_git_diff_numstat,
   call_git_init,
+  call_git_restore,
   call_git_stash_list,
   call_git_status,
+  type GitOperation,
+  read_git_operation,
 } from "../ipc/git";
 import type { Call } from "../ipc/runner";
 import { onGitChanged, unwatch, watch } from "../ipc/watcher";
@@ -37,7 +41,6 @@ type Props = {
   path: string;
   onOpen: (path: string) => void;
   onDiff: (diff: Diff) => void;
-  onShowOutputs: () => void;
   actions?: ComponentChildren;
 };
 
@@ -48,20 +51,22 @@ function describeChange(listName: string, { status, added, deleted }: Change) {
   return added === undefined ? listName : `${listName} +${added} −${deleted}`;
 }
 
-/* "staged +24 −10, changed +1 −0", "untracked", or "" when unchanged. */
-const describeFileState = ({ staged, changes }: Status, path: string) =>
+/* "staged +24 −10, changed +1 −0", "untracked", "in conflict", or "" when unchanged. */
+const describeFileState = ({ conflicts, staged, changes }: Status, path: string) =>
   [
+    ...conflicts.filter((change) => change.path === path).map(() => "in conflict"),
     ...staged.filter((change) => change.path === path).map((change) => describeChange("staged", change)),
     ...changes.filter((change) => change.path === path).map((change) => describeChange("changed", change)),
   ].join(", ");
 
 /* `path` is the open file (absolute). `statuses`: each changed path's status letter, for the search tree. */
-export function useContextPages({ cwd, path, onOpen, onDiff, onShowOutputs, actions }: Props): {
+export function useContextPages({ cwd, path, onOpen, onDiff, actions }: Props): {
   pages: ContextPage[];
   statuses: Map<string, string>;
   fileGitState: string;
 } {
   const [status, setStatus] = useState<Status | string>();
+  const [operation, setOperation] = useState<GitOperation | null>();
   const [stashes, setStashes] = useState<Stash[]>([]);
   const [refreshed, setRefreshed] = useState(0);
   const [byDirectory, setByDirectory] = useRemembered("git-by-directory", false); // a view choice, the same in every project
@@ -78,12 +83,17 @@ export function useContextPages({ cwd, path, onOpen, onDiff, onShowOutputs, acti
               git(cwd, call_git_diff_numstat(true)),
               git(cwd, call_git_diff_numstat(false)),
               git(cwd, call_git_stash_list),
-            ]).then(([stagedLines, unstagedLines, stashLines]) => {
+              read_git_operation(cwd),
+            ]).then(([stagedLines, unstagedLines, stashLines, stopped]) => {
               setStatus(parseStatus(statusLines, stagedLines, unstagedLines));
               setStashes(parseStashes(stashLines));
+              setOperation(stopped);
             }),
           )
-          .catch((failure: Error) => setStatus(failure.message))
+          .catch((failure: Error) => {
+            setStatus(failure.message);
+            setOperation(null);
+          })
           .finally(() => setRefreshed((count) => count + 1)),
       ),
     [cwd],
@@ -96,6 +106,16 @@ export function useContextPages({ cwd, path, onOpen, onDiff, onShowOutputs, acti
       },
       (failure: Error) => failure.message,
     );
+  const discard = (change: Change) =>
+    change.status === "U"
+      ? delete_file(cwd, change.path).then(
+          () => {
+            refresh();
+            return undefined;
+          },
+          (failure) => String(failure),
+        )
+      : runGit(call_git_restore(change.path));
   // On the stash's index in a fresh list: one stashed or dropped since the shown list moved it.
   const runOnStash = (hash: string, start: (index: number) => Call) =>
     git(cwd, call_git_stash_list).then(
@@ -147,15 +167,18 @@ export function useContextPages({ cwd, path, onOpen, onDiff, onShowOutputs, acti
           : "Changes",
       content: (
         <Git
+          cwd={cwd}
           status={status}
+          operation={operation}
           open={open}
           actions={actions}
           onOpen={openRelative}
+          onDiff={onDiff}
           onInit={init}
           onGit={runGit}
+          onDiscard={discard}
           stashes={stashes}
           onStash={runOnStash}
-          onShowOutputs={onShowOutputs}
           byDirectory={byDirectory}
           onByDirectory={setByDirectory}
           collapsed={collapsed}
@@ -208,7 +231,15 @@ export function useContextPages({ cwd, path, onOpen, onDiff, onShowOutputs, acti
       name: "Pull requests",
       label: "Pull requests",
       content: (
-        <PullRequests cwd={cwd} onGit={runGit} onDiff={onDiff} onOpenFile={openRelative} byDirectory={byDirectory} />
+        <PullRequests
+          cwd={cwd}
+          branch={typeof status === "object" && status.upstream !== undefined ? status.branch : undefined}
+          onGit={runGit}
+          onDiff={onDiff}
+          onOpenFile={openRelative}
+          byDirectory={byDirectory}
+          onByDirectory={setByDirectory}
+        />
       ),
     },
   ];

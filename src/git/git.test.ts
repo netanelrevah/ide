@@ -133,9 +133,12 @@ test("branch bars move along by the local edits, a line changed in both is local
   assert.deepEqual(branch, [3, 7, 11]);
 });
 
-test("splits staged and unstaged with their counts", () => {
+test("splits conflicts, staged and unstaged with their counts", () => {
   const status = [
     "## main...origin/main [ahead 1]",
+    "UU src/both.ts",
+    "AA src/twice.ts",
+    "DU src/gone.ts",
     "MM src/app.tsx",
     "A  src/git.ts",
     " D old.txt",
@@ -146,6 +149,11 @@ test("splits staged and unstaged with their counts", () => {
   assert.deepEqual(parseStatus(status, staged, unstaged), {
     branch: "main",
     upstream: { ahead: 1, behind: 0 },
+    conflicts: [
+      { status: "C", path: "src/both.ts" },
+      { status: "C", path: "src/twice.ts" },
+      { status: "C", path: "src/gone.ts" },
+    ],
     staged: [
       { status: "M", path: "src/app.tsx", added: 3, deleted: 1 },
       { status: "A", path: "src/git.ts", added: 20, deleted: 0 },

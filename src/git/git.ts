@@ -88,20 +88,23 @@ export function changeBarLines(branchDiff: string[], localDiff: string[]) {
   return { branch, local: expand(changedLines(localDiff)) };
 }
 
-/** One file in Staged or Changes. `status`: git's letter (M, A, D, T), U for untracked; counts absent for binary or untracked. */
+/** One changed file. `status`: git's letter (M, A, D, T), U for untracked, C in conflict; counts absent for these two and
+    for binary. */
 export type Change = { status: string; path: string; added?: number; deleted?: number };
 /** `upstream`: how far the branch is from it as last fetched; null when it has none (or it's gone), undefined with nothing
     to push: a detached HEAD, no commit yet. */
 export type Status = {
   branch: string;
   upstream: { ahead: number; behind: number } | null | undefined;
+  /** In neither of the two lists under it until they're staged, resolved. */
+  conflicts: Change[];
   staged: Change[];
   changes: Change[];
 };
 
 /** Each changed path's letter, its staged one over its unstaged one ("AM" is A); a rename under its new path. */
-export const statusByPath = (status: Status) =>
-  new Map([...status.changes, ...status.staged].map((change) => [change.path.split(" -> ").at(-1)!, change.status]));
+export const statusByPath = ({ conflicts, staged, changes }: Status) =>
+  new Map([...changes, ...staged, ...conflicts].map((change) => [change.path.split(" -> ").at(-1)!, change.status]));
 
 export const folderStatuses = (statuses: Map<string, string>) =>
   new Map(
@@ -201,6 +204,9 @@ export function explainGhError(error: string) {
   if (error.includes("no pull requests found")) {
     return "This branch has no pull request.";
   }
+  if (error.includes("must first push the current branch")) {
+    return "Push the branch first.";
+  }
   return error;
 }
 
@@ -292,7 +298,9 @@ export function parseComparison(lines: string[]): Change[] {
 
 /** `git status --porcelain=v1 --branch --no-renames` lines, then those of `git diff [--cached] --numstat`. */
 export function parseStatus(statusLines: string[], stagedLines: string[], unstagedLines: string[]): Status {
-  const [head = "", ...entries] = statusLines;
+  const [head = "", ...allEntries] = statusLines;
+  const inConflict = (entry: string) => /^(U.|.U|AA|DD) /.test(entry);
+  const entries = allEntries.filter((entry) => !inConflict(entry));
   const [stagedCounts, unstagedCounts] = [countsByPath(stagedLines), countsByPath(unstagedLines)];
   const parseEntry = (status: string, entry: string, counts: Map<string, object>) => {
     const path = unquotePath(entry.slice(3));
@@ -306,6 +314,7 @@ export function parseStatus(statusLines: string[], stagedLines: string[], unstag
   return {
     branch,
     upstream: pushable ? upstream : undefined,
+    conflicts: allEntries.filter(inConflict).map((entry) => ({ status: "C", path: unquotePath(entry.slice(3)) })),
     staged: entries
       .filter((entry) => !" ?".includes(entry[0]!))
       .map((entry) => parseEntry(entry[0]!, entry, stagedCounts)),

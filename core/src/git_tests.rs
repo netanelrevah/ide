@@ -154,9 +154,10 @@ fn a_path_never_reads_as_an_option() {
         ["reset", "--quiet", "--", path]
     );
     assert_eq!(
-        arguments(build_commit_pipeline("--amend")),
+        arguments(build_commit_pipeline(Some("--amend"), false)),
         ["commit", "--message", "--amend"]
     );
+    assert_eq!(arguments(build_restore_pipeline(path)), ["restore", "--", path]);
     assert_eq!(
         arguments(build_stash_push_pipeline(Some("--all"), true)),
         ["stash", "push", "--include-untracked", "--message", "--all"]
@@ -206,12 +207,8 @@ fn check_ignore_takes_paths_past_the_command_line_limit_on_its_input() {
 fn a_stash_is_named_by_its_index_and_push_takes_no_message_when_none() {
     assert_eq!(arguments(build_stash_push_pipeline(None, false)), ["stash", "push"]);
     assert_eq!(
-        arguments(build_stash_pipeline(&["show", "--patch"], 2)),
-        ["stash", "show", "--patch", "stash@{2}"]
-    );
-    assert_eq!(
-        arguments(build_stash_pipeline(&["drop"], 0)),
-        ["stash", "drop", "stash@{0}"]
+        arguments(build_stash_pipeline("drop", 2)),
+        ["stash", "drop", "stash@{2}"]
     );
 }
 
@@ -267,6 +264,72 @@ fn a_branch_is_created_from_another_and_deleted_refused_when_not_merged_unless_f
         arguments(build_remote_branch_delete_pipeline("origin/feat/fix")),
         ["push", "--delete", "--end-of-options", "origin", "refs/heads/feat/fix"]
     );
+}
+
+#[test]
+fn an_operation_stopped_on_conflicts_is_read_and_aborted_back_to_where_it_started() {
+    let (root, run) = create_repository("ide-git-operation");
+    let repository = Repository::new(&root);
+    run(&["switch", "--quiet", "--create", "fix"]).unwrap();
+    std::fs::write(root.join("first.txt"), "fix\n").unwrap();
+    run(&["commit", "--quiet", "--all", "-mfix"]).unwrap();
+    run(&["switch", "--quiet", "main"]).unwrap();
+    std::fs::write(root.join("first.txt"), "main\n").unwrap();
+    run(&["commit", "--quiet", "--all", "-mmain"]).unwrap();
+    assert_eq!(repository.read_operation(), None);
+    for (command, operation) in [
+        ("merge", Operation::Merge),
+        ("rebase", Operation::Rebase),
+        ("cherry-pick", Operation::CherryPick),
+    ] {
+        assert_eq!(run(&[command, "fix"]), None);
+        assert_eq!(repository.read_operation(), Some(operation));
+        run(&build_abort_pipeline(operation)[0][1..]
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>())
+        .unwrap();
+        assert_eq!(repository.read_operation(), None);
+        assert_eq!(
+            std::fs::read_to_string(root.join("first.txt")).unwrap().trim_end(),
+            "main"
+        );
+    }
+}
+
+#[test]
+fn an_amend_keeps_the_message_when_given_none_and_a_restore_keeps_what_is_staged() {
+    let (root, run) = create_repository("ide-git-amend");
+    let run = |pipeline: Vec<Vec<String>>| run(&pipeline[0][1..].iter().map(String::as_str).collect::<Vec<_>>());
+    let file = root.join("first.txt");
+    std::fs::write(&file, "staged\n").unwrap();
+    run(build_add_pipeline(None)).unwrap();
+    std::fs::write(&file, "unstaged\n").unwrap();
+    run(build_restore_pipeline("first.txt")).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap().trim_end(), "staged");
+    run(build_commit_pipeline(None, true)).unwrap();
+    let log = || Repository::new(&root).read_output(&["log", "--format=%s"]);
+    assert_eq!(log().as_deref(), Some("first\n"));
+    run(build_commit_pipeline(Some("second"), true)).unwrap();
+    assert_eq!(log().as_deref(), Some("second\n"));
+}
+
+#[test]
+fn a_stashs_parents_are_its_commit_its_index_and_its_untracked_files() {
+    let (root, run) = create_repository("ide-git-stash-parents");
+    std::fs::write(root.join("new.txt"), "new\n").unwrap();
+    run(&["stash", "push", "--include-untracked"]).unwrap();
+    let stash = run(&["rev-parse", "stash@{0}"]).unwrap();
+    let pipeline = build_parents_pipeline(check_hash(stash.trim_end()).unwrap());
+    let parents = Repository::new(root).read_output(&pipeline[0][1..]).unwrap();
+    let parents: Vec<&str> = parents.lines().collect();
+    assert_eq!(parents.len(), 3);
+    assert_eq!(
+        Some(parents[0]),
+        run(&["rev-parse", "HEAD"]).as_deref().map(str::trim_end)
+    );
+    let files = run(&["ls-tree", "--name-only", parents[2]]).unwrap();
+    assert_eq!(files, "new.txt\n");
 }
 
 #[test]
