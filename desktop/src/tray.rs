@@ -2,6 +2,7 @@
 // closing, so closing every project window keeps the app alive.
 use crate::updater;
 use ide_core::app::{App, BoxError, Pages};
+use ide_core::claude_code::LockFile;
 use ide_core::ipc::{Body, CHANNEL_PREFIX, Channel, ChannelId, open_url};
 use ide_core::windows::ProjectsByWindow;
 use serde_json::Value;
@@ -67,8 +68,9 @@ impl Pages for NativeWindows {
         Ok(())
     }
 
-    /// The placements learn the windows' projects.
+    /// The placements and Claude Code's lock file learn the windows' projects.
     fn windows_changed(&self, windows: &ProjectsByWindow) {
+        write_lock_file(&self.0, windows);
         if let Some(placements) = self.0.try_state::<Mutex<Placements>>() {
             let mut placements = placements.lock().expect("placements lock");
             placements.projects_changed(windows);
@@ -85,6 +87,15 @@ impl Pages for NativeWindows {
 
     fn quit(&self, _: &App) {
         quit(&self.0)
+    }
+}
+
+/// Nothing until the MCP server listens: another IDE may hold its port, and the file.
+pub fn write_lock_file(app: &AppHandle, windows: &ProjectsByWindow) {
+    if let Some(lock_file) = app.try_state::<LockFile>()
+        && let Err(e) = lock_file.write(windows)
+    {
+        eprintln!("Claude Code's lock file: {e}");
     }
 }
 

@@ -37,19 +37,31 @@ fn an_open_file_is_told_with_lines_from_0() {
 }
 
 #[test]
-fn a_lock_file_is_written_only_beside_claude_codes_own_files() {
+fn a_lock_file_names_the_open_projects_and_is_written_only_beside_claude_codes_own_files() {
     let config = std::env::temp_dir().join("ide-claude-lock");
     let _ = std::fs::remove_dir_all(&config);
-    write_lock_file(&config.join("ide"), "secret").unwrap();
+    let lock_file = LockFile {
+        folder: config.join("ide"),
+        token: "secret".into(),
+    };
+    let mut windows = ProjectsByWindow::default();
+    windows.insert("project-1".into(), vec!["/work/alpha".into(), "/work/beta".into()]);
+    lock_file.write(&windows).unwrap();
     assert!(!config.exists());
     std::fs::create_dir(&config).unwrap();
-    write_lock_file(&config.join("ide"), "secret").unwrap();
-    let lock = std::fs::read_to_string(config.join(format!("ide/{PORT}.lock"))).unwrap();
-    let lock: Value = serde_json::from_str(&lock).unwrap();
+    let write = |windows: &ProjectsByWindow| -> Value {
+        lock_file.write(windows).unwrap();
+        let lock = std::fs::read_to_string(config.join(format!("ide/{PORT}.lock"))).unwrap();
+        serde_json::from_str(&lock).unwrap()
+    };
+    let lock = write(&windows);
     assert_eq!(
         (&lock["pid"], &lock["authToken"]),
         (&json!(std::process::id()), &json!("secret"))
     );
+    assert_eq!(lock["workspaceFolders"], json!(["/work/alpha", "/work/beta"]));
+    windows.close("project-1", "/work/alpha");
+    assert_eq!(write(&windows)["workspaceFolders"], json!(["/work/beta"]));
 }
 
 #[tokio::test]

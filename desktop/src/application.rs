@@ -3,7 +3,8 @@
 use crate::{commands, tray, updater};
 use clap::Parser;
 use ide_core::app::App;
-use ide_core::{claude_code, mcp_server};
+use ide_core::claude_code::LockFile;
+use ide_core::mcp_server;
 use std::sync::Arc;
 use tauri::{Builder, Manager, RunEvent, WindowEvent};
 
@@ -34,15 +35,17 @@ pub fn run_desktop() {
                 notes: state.notes.clone(),
                 open_files: state.open_files.clone(),
             });
+            let windows = state.windows.clone();
             app.manage(state);
             app.manage(tray::Placements::load(app.handle()));
+            let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 match tokio::net::TcpListener::bind(("127.0.0.1", mcp_server::PORT)).await {
                     Ok(listener) => {
-                        if let Some(folder) = claude_code::find_lock_folder()
-                            && let Err(e) = claude_code::write_lock_file(&folder, &mcp.token)
-                        {
-                            eprintln!("Claude Code's lock file in {}: {e}", folder.display());
+                        if let Some(lock_file) = LockFile::find(mcp.token.clone()) {
+                            // Managed first: projects opened from here on write it themselves.
+                            handle.manage(lock_file);
+                            tray::write_lock_file(&handle, &windows.0.lock().expect("windows lock"));
                         }
                         mcp_server::serve(listener, mcp).await
                     }
