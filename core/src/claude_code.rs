@@ -24,38 +24,46 @@ pub const SUBPROTOCOL: &str = "mcp";
 /// It drops what it's sent right after connecting.
 const LISTENS_AFTER: Duration = Duration::from_secs(2);
 
-/// Where Claude Code looks for IDEs.
-pub fn find_lock_folder() -> Option<PathBuf> {
-    let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
-    Some(
-        config
-            .or_else(|| Some(std::env::home_dir()?.join(".claude")))?
-            .join("ide"),
-    )
+/// Tells Claude Code of this IDE, once it listens on `PORT`. Never removed: one with a dead `pid` is ignored, and the
+/// next start writes it again.
+pub struct LockFile {
+    folder: PathBuf,
+    token: Arc<str>,
 }
 
-/// Tells Claude Code of this IDE, once it listens on `PORT`. No folders, so only a `claude` whose environment names the
-/// port takes it. Never removed: one with a dead `pid` is ignored, and the next start writes it again. No Claude Code
-/// here (no folder of its own): nothing to write.
-pub fn write_lock_file(folder: &Path, token: &str) -> std::io::Result<()> {
-    if !folder.parent().is_some_and(Path::is_dir) {
-        return Ok(());
+impl LockFile {
+    /// Where Claude Code looks for IDEs.
+    pub fn find(token: Arc<str>) -> Option<Self> {
+        let config = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+        let config = config.or_else(|| Some(std::env::home_dir()?.join(".claude")))?;
+        Some(Self {
+            folder: config.join("ide"),
+            token,
+        })
     }
-    std::fs::create_dir_all(folder)?;
-    let lock = json!({
-        "pid": std::process::id(),
-        "workspaceFolders": [],
-        "ideName": "IDE",
-        "transport": "ws",
-        "authToken": token,
-    });
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options
-        .open(folder.join(format!("{PORT}.lock")))?
-        .write_all(lock.to_string().as_bytes())
+
+    /// The open projects go in it for `/ide`, which offers only an IDE of the folder it runs in: a background session's
+    /// environment doesn't name the port. No Claude Code here (no folder of its own): nothing to write.
+    pub fn write(&self, windows: &ProjectsByWindow) -> std::io::Result<()> {
+        if !self.folder.parent().is_some_and(Path::is_dir) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&self.folder)?;
+        let lock = json!({
+            "pid": std::process::id(),
+            "workspaceFolders": windows.values().flatten().collect::<Vec<_>>(),
+            "ideName": "IDE",
+            "transport": "ws",
+            "authToken": &*self.token,
+        });
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options
+            .open(self.folder.join(format!("{PORT}.lock")))?
+            .write_all(lock.to_string().as_bytes())
+    }
 }
 
 /// Lines and columns from 1, as the editor counts them.
