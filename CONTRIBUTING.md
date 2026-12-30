@@ -316,8 +316,9 @@ it to `src/design/design.tsx`.
 3. No throwaway scripts or `.md` notes in the repo (use `.scratch/`).
 
 CI (`.github/workflows/ci.yml`) runs step 1 on every master push and PR, the Rust half on Linux, Windows and macOS
-(macOS skips PRs while the repo is private); `ci-ok` is the check to require. `audit.yml` runs `npm run audit` and
-`cargo deny check advisories sources licenses` (`deny.toml`) on changes and weekly. Actions are pinned to
+(macOS skips PRs while the repo is private). `audit.yml` runs `npm run audit` and
+`cargo deny check advisories sources licenses` (`deny.toml`) on changes and weekly. Master requires `ci-ok` and the
+audit's `npm` and `cargo`: a new advisory blocks every PR until one fixes or excepts it. Actions are pinned to
 commits; Dependabot (`.github/dependabot.yml`) bumps them and the packages, 14 days after a release.
 
 ## Releasing
