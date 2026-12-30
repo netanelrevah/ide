@@ -504,6 +504,7 @@ test("the scrollbar and its marks stand 8 px past the 80th column, at the card's
 
 test("an emoji takes two cells, as programs count it: a redraw after one lands in place", async ({ page }) => {
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  await waitForSettledShell(page);
   await page.evaluate(() => window.printTerminal("t7", "\x1b[2J\x1b[H🤖 Opus 5.5\x1b[1;11H6"));
   await expect(page.locator(".panes:not([inert]) .xterm-rows > div").first()).toHaveText(/^🤖 Opus 5\.6\s*$/);
 });
@@ -512,6 +513,7 @@ test("an emoji takes two cells, as programs count it: a redraw after one lands i
 async function growTerminal(page: Page) {
   await page.setViewportSize({ width: 1600, height: 700 });
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  await waitForSettledShell(page);
   await page.evaluate(() =>
     window.printTerminal("t7", Array.from({ length: 100 }, (_, index) => `line ${index}`).join("\r\n")),
   );
