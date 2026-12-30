@@ -94,6 +94,7 @@ export const editorTheme = EditorView.theme(
     ".cm-gutterElement.cm-changed-local": { boxShadow: "inset -3px 0 var(--change-bar-local)" },
     ".cm-gutterElement.cm-changed-branch": { boxShadow: "inset -3px 0 var(--change-bar-branch)" },
     ".cm-search-match": { backgroundColor: "var(--bg-search-match)" },
+    ".cm-search-match, .cm-search-match *": { color: "var(--text-strong)" },
     ".cm-agent-highlight": { backgroundColor: "color-mix(in srgb, var(--agent-highlight) 18%, transparent)" },
     ".cm-removed-line": { backgroundColor: "color-mix(in srgb, var(--problem-text) 14%, transparent)" },
     ".cm-added-local": { backgroundColor: "color-mix(in srgb, var(--change-bar-local) 14%, transparent)" },
@@ -102,18 +103,35 @@ export const editorTheme = EditorView.theme(
   { dark: true },
 );
 
-export const setSearchMatches = StateEffect.define<{ from: number; to: number }[]>();
-const searchMatch = Decoration.mark({ class: "cm-search-match" });
-const searchMatches = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(matches, transaction) {
-    const shown = transaction.effects.find((effect) => effect.is(setSearchMatches));
-    if (!shown) {
-      return matches.map(transaction.changes);
+export type MatchRange = { from: number; to: number };
+export function findMatches(doc: Text, pattern?: RegExp, limit = Number.POSITIVE_INFINITY) {
+  const ranges: MatchRange[] = [];
+  for (const match of pattern ? doc.toString().matchAll(pattern) : []) {
+    if (match[0] === "") {
+      continue;
     }
-    return Decoration.set(shown.value.map(({ from, to }) => searchMatch.range(from, to)));
+    ranges.push({ from: match.index, to: match.index + match[0].length });
+    if (ranges.length === limit) {
+      break;
+    }
+  }
+  return ranges;
+}
+
+export const setSearchPattern = StateEffect.define<RegExp | undefined>();
+const searchMatch = Decoration.mark({ class: "cm-search-match" });
+const searchMatches = StateField.define<{ pattern?: RegExp; marks: DecorationSet }>({
+  create: () => ({ marks: Decoration.none }),
+  update(matches, transaction) {
+    const change = transaction.effects.find((effect) => effect.is(setSearchPattern));
+    if (!change && !transaction.docChanged) {
+      return matches;
+    }
+    const pattern = change ? change.value : matches.pattern;
+    const ranges = findMatches(transaction.newDoc, pattern);
+    return { pattern, marks: Decoration.set(ranges.map(({ from, to }) => searchMatch.range(from, to))) };
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => EditorView.decorations.from(field, ({ marks }) => marks),
 });
 
 /** Lines (from 1) an agent shows the user, with `tooltip` above them, for `seconds` unless the editor is focused. */
@@ -391,9 +409,17 @@ const scrollThumb = ViewPlugin.fromClass(
             }
           }
           const found: [top: number, bottom: number][] = [];
-          for (const matches = view.state.field(searchMatches).iter(); minimap && matches.value; matches.next()) {
-            const { top, bottom } = view.lineBlockAt(matches.from);
-            if (found.at(-1)?.[0] !== top) {
+          const marked = minimap && view.scrollDOM.clientHeight > 0;
+          let lineEnd = -1;
+          for (const matches = view.state.field(searchMatches).marks.iter(); marked && matches.value; matches.next()) {
+            if (matches.from <= lineEnd) {
+              continue;
+            }
+            const { top, bottom, to } = view.lineBlockAt(matches.from);
+            lineEnd = to;
+            if (found.at(-1)?.[1] === top) {
+              found.at(-1)![1] = bottom;
+            } else {
               found.push([top, bottom]);
             }
           }
@@ -621,11 +647,13 @@ export function Preview({
   cwd,
   path,
   at,
+  pattern,
   onOpen,
 }: {
   cwd: string;
   path: string;
   at?: MatchPosition;
+  pattern?: RegExp;
   onOpen: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -648,6 +676,7 @@ export function Preview({
             EditorView.lineWrapping,
             editorTheme,
             syntaxHighlighting(highlightStyle),
+            searchMatches,
             support ?? [],
           ],
         });
@@ -667,6 +696,7 @@ export function Preview({
       stale = true;
     };
   }, [cwd, path, at]);
+  useLayoutEffect(() => view.current?.dispatch({ effects: setSearchPattern.of(pattern) }), [shown, pattern]);
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Enter in the search bar opens it
     <section

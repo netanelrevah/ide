@@ -2275,6 +2275,13 @@ test("Ctrl+F searches in the file: its matches listed and highlighted, the first
   await expect(page.locator(".cm-content")).toBeFocused();
   await page.keyboard.type("X");
   await expect(page.locator(".cm-line")).toHaveText(["one twoX", "one", "three X", ""]);
+  await expect(page.locator(".cm-search-match")).toHaveCount(2);
+  await page.keyboard.type("one");
+  await expect(page.locator(".cm-search-match")).toHaveCount(3);
+  await page.getByRole("button", { name: "Clear the search" }).click();
+  await expect(searchBar(page)).toHaveValue("");
+  await expect(page.locator(".cm-search-match")).toHaveCount(0);
+  await expect(page.locator(".cm-content")).toBeFocused();
 });
 
 test("In file finds again when the file changes on disk under the bar", async ({ page }) => {
@@ -3447,10 +3454,14 @@ test("double Shift then Tab searches in files with rg; a match previews at its l
   await expect(rows.locator("mark")).toHaveText("needle");
   await expect(rows.nth(2)).toHaveAttribute("aria-current", "true");
   await expect(page.getByRole("region", { name: "Preview" }).locator(".cm-selectionBackground")).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Preview" }).locator(".cm-search-match")).toHaveText("needle");
+  await expect(page.locator(".cm-scroll-match")).toHaveCount(0);
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   await expect(searchTree(page)).toBeHidden();
+  await expect(page.locator(".cm-scroll-match")).toHaveCount(1);
   await expect.poll(async () => (await caretEntries(page)).at(-1)).toMatchObject({ line: 300, column: 5 });
+  await expect(page.locator(".cm-search-match")).toHaveText("needle");
   await expect(page.locator(".cm-line", { hasText: "é needle" })).toBeInViewport();
 });
 

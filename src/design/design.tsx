@@ -513,7 +513,8 @@ function Design() {
         focus and the search open, the command line it runs shows above it and the modes on its right (Tab / Shift+Tab
         switch them, keeping the query); a mode missing a program is greyed, and shows what to install instead of
         results. The command line is editable: a line with only the mode's own flags, in any order, sets the query and
-        the toggles; any other is red, the query greys out and nothing runs. Ctrl+Enter writes it into the shell.
+        the toggles; any other is red, the query greys out and nothing runs. Ctrl+Enter writes it into the shell. The
+        editor and the preview highlight the query in every mode, also once the search closes, until × clears it.
       </p>
       <div class="search-pane" style={{ display: "flex", flexDirection: "column", gap: "12px", width: "760px" }}>
         {sampleBars.map(({ mode, ...props }, index) => (
