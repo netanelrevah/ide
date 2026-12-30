@@ -9,7 +9,7 @@ export const renderSectionIcon = (path: string) => (
 
 /** A tree row's left padding: the section's 14px (less the row's 4px inset), then 12px per level. */
 export const indentRow = (depth: number) => ({ paddingLeft: `${10 + depth * 12}px` });
-export const toggleItem = (items: string[], item: string) =>
+export const toggleItem = <Item extends string>(items: Item[], item: Item) =>
   items.includes(item) ? items.filter((other) => other !== item) : [...items, item];
 
 export function useOnScreen(element: RefObject<HTMLElement | null>) {

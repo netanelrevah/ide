@@ -40,17 +40,18 @@ const showQuestion = <Answer,>(form: ComponentChildren, read: (dialog: HTMLDialo
 export const ask = (title: string, message: ComponentChildren) =>
   showQuestion(<Question title={title}>{message}</Question>, (dialog) => dialog.returnValue === "yes");
 
-/* A typed answer, as prompt() takes one, null on Cancel. Unlike prompt()'s, its Open is a click: a tab it opens
-   isn't a blocked pop-up (a browser allows one only for a few seconds after a click, and typing outlasts them). */
-export const askText = (title: string, value = "") =>
+/* A typed answer, as prompt() takes one, null on Cancel; `action` names its button. Unlike prompt()'s, that is a click:
+   a tab it opens isn't a blocked pop-up (a browser allows one only for a few seconds after a click, and typing outlasts
+   them). */
+export const askText = (title: string, value = "", action = "Open") =>
   showQuestion(
     <form method="dialog" class="question">
       <h2>{title}</h2>
-      <input type="text" value={value} autofocus onKeyDown={answerYesOnEnter} />
+      <input type="text" aria-label={title} value={value} autofocus onKeyDown={answerYesOnEnter} />
       <footer>
         <button value="no">Cancel</button>
         <button value="yes" class="primary">
-          Open
+          {action}
         </button>
       </footer>
     </form>,

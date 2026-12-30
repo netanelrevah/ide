@@ -54,7 +54,7 @@ const showSidebarTab = (page: Page, name: string) =>
   page.locator(".panes:not([inert])").getByRole("tab", { name, exact: true }).click();
 const searchRows = (page: Page) => page.locator(".panes:not([inert]) .search-tree .section-row");
 const searchTree = (page: Page) => page.locator(".panes:not([inert]) .search-tree");
-const searchBar = (page: Page) => page.locator(".panes:not([inert])").getByRole("textbox", { name: "Search" });
+const searchBar = (page: Page) => page.locator(".panes:not([inert])").getByRole("combobox", { name: "Search" });
 const commandLine = (page: Page) => page.locator(".panes:not([inert]) .search-pane .command-line");
 const preview = (page: Page) => page.getByRole("region", { name: "Preview" }).locator(".cm-content");
 const caretEntries = (page: Page): Promise<{ path: string; line: number; column: number }[]> =>
@@ -541,6 +541,7 @@ test.describe("on Linux", () => {
   });
   test("Files hints apt's packages for the programs not on PATH", async ({ page }) => {
     await launch(page, { projects: [alpha], notOnPath: ["fd", "fzf"] });
+    await searchBar(page).fill("main");
     await expect(page.locator(".search-pane .install code")).toHaveText([
       "sudo apt install fd-find",
       "sudo apt install fzf",
@@ -558,6 +559,9 @@ test.describe("on Linux", () => {
       "Copy absolute path",
       "Open terminal here",
       "File history",
+      "New file…",
+      "New folder…",
+      "Rename…",
       "Delete…",
     ]);
     await items.filter({ hasText: "Copy absolute path" }).click();
@@ -2218,6 +2222,40 @@ test("stacked: search uncovers the terminal while it has the keys (Ctrl+Enter), 
   await expect.poll(searchCovers).toBe(true);
 });
 
+for (const [width, right] of [
+  [1280, ".minimap"],
+  [960, ".editing"],
+] as const) {
+  test(`split at ${width} px: the cards reach the window's right edge, stacked and in tabs`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await launch(
+      page,
+      { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n" } },
+      { [`last-file:${alpha}`]: file },
+    );
+    const gap = async (selector: string) => {
+      const card = (await page.locator(`.panes:not([inert]) ${selector}`).boundingBox())!;
+      return width - card.x - card.width;
+    };
+    await expect.poll(() => gap(right)).toBe(6);
+    await expect.poll(() => gap(".views")).toBe(6);
+    await page.getByRole("button", { name: /^Tabs \(/ }).click();
+    await expect.poll(() => gap(".editing")).toBe(6);
+  });
+}
+
+test("narrow: the sidebar's tabs stay inside it", async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 700 });
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  const sidebar = (await page.locator(".panes:not([inert]) .sidebar").boundingBox())!;
+  const tabs = page.locator(".panes:not([inert]) .sidebar-halves .tab");
+  await expect(tabs.first()).toBeVisible();
+  for (const each of await tabs.all()) {
+    const { x, width } = (await each.boundingBox())!;
+    expect(x + width).toBeLessThanOrEqual(sidebar.x + sidebar.width);
+  }
+});
+
 test("the tabs view keeps search over the editor: the terminal's card isn't shown", async ({ page }) => {
   await launch(
     page,
@@ -2365,6 +2403,156 @@ test("the command line sets the query and options; a flag the mode doesn't show 
   await expect(commandLine(page)).toHaveValue("call_rg three matchCase");
 });
 
+test("the files tree opens where it was left, after a search, Esc, a reload and folders opened above; a button scrolls it to the open file", async ({
+  page,
+}) => {
+  const names = Array.from({ length: 100 }, (_, index) => `${100 + index}.ts`);
+  const outside = `${alpha}-library/other.ts`;
+  const paths = ["docs", "lib", "src"].flatMap((folder) => names.map((name) => `${alpha}/${folder}/${name}`));
+  await launch(
+    page,
+    { projects: [alpha], files: { ...Object.fromEntries(paths.map((path) => [path, "one\n"])), [outside]: "outside" } },
+    { [`last-file:${alpha}`]: `${alpha}/src/150.ts` },
+  );
+  const tree = searchTree(page);
+  const row = (path: string) => tree.locator(`[data-key="${path}"]`);
+  const firstInView = () =>
+    tree.evaluate((element) => {
+      const { left, top } = element.getBoundingClientRect();
+      return document
+        .elementFromPoint(left + 40, top + 12)
+        ?.closest("[data-key]")
+        ?.getAttribute("data-key");
+    });
+  const scrollTop = () => tree.evaluate((element) => element.scrollTop);
+  await page.keyboard.press("Control+Alt+KeyF");
+  await row("lib").click();
+  await expect(row("lib/199.ts")).toBeAttached();
+  await tree.hover();
+  await page.mouse.wheel(0, 2000);
+  await expect.poll(scrollTop).toBe(1000);
+  const left = await firstInView();
+  expect(left).toMatch(/^lib\//);
+
+  await page.keyboard.type("1");
+  await expect(tree.locator("[data-key]")).toHaveCount(0);
+  await page.keyboard.press("Backspace");
+  await expect.poll(firstInView).toBe(left);
+  await page.keyboard.press("Escape");
+  await expect(tree).toBeHidden();
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect.poll(firstInView).toBe(left);
+
+  await page.evaluate(
+    (key) => localStorage.setItem(key, JSON.stringify(["docs", "lib", "src"])),
+    `files-expanded:${alpha}`,
+  );
+  await page.reload();
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect.poll(firstInView).toBe(left);
+  await expect.poll(scrollTop).toBeGreaterThan(2000);
+
+  await page.mouse.wheel(0, -20000);
+  await expect.poll(scrollTop).toBe(0);
+  await row("docs").click();
+  await expect(row("src/150.ts")).not.toBeInViewport();
+  const showOpenFile = page.getByRole("button", { name: "Show the open file in the tree" });
+  await showOpenFile.click();
+  await expect(row("src/150.ts")).toBeInViewport();
+  await expect(row("src/150.ts")).toHaveAttribute("aria-current", "true");
+  await expect(searchBar(page)).toBeFocused();
+  await row("src/150.ts").hover();
+  await page.mouse.wheel(0, -20000);
+  await expect.poll(scrollTop).toBe(0);
+  await row("lib").click();
+  await row("src").click();
+  await expect(row("src/150.ts")).toHaveCount(0);
+  await showOpenFile.click();
+  await expect(row("src/150.ts")).toBeInViewport();
+  await page.keyboard.type("1");
+  await expect(showOpenFile).toHaveCount(0);
+  await page.keyboard.press("Backspace");
+  await expect(showOpenFile).toBeVisible();
+  // After launch's own script, which stores the first file again at each load.
+  await page.addInitScript(([key, path]) => localStorage.setItem(key!, path!), [`last-file:${alpha}`, outside]);
+  await page.reload();
+  await expect(page.locator(".cm-content")).toHaveText("outside");
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(row("src")).toBeAttached();
+  await expect(showOpenFile).toHaveCount(0);
+});
+
+test("the files tree: a button collapses it all; checkboxes hide the git-ignored and what's outside the active modules, never the open file, and stay after a reload", async ({
+  page,
+}) => {
+  const paths = [
+    ".git/HEAD",
+    ".tasks/one.md",
+    "docs/guide.md",
+    "node_modules/library/index.js",
+    "node_modules/other.js",
+    "services/billing/main.go",
+    "services/orders/.git",
+    "services/orders/internal/order.go",
+    "go.work",
+  ];
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: Object.fromEntries(paths.map((path) => [`${alpha}/${path}`, "one\n"])),
+      workspaces: [{ kind: "go", active: ["services/orders"], inactive: ["services/billing"], required: [] }],
+      stdout: {
+        "call_git_check_ignore .git/ .tasks/ docs/ node_modules/ services/ go.work": [".tasks/", "node_modules/"],
+      },
+    },
+    { [`last-file:${alpha}`]: `${alpha}/services/orders/internal/order.go` },
+  );
+  const shownPaths = () => searchRows(page).evaluateAll((rows) => rows.map((row) => row.getAttribute("data-key")));
+  const row = (path: string) => searchTree(page).locator(`[data-key="${path}"]`);
+  const hide = (name: string) => page.getByRole("group", { name: "Hide" }).getByRole("checkbox", { name });
+  const root = [".git", ".tasks", "docs", "node_modules", "services", "go.work"];
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(row("services/orders/internal/order.go")).toBeVisible();
+  await page.getByRole("button", { name: "Collapse all folders" }).click();
+  await expect.poll(shownPaths).toEqual(root);
+  await expect(searchBar(page)).toBeFocused();
+
+  await hide("git-ignored").click();
+  await expect.poll(shownPaths).toEqual(["docs", "services", "go.work"]);
+  await expect(searchBar(page)).toBeFocused();
+  await hide("outside active modules").click();
+  await expect.poll(shownPaths).toEqual(["services", "go.work"]);
+  await row("services").click();
+  await row("services/orders").click();
+  await row("services/orders/internal").click();
+  const active = ["services", "services/orders", "services/orders/internal", "services/orders/internal/order.go"];
+  await expect.poll(shownPaths).toEqual([...active, "go.work"]);
+
+  await page.addInitScript(
+    ([key, path]) => localStorage.setItem(key!, path!),
+    [`last-file:${alpha}`, `${alpha}/node_modules/library/index.js`],
+  );
+  await page.reload();
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(hide("git-ignored")).toBeChecked();
+  const open = ["node_modules", "node_modules/library", "node_modules/library/index.js"];
+  await expect.poll(shownPaths).toEqual([...open, ...active, "go.work"]);
+  await row("node_modules").hover();
+  await page.getByRole("button", { name: "Include node_modules in searches" }).click();
+  await hide("outside active modules").click();
+  await page.getByRole("button", { name: "Collapse all folders" }).click();
+  await expect.poll(shownPaths).toEqual(["docs", "node_modules", "services", "go.work"]);
+  await row("node_modules").click();
+  await expect(row("node_modules/other.js")).toBeVisible();
+  await hide("git-ignored").click();
+  await expect(row(".tasks")).toBeVisible();
+  await page.keyboard.type("1");
+  await expect(page.getByRole("group", { name: "Hide" })).toHaveCount(0);
+});
+
 test("Files dims what git ignores, and everything inside an ignored folder", async ({ page }) => {
   const readme = `${alpha}/README.md`;
   const checkIgnore = "call_git_check_ignore src/ README.md";
@@ -2427,6 +2615,200 @@ test("a file row's menu deletes it once asked, saying when it's untracked; a fol
   await expect(remove).toHaveCount(0);
 });
 
+test("a file row's delete says what git can't bring back", async ({ page }) => {
+  await launch(page, {
+    projects: [alpha],
+    files: { [`${alpha}/changed.ts`]: "x\n", [`${alpha}/ignored.ts`]: "x\n" },
+    stdout: { [status]: ["## main", " M changed.ts"] },
+    stderr: { "call_git_ls_files ignored.ts": ["error: pathspec 'ignored.ts' did not match any file(s) known to git"] },
+  });
+  const question = page.getByRole("dialog");
+  for (const [name, loss] of [
+    ["changed.ts", "the changes since are lost"],
+    ["ignored.ts", "git doesn't keep it: nothing can bring it back."],
+  ] as const) {
+    await searchRows(page).filter({ hasText: name }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    await expect(question).toContainText(loss);
+    await page.keyboard.press("Escape");
+    await expect(question).toHaveCount(0);
+  }
+});
+
+/* main.ts open and Files searching: what the rows hold, the selected one, and what the count says. */
+async function searchAlpha(page: Page, scenario: Partial<Scenario> = {}) {
+  const files = { [file]: "one\n", [`${alpha}/src/other.ts`]: "two\n", [`${alpha}/README.md`]: "# alpha\n" };
+  const stdout = { "call_fd_fzf ts": ["src/main.ts", "src/other.ts"], "call_fd_fzf main": ["src/main.ts"] };
+  await launch(page, { projects: [alpha], files, stdout, ...scenario }, { [`last-file:${alpha}`]: file });
+  await expect(page.locator(".cm-content")).toBeVisible();
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(searchTree(page).locator('[data-key="src/main.ts"]')).toBeVisible();
+  return {
+    keys: () => searchRows(page).evaluateAll((rows) => rows.map((row) => row.getAttribute("data-key"))),
+    row: (key: string) => searchTree(page).locator(`[data-key="${key}"]`),
+    selected: searchTree(page).locator('[aria-current="true"]'),
+    count: page.locator(".panes:not([inert]) .search-bar").getByRole("status"),
+  };
+}
+
+test("a search counts its results; one with none says so, selects nothing and Enter stays; reopened, Files starts empty", async ({
+  page,
+}) => {
+  const { count, selected, row } = await searchAlpha(page);
+  await searchBar(page).fill("ts");
+  await expect(count).toHaveText("2 results");
+  await expect(searchBar(page)).toHaveAttribute(
+    "aria-activedescendant",
+    (await row("src/main.ts").getAttribute("id"))!,
+  );
+  await searchBar(page).fill("nothing");
+  await expect(count).toHaveText("No results");
+  await expect(searchTree(page).locator(".section-note")).toHaveText("No results");
+  await expect(selected).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(searchTree(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(searchTree(page)).toBeHidden();
+  await page.keyboard.press("Control+Alt+KeyF");
+  await expect(searchBar(page)).toHaveValue("");
+  await expect(row("src/main.ts")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press("Control+KeyF");
+  await page.getByRole("button", { name: "Regex" }).click();
+  await searchBar(page).fill("(");
+  await expect(count).toHaveText("Invalid regex");
+});
+
+test("a result's folder closes and opens again; a new search shows every result", async ({ page }) => {
+  const { keys, row } = await searchAlpha(page);
+  await searchBar(page).fill("ts");
+  await expect.poll(keys).toEqual(["src", "src/main.ts", "src/other.ts"]);
+  await row("src").click();
+  await expect.poll(keys).toEqual(["src"]);
+  await searchBar(page).fill("main");
+  await expect.poll(keys).toEqual(["src", "src/main.ts"]);
+  await page.getByRole("button", { name: "Collapse all folders" }).click();
+  await expect.poll(keys).toEqual(["src"]);
+  await expect(row("src")).toHaveAttribute("aria-current", "true");
+});
+
+test("a folder searched alone shows only its rows; clearing the text keeps it, Esc or its × leaves it", async ({
+  page,
+}) => {
+  const { keys, row } = await searchAlpha(page);
+  const folder = page.locator(".search-bar .folder");
+  const scope = async () => {
+    await row("src").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Search in this folder" }).click();
+    await expect(folder).toContainText("src");
+  };
+  await scope();
+  await expect.poll(keys).toEqual(["src/main.ts", "src/other.ts"]);
+  await searchBar(page).fill("nothing");
+  await expect(searchTree(page).locator(".section-note")).toHaveText("No results in src");
+  await searchBar(page).fill("");
+  await expect(folder).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(folder).toHaveCount(0);
+  await expect.poll(keys).toContain("README.md");
+  await scope();
+  await page.getByRole("button", { name: "Search the whole project" }).click();
+  await expect(folder).toHaveCount(0);
+  await expect(searchBar(page)).toBeFocused();
+});
+
+test("the files tree by the keys alone: ←/→ fold and climb, Home/End, Alt+A, Alt+O, Alt+G; a hidden row isn't kept selected", async ({
+  page,
+}) => {
+  const { keys, row, selected } = await searchAlpha(page, {
+    files: { [file]: "one\n", [`${alpha}/src/other.ts`]: "two\n", [`${alpha}/out/built.js`]: "x\n" },
+    stdout: { "call_git_check_ignore out/ src/": ["out/"] },
+  });
+  const press = async (key: string, expected: string) => {
+    await page.keyboard.press(key);
+    await expect(selected).toHaveAttribute("data-key", expected);
+  };
+  await press("ArrowLeft", "src");
+  await press("ArrowLeft", "src");
+  await expect(row("src")).toHaveAttribute("aria-expanded", "false");
+  await press("ArrowRight", "src");
+  await expect(row("src/main.ts")).toBeVisible();
+  await press("ArrowRight", "src/main.ts");
+  await press("End", "src/other.ts");
+  await press("PageUp", "out");
+  await press("PageDown", "src/other.ts");
+  await press("Alt+KeyA", "src");
+  await expect.poll(keys).toEqual(["out", "src"]);
+  await press("Alt+KeyO", "src/main.ts");
+  await press("Home", "out");
+  await page.keyboard.press("Alt+KeyG");
+  await expect(row("out")).toHaveCount(0);
+  await expect(selected).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(searchTree(page)).toBeVisible();
+});
+
+test("a new file opens, one over another is refused in words, and renaming the open file's folder keeps it open", async ({
+  page,
+}) => {
+  const { row } = await searchAlpha(page);
+  const answer = async (name: string) => {
+    await page.getByRole("dialog").getByRole("textbox").fill(name);
+    await page.keyboard.press("Enter");
+  };
+  await page.keyboard.press("Alt+KeyN");
+  await answer("other.ts");
+  await expect(page.locator(".search-results").getByRole("alert")).toContainText("The file exists");
+  await page.keyboard.press("Alt+KeyN");
+  await answer("fresh.ts");
+  await expect.poll(async () => (await calls(page, "create_path")).at(-1)).toMatchObject({ path: "src/fresh.ts" });
+  await expect(searchTree(page)).toBeHidden();
+  await page.keyboard.press("Control+Alt+KeyF");
+  await row("src").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename…" }).click();
+  await answer("source");
+  await expect.poll(() => calls(page, "rename_path")).toMatchObject([{ from: "src", to: "source" }]);
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), `last-file:${alpha}`))
+    .toContain("source/fresh.ts");
+});
+
+test("a row's history goes into a new shell when none is shown", async ({ page }) => {
+  const { row } = await searchAlpha(page);
+  await row("src/main.ts").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "File history" }).click();
+  await expect
+    .poll(async () => (await calls(page, "write_terminal")).at(-1))
+    .toMatchObject({ data: "git log --follow -- src/main.ts" });
+});
+
+test("without fzf the files still show; the line under the preview sizes it, and a reload keeps the size", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], files: { [file]: "one\n" }, notOnPath: ["fzf"] });
+  await expect(searchRows(page)).toHaveText(["▸src"]);
+  const preview = page.locator(".panes:not([inert]) .search-pane > .preview");
+  const before = (await preview.boundingBox())!;
+  const line = (await page.locator(".panes:not([inert]) .search-split").boundingBox())!;
+  await page.mouse.move(line.x + 50, line.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(line.x + 50, before.y + 200);
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await preview.boundingBox())!.height)).toBe(200);
+  await page.reload();
+  await expect.poll(async () => Math.round((await preview.boundingBox())!.height)).toBe(200);
+});
+
+test("the files tree first opens on the open file", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const names = Array.from({ length: 100 }, (_, index) => `${alpha}/src/${100 + index}.ts`);
+  const { row } = await searchAlpha(page, {
+    files: { [file]: "one\n", ...Object.fromEntries(names.map((name) => [name, "x\n"])) },
+  });
+  await expect(row("src/main.ts")).toBeInViewport();
+});
+
 test("an ignored folder's toggle has the search look into it: it and what it holds lose the dimming", async ({
   page,
 }) => {
@@ -2439,7 +2821,7 @@ test("an ignored folder's toggle has the search look into it: it and what it hol
   await rows.first().click();
   await expect(rows).toHaveText(["▾.tasks", "remaining.md", "▸src"]);
   await expect(rows).toHaveClass([/ignored/, /ignored/, "section-row"]);
-  const toggle = page.getByRole("button", { name: "Search in .tasks" });
+  const toggle = page.getByRole("button", { name: "Include .tasks in searches" });
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(rows).toHaveClass(["section-row", "section-row", "section-row"]);
@@ -2479,9 +2861,9 @@ test("a module's toggle leaves it out of the searches at once, and of its langua
   await allModules.click();
   await expect.poll(async () => (await calls(page, "call_fd_fzf")).at(-1)).toMatchObject({ allModules: true });
   await searchBar(page).fill("");
-  await line.getByRole("button", { name: "Clear all" }).click();
+  await line.getByRole("button", { name: "Deactivate all" }).click();
   await expect(line).toContainText("0/2 active");
-  await line.getByRole("button", { name: "Select all" }).click();
+  await line.getByRole("button", { name: "Activate all", exact: true }).click();
   await expect(line).toContainText("2/2 active");
   await toggle.click();
   await expect
@@ -2603,6 +2985,83 @@ test("the watcher refreshes the search tree, Git and an unedited editor; a delet
   );
   await expect(searchTree(page)).toBeVisible();
   await expect(page.locator(".search-pane .problem")).toHaveCount(0);
+});
+
+const visitedAt = (path: string, minutesAgo: number) => {
+  return { path, offset: 0, line: 1, column: 1, text: "", time: Date.now() - minutesAgo * 60_000 };
+};
+
+test("the open file deleted: the last visited one that's left opens, without taking the keys from a shell; so when it's found gone at launch", async ({
+  page,
+}) => {
+  const [first, second] = [`${alpha}/src/first.ts`, `${alpha}/src/second.ts`];
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [first]: "one\n", [second]: "two\n", [file]: "three\n" },
+      terminals: { [alpha]: ["t7"] },
+    },
+    {
+      [`last-file:${alpha}`]: file,
+      [`caret-history:${alpha}`]: JSON.stringify({
+        entries: [visitedAt(first, 8), visitedAt(second, 2), visitedAt(file, 0)],
+        index: 2,
+      }),
+    },
+  );
+  const text = page.locator(".cm-line").first();
+  await expect(text).toHaveText("three");
+  const shell = page.locator(".panes:not([inert]) .layer:not([hidden]) .xterm-helper-textarea");
+  await shell.focus();
+  await page.evaluate(
+    ([alpha, ...deleted]) => {
+      for (const path of deleted) {
+        delete window.scenario.files![path!];
+      }
+      window.emit("files-changed", { cwd: alpha, folders: ["src"] });
+    },
+    [alpha, second, file],
+  );
+  await expect(text).toHaveText("one");
+  await expect(shell).toBeFocused();
+  await expect(page.locator(".editing .problem")).toHaveCount(0);
+
+  // launch's own script stores the first scenario again at each load: the last file is one it never had.
+  await page.addInitScript(
+    ([key, path]) => localStorage.setItem(key!, path!),
+    [`last-file:${alpha}`, `${alpha}/src/removed.ts`],
+  );
+  await page.reload();
+  await expect(text).toHaveText("three");
+  await expect(page.locator(".editing .problem")).toHaveCount(0);
+});
+
+test("the open file deleted with its folder, the one left visited over 10 minutes ago: the files tree opens on the nearest folder left", async ({
+  page,
+}) => {
+  const deep = `${alpha}/docs/guides/setup/first.md`;
+  await launch(
+    page,
+    { projects: [alpha], files: { [deep]: "one\n", [`${alpha}/docs/guides/index.md`]: "", [file]: "" } },
+    {
+      [`last-file:${alpha}`]: deep,
+      [`caret-history:${alpha}`]: JSON.stringify({ entries: [visitedAt(file, 11), visitedAt(deep, 0)], index: 1 }),
+      [`files-expanded:${alpha}`]: "[]",
+    },
+  );
+  await expect(page.locator(".cm-line").first()).toHaveText("one");
+  await page.evaluate(
+    ([alpha, deep]) => {
+      delete window.scenario.files![deep!];
+      window.emit("files-changed", { cwd: alpha, folders: ["docs/guides"] });
+    },
+    [alpha, deep],
+  );
+  const tree = searchTree(page);
+  await expect(tree.locator('[aria-current="true"]')).toHaveAttribute("data-key", "docs/guides");
+  await expect(tree.locator('[data-key="docs/guides/index.md"]')).toBeVisible();
+  await expect(page.locator(".editing .problem")).toHaveCount(0);
 });
 
 test("a config chip's click opens it in the editor; another closes it", async ({ page }) => {

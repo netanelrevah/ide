@@ -90,7 +90,9 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       Shift+F12, Alt+Shift+F) and status part; file-uri.ts: paths ↔ `file:///` URIs;
                       diagram.tsx: a mermaid file's Preview (mermaid loaded on first use). An agent's (MCP) highlights
                       (lines, a diagram's elements, a tooltip above) stay until a click or a key there, or their timeout,
-                      then blink and go; its tour steps through them under a bar (editing-pane.tsx)
+                      then blink and go; its tour steps through them under a bar (editing-pane.tsx). The open file
+                      gone from the disk: the last one the caret was in within 10 minutes that's left opens, else the
+                      files tree on the nearest folder left (app.tsx leaveGone); with unsaved edits it stays open
   terminal/           Terminal pane: the sidebar beside a shell or the git outputs (terminal-pane.tsx;
                       its cards: the shell's commands, newest
                       last, pasted back on click, or its tasks while Claude runs there; snippets, copied on click;
@@ -101,13 +103,17 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
   search/             The search bar under the editor (search.tsx) and its results' tree (tree.tsx): modes In file
                       (Ctrl+F, matched in the page), Files (double Shift, Ctrl+Alt+F: fd | fzf), In files
                       (Ctrl+Shift+F: rg), Structure (ast-grep); each tool its own RPC (ipc/search.ts). While it
-                      searches the preview goes over the tree; the command line Rust runs and the modes show while
-                      the bar has focus. The line is editable: Rust reads it back (search.rs read_search_pipeline,
+                      searches the preview goes over the tree (the line between them drags), and the command line Rust
+                      runs and the modes show. The line is editable: Rust reads it back (search.rs read_search_pipeline,
                       the builders run backwards) into the query and toggles, or refuses it and nothing runs; Ctrl+Enter
-                      writes it into the shown shell. A tool whose programs aren't on PATH (ipc/runner.ts
-                      programs_on_path) shows its install command; Esc keeps the open file. modules.tsx: the
-                      workspaces' module toggles in the tree (ipc/modules.ts); a change searches again, and marks the
-                      running language server, which only the user restarts
+                      writes it into the shown shell, a new one when there's none. A tool whose programs aren't on PATH
+                      (ipc/runner.ts programs_on_path) shows its install command for a query; Esc leaves a folder's
+                      search, then keeps the open file. modules.tsx: the workspaces' module toggles in the tree
+                      (ipc/modules.ts); a change searches again, and marks the running language server, which only the
+                      user restarts; tree-scroll.ts: the files tree opens where it was left, first on the open file.
+                      The toolbar under the tree, and its Alt keys: Hide leaves rows out of the tree (never the open
+                      file's), not out of the searches; new file, show the open file, collapse all. The query field keeps
+                      the focus, so whatever the mouse does in the tree needs a key or a row menu item (tree-menu.tsx)
 tests/ui/             Playwright UI tests; mock-tauri.ts answers `invoke` in the page
 Cargo.toml            The workspace: core, cli, desktop; Cargo.lock, deny.toml, rustfmt.toml beside it
 core/                 ide-core: the IDE's Rust without Tauri (a library); build.rs embeds dist/ for the webapp server

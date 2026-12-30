@@ -150,9 +150,13 @@ type PaneProps = {
   active: boolean;
   minimap: boolean;
   path: string;
+  /** With no file open, the project-relative folder the files tree goes to. */
+  folder?: string;
   restore?: EditorSnapshot;
   goTo?: { path: string; line: number; column: number };
   onOpen: (path: string, at?: { line: number; column: number }) => void;
+  /** `path`, the open file, isn't on the disk any more: something else has to open. */
+  onGone: (path: string) => void;
   onCaret: (caret: Caret) => void;
   onEdit: (path: string, update: ViewUpdate) => void;
   onNewShell: (folder: string) => void;
@@ -160,18 +164,21 @@ type PaneProps = {
   fileGitState: string;
 };
 
-/* Shows `path` (absolute, "" for none) in the editor. A file that can't be read closes and is forgotten, with the
-   error over the search. The picker (Ctrl O) asks for another through `onOpen`. `restore`: the editor a moved project
-   brought, used on its own file; `goTo`: a caret to move to, used on its own file. */
+/* Shows `path` (absolute, "" for none) in the editor. A project file gone from the disk gives way through `onGone`; one
+   that can't be read closes and is forgotten, with the error over the search. The picker (Ctrl O) asks for
+   another through `onOpen`. `restore`: the editor a moved project brought, used on its own file; `goTo`: a caret to
+   move to, used on its own file. */
 export function EditingPane({
   project,
   cwd,
   active,
   minimap,
   path,
+  folder,
   restore,
   goTo,
   onOpen,
+  onGone,
   onCaret,
   onEdit,
   onNewShell,
@@ -316,9 +323,15 @@ export function EditingPane({
         setFile({ path, text });
         setError("");
       },
-      (failure) => {
+      async (failure) => {
+        const inProject = withForwardSlashes(path).startsWith(`${withForwardSlashes(cwd)}/`);
+        const gone = inProject && (await missing_files(cwd, [path])).length > 0;
         if (!current) {
           return;
+        }
+        if (gone) {
+          setError("");
+          return onGone(path);
         }
         setFile(undefined);
         setError(String(failure));
@@ -349,6 +362,7 @@ export function EditingPane({
         cwd={cwd}
         active={active}
         path={path}
+        openFolder={folder}
         goTo={goTo}
         view={view}
         error={file ? "" : error}
@@ -380,7 +394,7 @@ export function EditingPane({
                 }}
                 onGone={() => {
                   setError("");
-                  onOpen("");
+                  onGone(file.path);
                 }}
                 onDiskTextLoaded={() => setError("")}
                 onView={(shown) => {

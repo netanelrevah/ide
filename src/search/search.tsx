@@ -6,30 +6,41 @@ import { Compartment, type EditorSelection, StateEffect, type Text } from "@code
 import { EditorView } from "@codemirror/view";
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ask } from "../ask";
-import { toggleItem } from "../context/section";
+import { ask, askText } from "../ask";
+import { renderSectionIcon, toggleItem } from "../context/section";
+import { dragHeight } from "../drag-height";
 import { findMatches, type MatchPosition, type MatchRange, Preview, setSearchPattern } from "../editor/editor";
 import { folderStatuses } from "../git/git";
-import { delete_file, searched_folders, set_searched } from "../ipc/files";
+import { git } from "../git/git-output";
+import { create_path, delete_file, rename_path, searched_folders, set_searched } from "../ipc/files";
+import { call_git_ls_files } from "../ipc/git";
 import type { Workspace, WorkspaceKind } from "../ipc/modules";
 import { kill, programs_on_path, write_terminal } from "../ipc/runner";
 import { read_search_command_line, type SearchOptions, searches } from "../ipc/search";
 import { commandKey, platformKeys, useBinding } from "../keymap";
-import { placeMenu } from "../menu";
+import { type MenuItem, placeMenu } from "../menu";
 import { useRemembered } from "../remembered";
 import { hostOs } from "../web-tauri";
+import { withForwardSlashes } from "../window/topbar";
 import { useWorkspaces, WorkspaceLines } from "./modules";
 import {
   FolderRows,
+  type Hideable,
   LineRow,
   MatchTree,
   matchedTree,
+  rowId,
   rowSelection,
   type SearchResult,
   type Selection,
   selectionOf,
 } from "./tree";
 import { TreeMenu } from "./tree-menu";
+import { useTreeScroll } from "./tree-scroll";
+
+const newFileIcon = renderSectionIcon("M8 2.5v11M2.5 8h11");
+const openFileIcon = renderSectionIcon("M8 3a5 5 0 1 1 0 10a5 5 0 1 1 0-10zM8 .5v4M8 11.5v4M.5 8h4M11.5 8h4");
+const collapseAllIcon = renderSectionIcon("M4.5 2.5L8 6l3.5-3.5M4.5 13.5L8 10l3.5 3.5");
 
 /** `command`: Rust's search for it, which builds the pipeline; `install`: each program the pipeline runs → the command
     that installs it, per OS; `result`: an output line's row. */
@@ -214,9 +225,11 @@ function useRun(
   const [pipeline, setPipeline] = useState<string[][]>();
   const [results, setResults] = useState<SearchResult[]>([]);
   const [errors, setErrors] = useState<string[]>([]);
+  const [finished, setFinished] = useState<string>();
   useEffect(() => {
     setResults([]);
     setErrors([]);
+    setFinished(undefined);
     if (query === undefined) {
       return setPipeline(undefined);
     }
@@ -235,6 +248,7 @@ function useRun(
       }
       if (event.kind === "exit") {
         done = true;
+        setFinished(query);
         return;
       }
       const unread = () => setErrors((all) => [...all, event.line]);
@@ -260,8 +274,12 @@ function useRun(
     started.then(
       (run) => replaced || setPipeline(run.pipeline),
       (error) => {
+        if (replaced) {
+          return;
+        }
         done = true;
         setErrors([String(error)]);
+        setFinished(query);
       },
     );
     return () => {
@@ -269,8 +287,14 @@ function useRun(
       stop();
     };
   }, [cwd, tool, options, folder, workspaces, query]);
-  return { pipeline, results, errors };
+  return { pipeline, results, errors, running: query !== undefined && finished !== query };
 }
+
+export const listParents = (path: string) =>
+  path
+    .split("/")
+    .slice(0, -1)
+    .map((_, index, parts) => parts.slice(0, index + 1).join("/"));
 
 /* The query as the options read it, for In file's own search and the editor's highlights; none for an invalid regex. */
 function buildPattern(query: string, { matchCase, wholeWord, regex }: SearchOptions) {
@@ -301,10 +325,13 @@ type BarProps = {
   hasInactive: boolean;
   /** The project-relative folder the tools search in; "" for the whole project. */
   folder?: string;
-  /** In file's "3 / 12". */
+  /** In file's "3 / 12", a tool's "12 results", or why there are none. */
   count?: string;
-  /** The bar has the focus and the pane is open: the command line and the radios show. */
+  /** The pane is open: the command line and the radios show. */
   open: boolean;
+  /** The results' and the selected row's element ids. */
+  treeId?: string;
+  selectedId?: string;
   /** The command line, the run's or the user's; none before the first run (it can't be edited then). */
   command?: string;
   /** The edited command line isn't one the mode runs: the query field greys out, nothing runs. */
@@ -314,12 +341,15 @@ type BarProps = {
   onCommand: (line: string) => void;
   onKeyDown: (event: KeyboardEvent) => void;
   onFocus: () => void;
-  onBlur: () => void;
   onMode: (index: number) => void;
   onOption: (option: keyof SearchOptions) => void;
+  /** Searches the whole project again. */
+  onClearFolder: () => void;
 };
 
 /* The query field and the command line keep the focus and the keys: the buttons don't take it. */
+const keepFocus = (event: MouseEvent) => event.preventDefault();
+
 export function SearchBar(props: BarProps) {
   const {
     mode,
@@ -331,16 +361,14 @@ export function SearchBar(props: BarProps) {
     folder,
     count,
     open,
+    treeId,
+    selectedId,
     command,
     unsupported,
     input,
     ...on
   } = props;
   const shownOptions = optionButtons.filter(([option]) => option !== "allModules" || (hasInactive && mode.tool));
-  const keepFocus = (event: MouseEvent) => event.preventDefault();
-  // Focus moving between the two fields keeps the bar open.
-  const onBlur = (event: FocusEvent) =>
-    (event.relatedTarget as Element | null)?.matches(".command-line, .search-bar input") || on.onBlur();
   return (
     <>
       {open && mode.tool && missingPrograms(mode.tool, onPath).length === 0 && (
@@ -348,6 +376,7 @@ export function SearchBar(props: BarProps) {
           class="command-line"
           aria-label="Command line"
           title="The flags the mode shows, in any order. Ctrl+Enter: write it into the shell"
+          placeholder="The command the search runs"
           spellcheck={false}
           value={command ?? ""}
           readOnly={command === undefined}
@@ -355,13 +384,20 @@ export function SearchBar(props: BarProps) {
           onInput={(event) => on.onCommand(event.currentTarget.value)}
           onKeyDown={on.onKeyDown}
           onFocus={on.onFocus}
-          onBlur={onBlur}
         />
       )}
       <div class="search-bar">
         {folder && mode.tool && (
-          <span class="folder" title="Searching in this folder. Esc: the whole project">
-            {folder}
+          <span class="folder" title={`Only in ${folder}. Esc: the whole project`}>
+            <span>{folder}</span>
+            <button
+              tabIndex={-1}
+              aria-label="Search the whole project"
+              onMouseDown={keepFocus}
+              onClick={on.onClearFolder}
+            >
+              ×
+            </button>
           </span>
         )}
         <div class="query">
@@ -370,11 +406,15 @@ export function SearchBar(props: BarProps) {
             class={unsupported ? "unsupported" : undefined}
             value={query}
             placeholder={mode.placeholder}
+            role="combobox"
             aria-label="Search"
+            aria-haspopup="tree"
+            aria-expanded={open}
+            aria-controls={open ? treeId : undefined}
+            aria-activedescendant={selectedId}
             onInput={(event) => on.onQuery(event.currentTarget.value)}
             onKeyDown={on.onKeyDown}
             onFocus={on.onFocus}
-            onBlur={onBlur}
           />
           {query && (
             <button
@@ -389,7 +429,9 @@ export function SearchBar(props: BarProps) {
             </button>
           )}
         </div>
-        {count && <span class="count">{count}</span>}
+        <span class="count" role="status">
+          {count}
+        </span>
         {shownOptions.map(([option, label, name, key]) => (
           <button
             key={option}
@@ -435,6 +477,8 @@ type SearchProps = {
   active: boolean;
   /** The open file, absolute; "" for none. */
   path: string;
+  /** With no file open, the folder the files tree goes to, project-relative. */
+  openFolder?: string;
   /** A move to a place in a file: opening one closes the search. */
   goTo?: object;
   view?: EditorView;
@@ -448,15 +492,26 @@ type SearchProps = {
   children: ComponentChildren;
 };
 
+const hideTitles: Record<Hideable, string> = {
+  "git-ignored": "Only in this tree (Alt+G). A search skips what git ignores, except in folders whose eye is on",
+  "outside active modules": "Only in this tree (Alt+I). A search skips the inactive modules, unless All modules is on",
+};
+
 /* Double Shift and Ctrl+Alt+F search Files, Ctrl+Shift+F In files, from anywhere in the window; Ctrl+F In file, from
-   the editing pane. A selection fills the query. With no file open it searches Files, and Esc clears the query. */
+   the editing pane. A selection fills the query; else Files opens on the whole tree. With no file open it searches
+   Files, and Esc clears the query. */
 export function Search(props: SearchProps) {
-  const { cwd, active, path, goTo, view, error, statuses, onOpen, onNewShell, onModulesChanged, children } = props;
+  const { cwd, active, path, openFolder, goTo, view, error, statuses, onOpen, onNewShell, onModulesChanged, children } =
+    props;
   const modules = useWorkspaces(cwd, onModulesChanged);
   const hasInactive = modules.workspaces.some(({ inactive }) => inactive.length > 0);
   const [query, setQuery] = useState("");
   const [folder, setFolder] = useState("");
   const [menuRow, setMenuRow] = useState<Selection>();
+  const [menuToggles, setMenuToggles] = useState<MenuItem[]>([]);
+  const [folded, setFolded] = useState<string[]>([]);
+  const [failure, setFailure] = useState("");
+  const [previewHeight, setPreviewHeight] = useRemembered<number | null>("search-preview-height", null);
   const [modeIndex, setModeIndex] = useRemembered(`search-mode:${cwd}`, FILES, (stored) =>
     searchModes[stored] ? stored : FILES,
   );
@@ -467,9 +522,9 @@ export function Search(props: SearchProps) {
     allModules: false,
   });
   const [searching, setSearching] = useState(false);
-  const [focused, setFocused] = useState(false);
   const [selected, setSelected] = useState<Selection>();
   const [expanded, setExpanded] = useRemembered<string[]>(`files-expanded:${cwd}`, []);
+  const [hidden, setHidden] = useRemembered<Hideable[]>(`files-hidden:${cwd}`, []);
   const [onPath, setOnPath] = useState<string[]>();
   const [searched, setSearched] = useState<string[]>([]);
   // The command line as the user edits it; the run's again once the query, an option or the mode changes.
@@ -482,11 +537,14 @@ export function Search(props: SearchProps) {
   const mode = searchModes[modeIndex === IN_FILE && !view ? FILES : modeIndex]!;
   const inFile = shown && mode === searchModes[IN_FILE];
   const missing = missingPrograms(mode.tool, onPath);
+  const treeShown = shown && !inFile && !query;
+  const relative = (absolute: string) => absolute.slice(cwd.length + 1).replaceAll("\\", "/");
+  const openPath = withForwardSlashes(path).startsWith(`${withForwardSlashes(cwd)}/`) ? relative(path) : "";
+  const scrollToRow = useTreeScroll(rows, `files-scroll:${cwd}`, treeShown && !folder, openPath);
   const ready = shown && query !== "" && onPath !== undefined && missing.length === 0 && !edited?.unsupported;
   const toolQuery = ready && mode.tool ? query : undefined;
   const run = useRun(cwd, mode.tool ?? filesTool, options, folder, modules.workspaces, toolQuery);
   const command = edited?.line ?? (run.pipeline && commandLine(run.pipeline));
-  const relative = (absolute: string) => absolute.slice(cwd.length + 1).replaceAll("\\", "/");
   // The open file's text, so In file's matches follow an edit made under the bar (a reload from disk).
   const [doc, setDoc] = useState<Text>();
   useEffect(() => {
@@ -522,9 +580,13 @@ export function Search(props: SearchProps) {
   const openSearch = (index: number) => {
     const main = view?.state.selection.main;
     const picked = main && view!.state.sliceDoc(main.from, main.to);
-    if (picked && !picked.includes("\n")) {
-      editQuery(picked);
-      input.current!.value = picked;
+    const filled = picked && !picked.includes("\n");
+    if (filled || (index === FILES && !shown)) {
+      editQuery(filled ? picked : "");
+      input.current!.value = filled ? picked : "";
+    }
+    if (!shown) {
+      setFolder("");
     }
     start();
     setModeIndex(index);
@@ -532,7 +594,9 @@ export function Search(props: SearchProps) {
     input.current!.select();
   };
   const cancel = () => {
-    setFolder("");
+    if (folder && !inFile) {
+      return setFolder("");
+    }
     if (!path) {
       return editQuery("");
     }
@@ -554,20 +618,48 @@ export function Search(props: SearchProps) {
       effects: EditorView.scrollIntoView(from, { y: "center" }),
     });
   };
+  const openedPath = useRef("");
   // Closes first, so the editor is shown when it scrolls to the place; a file's row opens at its first match.
   const openRow = (selection: Selection) => {
     setSearching(false);
     const first = results.find((result) => result.path === selection.path && result.line !== undefined);
     if (!inFile) {
+      openedPath.current = selection.path;
       onOpen(`${cwd}/${selection.path}`, selection.at ?? (first && selectionOf(first).at));
     }
   };
-  const toggle = (folderPath: string) => query || setExpanded((all) => toggleItem(all, folderPath));
-  const show = (absolute: string) => {
-    const parts = relative(absolute).split("/");
-    const folders = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
-    setExpanded((all) => [...new Set([...all, ...folders])]);
-    setSelected(selectionOf({ path: parts.join("/") }));
+  const toggle = (folderPath: string) =>
+    (query ? setFolded : setExpanded)((all: string[]) => toggleItem(all, folderPath));
+  const show = (shownPath: string, isFolder = false) => {
+    setExpanded((all) => [...new Set([...all, ...listParents(shownPath)])]);
+    setSelected({ key: shownPath, path: shownPath, folder: isFolder });
+  };
+  const showOpenFile = () => {
+    if (folder && !openPath.startsWith(`${folder}/`)) {
+      setFolder("");
+    }
+    show(openPath);
+    scrollToRow(openPath);
+  };
+  // The selection goes to the closed folder it's now in.
+  const collapseAll = () => {
+    if (query) {
+      setFolded([...new Set(results.flatMap((result) => listParents(result.path)))]);
+    } else {
+      setExpanded([]);
+    }
+    setSelected((now) => {
+      const top = now?.path.slice(folder ? folder.length + 1 : 0).split("/")[0];
+      const topPath = folder && !query ? `${folder}/${top}` : top;
+      return top && topPath !== now!.path ? { key: topPath!, path: topPath!, folder: true } : now;
+    });
+  };
+  const toggleHidden = async (kind: Hideable) => {
+    setHidden((all) => toggleItem(all, kind));
+    await undefined; // the rows left are rendered
+    if (!rows.current?.querySelector(`[aria-current="true"]`)) {
+      setSelected(undefined);
+    }
   };
 
   useBinding(active, { keys: "Shift Shift", where: "anywhere", name: "Search files", action: () => openSearch(FILES) });
@@ -591,13 +683,34 @@ export function Search(props: SearchProps) {
   });
   useEffect(() => void programs_on_path(programs).then(setOnPath), []);
   useEffect(() => void searched_folders(cwd).then(setSearched), [cwd]);
-  useEffect(() => setSearching(false), [path, goTo]);
+  // A file opened from elsewhere closes the search; its own is read after it closed, maybe once it's open again.
+  useEffect(() => {
+    if (!openPath || openedPath.current !== openPath) {
+      setSearching(false);
+    }
+    openedPath.current = "";
+  }, [path, goTo]);
   useEffect(() => setEdited(undefined), [mode, shown]);
   useEffect(() => {
     if (path) {
-      show(path);
+      show(relative(path));
     }
   }, [path]);
+  useEffect(() => {
+    if (openFolder === undefined) {
+      return;
+    }
+    editQuery("");
+    setFolder("");
+    setSelected(undefined);
+    if (openFolder) {
+      show(openFolder, true);
+      setExpanded((all) => [...new Set([...all, openFolder])]);
+      scrollToRow(openFolder);
+    }
+  }, [openFolder]);
+  useEffect(() => setFolded([]), [query, mode]);
+  useEffect(() => setFailure(""), [query, shown]);
   // An editor arriving (its file read) takes the keys, but not from a shell: a restored one took them back.
   useLayoutEffect(() => {
     if (shown) {
@@ -612,6 +725,12 @@ export function Search(props: SearchProps) {
       setSelected(selectionOf(results[0]));
     }
   }, [firstKey]);
+  const foundNothing = !!query && !inFile && !run.running && results.length === 0;
+  useEffect(() => {
+    if (foundNothing) {
+      setSelected(undefined);
+    }
+  }, [foundNothing]);
   // Before the paint, so a key right after the query steps from the new first match. An edit only re-finds the match
   // at the caret: the caret and the scroll stay.
   const searchedDoc = useRef(doc);
@@ -632,15 +751,29 @@ export function Search(props: SearchProps) {
   }, [found]);
   useEffect(() => view?.dispatch({ effects: setSearchPattern.of(pattern) }), [view, pattern]);
 
+  const moveTo = (row?: HTMLElement | null) => {
+    if (!row) {
+      return;
+    }
+    select(rowSelection(row));
+    row.scrollIntoView({ block: "nearest" });
+  };
   const stepTo = (step: number) => {
     const all = [...rows.current!.querySelectorAll<HTMLElement>("[data-key]")];
     const index = all.findIndex((row) => row.dataset.key === selected?.key);
-    const next = all[Math.min(Math.max(index + step, 0), all.length - 1)];
-    if (!next) {
-      return;
+    moveTo(all[Math.min(Math.max(index + step, 0), all.length - 1)]);
+  };
+  /* ← closes an open folder, else goes to the folder the row is in; → opens a closed one, else goes into it. */
+  const fold = (key: string, row: HTMLElement) => {
+    const folderOpen = row.getAttribute("aria-expanded");
+    if (folderOpen === (key === "ArrowLeft" ? "true" : "false")) {
+      toggle(row.dataset.path!);
+    } else if (key === "ArrowLeft") {
+      const parent = listParents(row.dataset.path!).at(-1) ?? "";
+      moveTo(rows.current!.querySelector<HTMLElement>(`[data-key="${CSS.escape(parent)}"]`));
+    } else if (folderOpen) {
+      stepTo(1);
     }
-    select(rowSelection(next));
-    next.scrollIntoView({ block: "nearest" });
   };
   const cycle = (step: number) => {
     let index = searchModes.indexOf(mode);
@@ -656,9 +789,6 @@ export function Search(props: SearchProps) {
   const editQuery = (text: string) => {
     setEdited(undefined);
     setQuery(text);
-    if (!text) {
-      setFolder("");
-    }
   };
   // Rust reads the line back into the query and the mode's options; the last answer to the last line counts.
   const editing = useRef("");
@@ -677,19 +807,104 @@ export function Search(props: SearchProps) {
       setOptions((all) => ({ ...all, ...Object.fromEntries(mode.options.map((option) => [option, values[option]])) }));
     });
   };
-  // Into the shell shown in the terminal pane, without Enter: the user runs it there.
+  // Into the shell shown in the terminal pane, a new one when there's none, without Enter: the user runs it there.
   const writeToShell = (text?: string) => {
-    const shell = input.current!.closest(".panes")?.querySelector<HTMLElement>(".layer[data-shell]:not([hidden])");
-    if (!text || !shell?.dataset.shell) {
+    const panes = input.current!.closest(".panes");
+    if (!text || !panes) {
       return;
     }
-    void write_terminal(shell.dataset.shell, text);
-    shell.querySelector("textarea")?.focus();
+    const write = () => {
+      const shell = panes.querySelector<HTMLElement>(".layer[data-shell]:not([hidden])");
+      if (!shell?.dataset.shell) {
+        return false;
+      }
+      void write_terminal(shell.dataset.shell, text);
+      shell.querySelector("textarea")?.focus();
+      return true;
+    };
+    if (write()) {
+      return;
+    }
+    const observer = new MutationObserver(() => write() && observer.disconnect());
+    observer.observe(panes, { subtree: true, childList: true, attributeFilter: ["data-shell", "hidden"] });
+    setTimeout(() => observer.disconnect(), 10_000);
+    onNewShell("");
+  };
+  const report = async (action: Promise<unknown>) => {
+    setFailure("");
+    try {
+      await action;
+    } catch (reason) {
+      setFailure(String(reason));
+    }
+  };
+  const create = async (parent: string, isFolder: boolean) => {
+    const title = `New ${isFolder ? "folder" : "file"} in ${parent || "the project"}`;
+    const name = (await askText(title, "", "Create"))?.trim();
+    if (!name) {
+      return;
+    }
+    const created = parent ? `${parent}/${name}` : name;
+    await create_path(cwd, created, isFolder);
+    if (isFolder) {
+      show(created, true);
+    } else {
+      onOpen(`${cwd}/${created}`);
+    }
+  };
+  // The open file, renamed itself or by its folder, stays open.
+  const rename = async ({ path: from, folder: isFolder }: Selection) => {
+    const parts = from.split("/");
+    const name = (await askText(`Rename ${from}`, parts.at(-1), "Rename"))?.trim();
+    if (!name || name === parts.at(-1)) {
+      return;
+    }
+    const to = [...parts.slice(0, -1), name].join("/");
+    const rebase = (old: string) => (`${old}/`.startsWith(`${from}/`) ? to + old.slice(from.length) : old);
+    await rename_path(cwd, from, to);
+    setExpanded((all) => all.map(rebase));
+    if (rebase(openPath) === openPath) {
+      show(to, isFolder);
+    } else {
+      onOpen(`${cwd}/${rebase(openPath)}`);
+    }
+  };
+  const describeLoss = (deleted: string) => {
+    const status = statuses.get(deleted);
+    if (status === "U") {
+      return "It's untracked: nothing can bring it back.";
+    }
+    if (status) {
+      return "git brings back only what was committed or staged: the changes since are lost.";
+    }
+    return git(cwd, call_git_ls_files(deleted)).then(
+      () => "git can bring it back.",
+      () => "git doesn't keep it: nothing can bring it back.",
+    );
+  };
+  const remove = async (deleted: string) => {
+    const loss = await describeLoss(deleted);
+    const question = (
+      <>
+        Delete <code>{deleted}</code>? {loss}
+      </>
+    );
+    if (await ask("Delete the file", question)) {
+      await delete_file(cwd, deleted);
+    }
   };
   const openMenu = async (row: HTMLElement, x: number, y: number) => {
     const selection = rowSelection(row);
+    const buttons =
+      row.parentElement?.querySelectorAll<HTMLElement>(":scope > :is(.option, .module-toggle)[aria-pressed]") ?? [];
     select(selection);
     setMenuRow(selection);
+    setMenuToggles(
+      Array.from(buttons, (button) => ({
+        label: `${button.ariaPressed === "true" ? "✓ " : ""}${button.ariaLabel}`,
+        action: () => button.click(),
+      })),
+    );
     await undefined; // the row's items are rendered: the menu is placed by its size
     placeMenu(menu.current!, x, y);
   };
@@ -701,12 +916,30 @@ export function Search(props: SearchProps) {
     }
     input.current!.focus();
   };
+  const createBySelection = () => {
+    const parent = selected?.folder ? selected.path : listParents(selected?.path ?? "").at(-1);
+    void report(create(parent ?? folder, false));
+  };
+  const hideable: Hideable[] =
+    modules.workspaces.length > 0 ? ["git-ignored", "outside active modules"] : ["git-ignored"];
+  // The tree's own keys, with Alt; none while its button isn't shown.
+  const treeActions: Record<string, (() => void) | undefined> = {
+    KeyO: treeShown && openPath ? showOpenFile : undefined,
+    KeyA: shown && !inFile ? collapseAll : undefined,
+    KeyN: treeShown ? createBySelection : undefined,
+    KeyG: treeShown ? () => void toggleHidden("git-ignored") : undefined,
+    KeyI: treeShown && hideable.length > 1 ? () => void toggleHidden("outside active modules") : undefined,
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     const selectedRow = rows.current?.querySelector<HTMLElement>(`[aria-current="true"]`);
     const menuKey = event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
-    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    const foldingFrom = { ArrowRight: "false", ArrowLeft: "true" }[event.key];
-    const folderOpen = selectedRow?.getAttribute("aria-expanded");
+    const page = Math.max(1, Math.floor((rows.current?.clientHeight ?? 0) / 24) - 1);
+    const steps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page };
+    if (!query) {
+      Object.assign(steps, { Home: Number.NEGATIVE_INFINITY, End: Number.POSITIVE_INFINITY });
+    }
+    const step = steps[event.key];
+    const treeAction = event.altKey ? treeActions[event.code] : undefined;
     const option = event.altKey ? optionButtons.find(([, , , key]) => event.code === `Key${key}`)?.[0] : undefined;
     if (event.key === "Tab") {
       cycle(event.shiftKey ? -1 : 1);
@@ -723,14 +956,16 @@ export function Search(props: SearchProps) {
       stepTo(step);
     } else if (event.key === "Enter" && inFile) {
       setSearching(false);
-    } else if (event.key === "Enter" && selected) {
+    } else if (event.key === "Enter" && selected && selectedRow) {
       if (selected.folder) {
         toggle(selected.path);
       } else {
         openRow(selected);
       }
-    } else if (foldingFrom && foldingFrom === folderOpen && !query) {
-      toggle(selected!.path);
+    } else if (["ArrowLeft", "ArrowRight"].includes(event.key) && selectedRow && !query) {
+      fold(event.key, selectedRow);
+    } else if (treeAction) {
+      treeAction();
     } else if (option && mode.options.includes(option) && (option !== "allModules" || hasInactive)) {
       toggleOption(option);
     } else {
@@ -745,7 +980,10 @@ export function Search(props: SearchProps) {
     );
   const tree = {
     cwd,
+    hidden: hidden.filter((kind) => hideable.includes(kind)),
+    openPath,
     expanded,
+    folded,
     selected: selected?.key,
     select,
     toggle,
@@ -757,18 +995,41 @@ export function Search(props: SearchProps) {
     folderStatuses: useMemo(() => folderStatuses(statuses), [statuses]),
     openMenu,
   };
+  const describeNone = () => {
+    if (!inFile) {
+      return run.running ? "Searching…" : "No results";
+    }
+    return pattern ? "No results" : "Invalid regex";
+  };
   const describeCount = () => {
-    if (!inFile || !query) {
+    if (!query || (!inFile && (!toolQuery || (run.errors.length > 0 && !results.length)))) {
       return undefined;
     }
     if (!results.length) {
-      return "No results";
+      return describeNone();
+    }
+    const total = `${results.length}${results.length === RESULTS_KEPT ? "+" : ""}`;
+    if (!inFile) {
+      return `${total} ${results.length === 1 ? "result" : "results"}`;
     }
     const selectedIndex = results.findIndex((result) => selectionOf(result).key === selected?.key);
-    return `${selectedIndex + 1} / ${results.length}${results.length === RESULTS_KEPT ? "+" : ""}`;
+    return `${selectedIndex + 1} / ${total}`;
   };
+  const count = describeCount();
+  const renderTreeButton = (name: string, key: string, icon: ComponentChildren) =>
+    treeActions[`Key${key}`] && (
+      <button
+        tabIndex={-1}
+        aria-label={name}
+        title={`${name} (Alt+${key})`}
+        onMouseDown={keepFocus}
+        onClick={treeActions[`Key${key}`]}
+      >
+        {icon}
+      </button>
+    );
   const renderResults = () => {
-    if (mode.tool && missing.length > 0) {
+    if (mode.tool && missing.length > 0 && query) {
       return <MissingPrograms tool={mode.tool} missing={missing} />;
     }
     if (inFile) {
@@ -779,15 +1040,13 @@ export function Search(props: SearchProps) {
     if (query) {
       return <MatchTree folder={matchedTree(results)} path="" depth={0} tree={tree} />;
     }
-    return (
-      <>
-        <WorkspaceLines {...modules} />
-        <FolderRows path="" depth={0} tree={tree} ignored={false} />
-      </>
-    );
+    return <FolderRows key={folder} path={folder} depth={0} tree={tree} ignored={false} />;
   };
   return (
-    <div class={inFile ? "layer search-pane in-file" : "layer search-pane"}>
+    <div
+      class={`layer search-pane${inFile ? " in-file" : ""}${previewHeight === null ? "" : " sized"}`}
+      style={previewHeight === null ? undefined : { "--preview-height": `${previewHeight}px` }}
+    >
       <div class="layer" hidden={shown && !inFile} onFocusIn={() => setSearching(false)}>
         {children}
       </div>
@@ -806,16 +1065,55 @@ export function Search(props: SearchProps) {
         ) : (
           <div key="folder" class="preview" />
         ))}
+      {shown && !inFile && (
+        <div class="search-split" title="Drag to size the preview" onPointerDown={dragHeight(setPreviewHeight)} />
+      )}
       <div class={searching && path ? "search-results over-terminal" : "search-results"}>
-        {shown && error && <p class="section-note problem">{error}</p>}
+        {shown && (failure || error) && (
+          <p class="section-note problem" role="alert">
+            {failure || error}
+          </p>
+        )}
         {shown && (
-          <section class="search-tree" ref={rows} aria-label="Results">
-            {renderResults()}
+          <section class="search-tree" ref={rows}>
+            {treeShown && <WorkspaceLines {...modules} />}
+            <div id={rowId(cwd, "")} role="tree" aria-label="Results">
+              {renderResults()}
+            </div>
+            {count && !results.length && (
+              <p class="section-note">
+                {count}
+                {folder && !inFile && ` in ${folder}`}
+              </p>
+            )}
             {query && results.length === RESULTS_KEPT && (
               <p class="section-note">The first {RESULTS_KEPT} only: narrow the search for the rest.</p>
             )}
             {run.errors.length > 0 && <pre class="errors">{run.errors.join("\n")}</pre>}
           </section>
+        )}
+        {shown && !inFile && (
+          <div class="tree-toolbar">
+            {treeShown && (
+              <fieldset class="tree-filters" aria-label="Hide" onMouseDown={keepFocus}>
+                Hide
+                {hideable.map((kind) => (
+                  <label key={kind} title={hideTitles[kind]}>
+                    <input
+                      type="checkbox"
+                      tabIndex={-1}
+                      checked={hidden.includes(kind)}
+                      onChange={() => void toggleHidden(kind)}
+                    />
+                    {kind}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {renderTreeButton("New file", "N", newFileIcon)}
+            {renderTreeButton("Show the open file in the tree", "O", openFileIcon)}
+            {renderTreeButton("Collapse all folders", "A", collapseAllIcon)}
+          </div>
         )}
         <TreeMenu
           popover={menu}
@@ -824,18 +1122,11 @@ export function Search(props: SearchProps) {
           onOpen={openRow}
           onSearchFolder={searchFolder}
           onHistory={(historyPath) => writeToShell(`git log --follow -- ${quoteForPowerShell(historyPath)}`)}
-          onDelete={(deleted) =>
-            ask(
-              "Delete the file",
-              <>
-                Delete <code>{deleted}</code>?{" "}
-                {statuses.get(deleted) === "U"
-                  ? "It's untracked: nothing can bring it back."
-                  : "git can bring it back."}
-              </>,
-            ).then((yes) => (yes ? delete_file(cwd, deleted) : undefined))
-          }
+          onCreate={(parent, isFolder) => void report(create(parent, isFolder))}
+          onRename={(row) => void report(rename(row))}
+          onDelete={(deleted) => void report(remove(deleted))}
           onTerminal={onNewShell}
+          toggles={menuToggles}
         />
         <SearchBar
           mode={mode}
@@ -845,21 +1136,20 @@ export function Search(props: SearchProps) {
           options={options}
           hasInactive={hasInactive}
           folder={folder}
-          count={describeCount()}
-          open={focused && shown}
+          count={count}
+          open={shown}
+          treeId={rowId(cwd, "")}
+          selectedId={shown && selected ? rowId(cwd, selected.key) : undefined}
           command={command}
           unsupported={!!edited?.unsupported}
           input={input}
           onQuery={editQuery}
           onCommand={editCommand}
           onKeyDown={onKeyDown}
-          onFocus={() => {
-            setFocused(true);
-            start();
-          }}
-          onBlur={() => setFocused(false)}
+          onFocus={start}
           onMode={setModeIndex}
           onOption={toggleOption}
+          onClearFolder={() => setFolder("")}
         />
       </div>
     </div>

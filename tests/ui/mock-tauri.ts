@@ -199,6 +199,8 @@ mockIPC(
         "missing_files",
         "write_file",
         "delete_file",
+        "create_path",
+        "rename_path",
         "list_dir",
         "searched_folders",
         "set_searched",
@@ -346,6 +348,22 @@ mockIPC(
       }
       case "excludes":
         return excludes;
+      case "create_path":
+        if (`${args.root}/${args.path}` in files) {
+          throw `${args.path}: The file exists. (os error 80)`;
+        }
+        if (!args.folder) {
+          files[`${args.root}/${args.path}`] = "";
+        }
+        return;
+      case "rename_path":
+        for (const path of Object.keys(files)) {
+          if (`${path}/`.startsWith(`${args.root}/${args.from}/`)) {
+            files[`${args.root}/${args.to}${path.slice(`${args.root}/${args.from}`.length)}`] = files[path]!;
+            delete files[path];
+          }
+        }
+        return;
       case "list_dir": {
         const prefix = args.path ? `${args.root}/${args.path}/` : `${args.root}/`;
         const entries = new Map(
@@ -354,6 +372,9 @@ mockIPC(
             .map((path) => path.slice(prefix.length).split("/"))
             .map(([name = "", ...rest]) => [name, rest.length > 0]),
         );
+        if (args.path && !entries.size) {
+          throw `${args.path}: The system cannot find the path specified. (os error 3)`;
+        }
         return [...entries]
           .sort(([a, aFolder], [b, bFolder]) => Number(bFolder) - Number(aFolder) || a.localeCompare(b))
           .map(([name, folder]) => [name, folder, Date.now() - 2 * 60 * 60 * 1000]);
