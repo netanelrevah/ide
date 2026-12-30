@@ -1,5 +1,4 @@
 use crate::linux_install::find_installation;
-use crate::self_update::Manifest;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use minisign_verify::{PublicKey, Signature};
@@ -14,37 +13,34 @@ pub struct Download {
     url: String,
 }
 
-pub fn install(manifest: Manifest) -> Result<(), Box<dyn Error>> {
-    let installation = find_installation()?;
-    let temporary = installation.with_file_name(format!("ide-update.{}", std::process::id()));
-    fs::create_dir(&temporary)?;
-    let installed = replace_installation(&manifest, &installation, &temporary);
-    let removed = fs::remove_dir_all(&temporary);
-    installed?;
-    println!("Updated to {}", manifest.version);
-    Ok(removed?)
-}
+impl Download {
+    pub fn install(&self, version: &str) -> Result<(), Box<dyn Error>> {
+        let installation = find_installation()?;
+        let temporary = installation.with_file_name(format!("ide-update.{}", std::process::id()));
+        fs::create_dir(&temporary)?;
+        let installed = self.replace_installation(version, &installation, &temporary);
+        let removed = fs::remove_dir_all(&temporary);
+        installed?;
+        println!("Updated to {version}");
+        Ok(removed?)
+    }
 
-fn replace_installation(manifest: &Manifest, installation: &Path, temporary: &Path) -> Result<(), Box<dyn Error>> {
-    let Manifest { version, platforms } = manifest;
-    let platform = format!("linux-{}", std::env::consts::ARCH);
-    let Download { signature, url } = platforms
-        .get(&platform)
-        .ok_or_else(|| format!("{version} has no build for {platform}"))?;
-    let tarball = temporary.join("ide.tar.gz");
-    run(Command::new("curl")
-        .args(["--proto", "=https", "--fail", "--location", "--show-error"])
-        .args(["--progress-bar", "--url", url, "--output"])
-        .arg(&tarball))?;
-    verify(&fs::read(&tarball)?, signature, &public_key()?, version)?;
-    run(Command::new("tar")
-        .args(["--extract", "--gzip", "--file"])
-        .arg(&tarball)
-        .arg("--directory")
-        .arg(temporary))?;
-    let unpacked = temporary.join("ide.app");
-    run(Command::new(unpacked.join("bin/ide")).args(["self", "version"]))?;
-    Ok(swap(&unpacked, installation, &temporary.join("old"))?)
+    fn replace_installation(&self, version: &str, installation: &Path, temporary: &Path) -> Result<(), Box<dyn Error>> {
+        let tarball = temporary.join("ide.tar.gz");
+        run(Command::new("curl")
+            .args(["--proto", "=https", "--fail", "--location", "--show-error"])
+            .args(["--progress-bar", "--url", &self.url, "--output"])
+            .arg(&tarball))?;
+        verify(&fs::read(&tarball)?, &self.signature, &public_key()?, version)?;
+        run(Command::new("tar")
+            .args(["--extract", "--gzip", "--file"])
+            .arg(&tarball)
+            .arg("--directory")
+            .arg(temporary))?;
+        let unpacked = temporary.join("ide.app");
+        run(Command::new(unpacked.join("bin/ide")).args(["self", "version"]))?;
+        Ok(swap(&unpacked, installation, &temporary.join("old"))?)
+    }
 }
 
 fn run(command: &mut Command) -> Result<(), Box<dyn Error>> {

@@ -65,7 +65,12 @@ pub async fn download_newer(app: &AppHandle) -> Result<(), Box<dyn std::error::E
         }
         None => None,
     };
-    let newest = [updater.check().await?, from_folder]
+    let from_lane = match updater.check().await {
+        // A canary often has no macOS build.
+        Err(tauri_plugin_updater::Error::TargetsNotFound(_)) => None,
+        checked => checked?,
+    };
+    let newest = [from_lane, from_folder]
         .into_iter()
         .flatten()
         .max_by_key(|update| semver::Version::parse(&update.version).ok());
