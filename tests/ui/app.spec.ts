@@ -3440,6 +3440,25 @@ test("a Python file starts its language server: its diagnostic underlined, its s
   await expect(state).toHaveText("python server: ready");
 });
 
+test("a language server's hint is two lines inside the window, the rest of it scrolls", async ({ page }) => {
+  const hover = `\`\`\`python\nbuiltins\n\`\`\`\n\`\`\`python\ndef main()\n\`\`\`\n---\n${"Creates a `str` using interpolation. ".repeat(40)}\n# Examples\nmore`;
+  await launch(
+    page,
+    { projects: [alpha], files: { [pythonFile]: "main = 1\n" }, languageServer: { hover } },
+    { [`last-file:${alpha}`]: pythonFile },
+  );
+  await page.locator(".cm-lintRange-error").hover();
+  const hint = page.locator(".cm-lsp-hover-tooltip");
+  await expect(hint).toContainText("def main()");
+  await expect(hint.locator("p code").first()).toHaveCSS("display", "inline");
+  const { x, width, height } = (await hint.boundingBox())!;
+  expect(height).toBe(40);
+  expect(x).toBeGreaterThanOrEqual(0);
+  expect(x + width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  expect(await hint.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+  expect(await hint.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 test("a language server's information message shows in the status line under its name, then leaves; its output keeps it", async ({
   page,
 }) => {

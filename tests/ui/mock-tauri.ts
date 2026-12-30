@@ -22,8 +22,8 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     `languageServer`: the mocked server's stderr lines and its definition's place (a file and 0-based line, character);
     it answers initialize and publishes one error on every opened file's first word; `exitsFirst`: the first server
     started exits with 2 before it answers; `messages`: what it asks to show the user (window/showMessage) once a file
-    opens; `languageServerSettings`: "project:language" → what Rust holds for it
-    (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset); `notes`: a list's
+    opens; `hover`: its markdown for any place in the code; `languageServerSettings`: "project:language" → what Rust
+    holds for it (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset); `notes`: a list's
     name → its items, in every project; `failedNoteReads`: how many read_notes fail first;
     `windowFile`: when set the page is that file's window, `ide desktop open-file`'s. */
 export type Scenario = {
@@ -32,6 +32,7 @@ export type Scenario = {
     definition?: { path: string; line: number; character: number };
     exitsFirst?: boolean;
     messages?: { type: number; message: string }[];
+    hover?: string;
   };
   languageServerSettings?: Record<string, LanguageServerSettings>;
   projects: string[];
@@ -162,10 +163,13 @@ type LanguageServerMessage = { id?: number; method?: string; params?: { textDocu
 function answerLanguageServer(events: Channel<LanguageServerEvent>, { id, method, params }: LanguageServerMessage) {
   const send = (body: object) =>
     events.onmessage({ kind: "message", body: JSON.stringify({ jsonrpc: "2.0", ...body }) });
-  const { definition } = languageServer;
+  const { definition, hover } = languageServer;
   switch (method) {
     case "initialize":
-      return send({ id, result: { capabilities: { textDocumentSync: 1, definitionProvider: true } } });
+      return send({
+        id,
+        result: { capabilities: { textDocumentSync: 1, definitionProvider: true, hoverProvider: !!hover } },
+      });
     case "textDocument/didOpen": {
       const range = { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } };
       const diagnostics = [{ range, severity: 1, message: "mocked problem" }];
@@ -177,6 +181,8 @@ function answerLanguageServer(events: Channel<LanguageServerEvent>, { id, method
         params: { uri: params?.textDocument?.uri, diagnostics },
       });
     }
+    case "textDocument/hover":
+      return send({ id, result: hover ? { contents: { kind: "markdown", value: hover } } : null });
     case "textDocument/definition":
       return send({
         id,
