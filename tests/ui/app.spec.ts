@@ -509,6 +509,19 @@ test("an emoji takes two cells, as programs count it: a redraw after one lands i
   await expect(page.locator(".panes:not([inert]) .xterm-rows > div").first()).toHaveText(/^🤖 Opus 5\.6\s*$/);
 });
 
+test("a shell with one line still draws after its window shrinks past that line", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1100 });
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  await waitForSettledShell(page);
+  const resized = (await calls(page, "resize_terminal")).length;
+  await page.setViewportSize({ width: 1600, height: 600 });
+  await expect.poll(async () => (await calls(page, "resize_terminal")).length).toBeGreaterThan(resized);
+  await page.evaluate(() => window.printTerminal("t7", " drawn"));
+  const line = page.locator(".panes:not([inert]) .xterm-rows > div").first();
+  await expect(line).toHaveText("shell t7 drawn");
+  await expect(line).toBeInViewport();
+});
+
 /* A shell scrolled past its screen, its window then made taller: its top row, and that row's text before. */
 async function growTerminal(page: Page) {
   await page.setViewportSize({ width: 1600, height: 700 });

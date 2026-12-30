@@ -165,15 +165,17 @@ export function openXterm(host: HTMLElement) {
   };
   // Output sits at the bottom, the blank rows over it, until it fills the view; only drawn there, the shell's rows
   // stay as they are (a full-screen program's buffer isn't moved). Drawn at another window's more rows, the first ones
-  // are cut, not the prompt.
+  // are cut, not the prompt. On a resize too: xterm doesn't draw a screen that's out of view, as a shrunk host leaves it.
   let fittingRows = term.rows;
-  term.onRender(() => {
+  const placeOutput = () => {
     const buffer = term.buffer.active,
       screen = host.querySelector<HTMLElement>(".xterm-screen")!;
     const blank = buffer.type === "normal" && buffer.baseY === 0 ? term.rows - 1 - lastWrittenRow() : 0;
     const moved = Math.max(0, blank) + Math.min(0, fittingRows - term.rows);
-    screen.style.transform = moved ? `translateY(${(moved * screen.clientHeight) / term.rows}px)` : "";
-  });
+    screen.style.transform = moved ? `translateY(${(moved * 100) / term.rows}%)` : "";
+  };
+  term.onRender(placeOutput);
+  term.onResize(placeOutput);
   // The rows under the output are blank space, not text: a selection stops at the last written row.
   term.onSelectionChange(() => {
     const range = term.getSelectionPosition(),
