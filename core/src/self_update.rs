@@ -1,11 +1,17 @@
 // `ide self update`: the lane's newer version, and the user's word before it's installed. Linux installs it here
 // (linux_update.rs), Windows and macOS have the desktop app do it.
 use crate::app;
+use crate::checked_command::CheckedCommand;
+#[cfg(target_os = "linux")]
+use crate::linux_update::PlatformBuild;
 use crate::update_lane::Lane;
 use semver::Version;
+#[cfg(not(target_os = "linux"))]
+use serde::de::IgnoredAny as PlatformBuild;
+use std::collections::HashMap;
 use std::error::Error;
 use std::io::{BufRead, IsTerminal, Write};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 #[derive(clap::Args, Debug)]
 pub struct UpdateOptions {
@@ -24,10 +30,49 @@ pub struct UpdateOptions {
 }
 
 #[derive(serde::Deserialize)]
-pub struct Manifest {
-    pub version: String,
-    #[cfg(target_os = "linux")]
-    pub platforms: std::collections::HashMap<String, crate::linux_update::Download>,
+struct IdeRelease {
+    version: String,
+    platforms: HashMap<String, PlatformBuild>,
+}
+
+impl IdeRelease {
+    /// The lane's update, or `[updates] folder`'s when newer, as the desktop app picks (Linux has no local releases).
+    fn fetch_newer(lane: Lane) -> Result<Option<Self>, Box<dyn Error>> {
+        let fetched = CheckedCommand(
+            Command::new("curl")
+                .args(["--proto", "=https", "--fail", "--location", "--show-error", "--silent"])
+                .args(["--url", lane.endpoint()]),
+        )
+        .run()?;
+        let from_lane = serde_json::from_slice::<Self>(&fetched)?.pick_over(None)?;
+        #[cfg(not(target_os = "linux"))]
+        if let Some(folder) = crate::config::Config::load()?.updates.folder {
+            let latest = std::fs::read(folder.join("latest.json"))?;
+            return Ok(serde_json::from_slice::<Self>(&latest)?.pick_over(from_lane)?);
+        }
+        Ok(from_lane)
+    }
+
+    /// Itself, if it has a build for this machine and is newer than `picked`, or than this version.
+    fn pick_over(self, picked: Option<Self>) -> Result<Option<Self>, semver::Error> {
+        let current = picked.as_ref().map_or(crate::VERSION, |picked| &picked.version);
+        let newer = self.platforms.contains_key(&Self::platform()) && Self::is_newer(&self.version, current)?;
+        Ok(if newer { Some(self) } else { picked })
+    }
+
+    fn is_newer(version: &str, than: &str) -> Result<bool, semver::Error> {
+        Ok(Version::parse(version)? > Version::parse(than)?)
+    }
+
+    /// This machine's key in `platforms`.
+    fn platform() -> String {
+        let system = if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            std::env::consts::OS
+        };
+        format!("{system}-{}", std::env::consts::ARCH)
+    }
 }
 
 pub fn update(options: &UpdateOptions, run_desktop: impl FnOnce(&[&str])) -> Result<(), Box<dyn Error>> {
@@ -39,15 +84,14 @@ pub fn update(options: &UpdateOptions, run_desktop: impl FnOnce(&[&str])) -> Res
         check_is_installed()?;
     }
     let data = app::data_folder().ok_or("no home folder")?;
-    let manifest = fetch_newest(options.lane.unwrap_or_else(|| Lane::load(&data)))?;
-    if !is_newer(&manifest.version, crate::VERSION)? {
+    let Some(release) = IdeRelease::fetch_newer(options.lane.unwrap_or_else(|| Lane::load(&data)))? else {
         println!("ide {} is up to date", crate::VERSION);
         if let (Some(lane), false) = (options.lane, options.check) {
             lane.save(&data)?;
         }
         return Ok(());
-    }
-    println!("{} is available (you have {}).", manifest.version, crate::VERSION);
+    };
+    println!("{} is available (you have {}).", release.version, crate::VERSION);
     if options.check {
         return Ok(());
     }
@@ -67,7 +111,7 @@ pub fn update(options: &UpdateOptions, run_desktop: impl FnOnce(&[&str])) -> Res
     }
     #[cfg(target_os = "linux")]
     {
-        crate::linux_update::install(manifest)?;
+        release.platforms[&IdeRelease::platform()].install(&release.version)?;
         if let Some(lane) = options.lane {
             lane.save(&data)?;
         }
@@ -95,32 +139,6 @@ fn check_is_installed() -> Result<(), Box<dyn Error>> {
         return Err("a dev build doesn't update".into());
     }
     Ok(())
-}
-
-/// The lane's latest.json, or `[updates] folder`'s when newer, as the desktop app picks (Linux has no local releases).
-fn fetch_newest(lane: Lane) -> Result<Manifest, Box<dyn Error>> {
-    let fetched = Command::new("curl")
-        .args(["--proto", "=https", "--fail", "--location", "--show-error", "--silent"])
-        .args(["--url", lane.endpoint()])
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|e| format!("curl: {e}"))?;
-    if !fetched.status.success() {
-        return Err(format!("curl: {}", fetched.status).into());
-    }
-    let manifest: Manifest = serde_json::from_slice(&fetched.stdout)?;
-    #[cfg(not(target_os = "linux"))]
-    if let Some(folder) = crate::config::Config::load()?.updates.folder {
-        let local: Manifest = serde_json::from_slice(&std::fs::read(folder.join("latest.json"))?)?;
-        if is_newer(&local.version, &manifest.version)? {
-            return Ok(local);
-        }
-    }
-    Ok(manifest)
-}
-
-fn is_newer(version: &str, than: &str) -> Result<bool, semver::Error> {
-    Ok(Version::parse(version)? > Version::parse(than)?)
 }
 
 fn ask_to_update(input: &mut impl BufRead) -> std::io::Result<bool> {

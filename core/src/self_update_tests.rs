@@ -16,10 +16,22 @@ fn only_a_yes_updates() {
 
 #[test]
 fn a_later_build_or_the_release_is_newer() {
-    assert!(is_newer("0.2.0-canary.2", "0.2.0-canary.1").unwrap());
-    assert!(is_newer("0.2.0", "0.2.0-canary.2").unwrap());
-    assert!(!is_newer("0.2.0", "0.2.0").unwrap());
-    assert!(!is_newer("0.2.0-beta.1", "0.2.0-canary.1").unwrap());
+    assert!(IdeRelease::is_newer("0.2.0-canary.2", "0.2.0-canary.1").unwrap());
+    assert!(IdeRelease::is_newer("0.2.0", "0.2.0-canary.2").unwrap());
+    assert!(!IdeRelease::is_newer("0.2.0", "0.2.0").unwrap());
+    assert!(!IdeRelease::is_newer("0.2.0-beta.1", "0.2.0-canary.1").unwrap());
+}
+
+#[test]
+fn a_version_without_a_build_for_this_machine_is_no_update() {
+    let release = |version: &str, platform: &str| -> IdeRelease {
+        let build = serde_json::json!({ "signature": "", "url": "" });
+        serde_json::from_value(serde_json::json!({ "version": version, "platforms": { platform: build } })).unwrap()
+    };
+    assert!(release("999.0.0", "other").pick_over(None).unwrap().is_none());
+    let picked = release("998.0.0", &IdeRelease::platform()).pick_over(None).unwrap();
+    let picked = release("999.0.0", "other").pick_over(picked).unwrap();
+    assert_eq!(picked.unwrap().version, "998.0.0");
 }
 
 #[test]

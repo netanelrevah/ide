@@ -1138,6 +1138,34 @@ button.note {
 .editor .cm-lintRange-warning {
   text-decoration-color: var(--ansi-yellow);
 }
+/* What the language server says of the code under the mouse, and its problems there: two lines, the rest scrolls. */
+.editor .cm-tooltip-hover {
+  max-width: min(120ch, 100vw - 16px);
+  :is(.cm-lsp-hover-tooltip, .cm-diagnostic) {
+    box-sizing: content-box;
+    max-height: 2lh;
+    overflow: hidden auto;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+  .cm-lsp-hover-tooltip {
+    * {
+      margin: 0;
+      font: inherit;
+    }
+    pre {
+      white-space: pre-wrap;
+    }
+    code {
+      display: inline;
+      color: inherit;
+      white-space: inherit;
+    }
+    hr {
+      display: none;
+    }
+  }
+}
 .editor .cm-scroller::-webkit-scrollbar {
   width: 0;
 }
