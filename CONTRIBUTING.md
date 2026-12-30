@@ -292,8 +292,6 @@ Known, accepted advisories (all fixed only by upstream bumps):
   GTK stack pulled by Tauri, not built on Windows.
 - `zvariant`, `zvariant_derive`, `zbus_names` RUSTSEC-2026-0370/0371/0372 — unmaintained
   because merged into zbus 6; Linux-only D-Bus stack of `tauri-plugin-single-instance`.
-- `zbus 5` RUSTSEC-2026-0724 — a local program can cut the Linux app off D-Bus; fixed only in 6.9, which the
-  same plugin doesn't take yet. Ignored in `deny.toml`: remove it there once the plugin does.
 - `block-buffer 0.10` GHSA-qwgh-2vcv-g2f7 — fix only in 0.12 (incompatible), needs
   upstream hashing crates to move.
 
@@ -318,8 +316,9 @@ it to `src/design/design.tsx`.
 3. No throwaway scripts or `.md` notes in the repo (use `.scratch/`).
 
 CI (`.github/workflows/ci.yml`) runs step 1 on every master push and PR, the Rust half on Linux, Windows and macOS
-(macOS skips PRs while the repo is private); `ci-ok` is the check to require. `audit.yml` runs `npm run audit` and
-`cargo deny check advisories sources licenses` (`deny.toml`) on changes and weekly. Actions are pinned to
+(macOS skips PRs while the repo is private). `audit.yml` runs `npm run audit` and
+`cargo deny check advisories sources licenses` (`deny.toml`) on changes and weekly. Master requires `ci-ok` and the
+audit's `npm` and `cargo`: a new advisory blocks every PR until one fixes or excepts it. Actions are pinned to
 commits; Dependabot (`.github/dependabot.yml`) bumps them and the packages, 14 days after a release.
 
 ## Releasing
