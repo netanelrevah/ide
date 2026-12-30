@@ -5,10 +5,14 @@ fn excludes_file_from_the_repository_config() {
     let root = std::env::temp_dir().join("ide-git-config-excludes");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
-    let git = |args: &[&str]| assert!(crate::git::read_output(&root, args).is_some());
+    let repository = Repository::new(root);
+    let git = |args: &[&str]| assert!(repository.read_output(args).is_some());
     git(&["init", "--quiet"]);
     git(&["config", "core.excludesFile", "C:/rules/ignore-these"]);
-    assert_eq!(excludes_file(&root), Some(PathBuf::from("C:/rules/ignore-these")));
+    assert_eq!(
+        repository.read_excludes_file(),
+        Some(PathBuf::from("C:/rules/ignore-these"))
+    );
 }
 
 #[test]

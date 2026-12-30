@@ -18,9 +18,13 @@ fn create_test_root(name: &str) -> std::path::PathBuf {
 fn worktree_paths_as_git_writes_them_none_outside_a_repository() {
     let root = create_test_root("ide-git-worktree-paths");
     std::fs::create_dir_all(&root).unwrap();
-    assert_eq!(read_worktree_paths(&root), Vec::<String>::new());
-    assert!(read_output(&root, &["init", "--quiet"]).is_some());
-    assert_eq!(read_worktree_paths(&root), [root.to_string_lossy().replace('\\', "/")]);
+    let repository = Repository::new(&root);
+    assert_eq!(repository.read_worktree_paths(), Vec::<String>::new());
+    assert!(repository.read_output(&["init", "--quiet"]).is_some());
+    assert_eq!(
+        repository.read_worktree_paths(),
+        [root.to_string_lossy().replace('\\', "/")]
+    );
 }
 
 #[test]
@@ -30,8 +34,9 @@ fn a_worktree_is_added_in_a_new_folder_and_removed_refused_with_changes_unless_f
     let checkout_path = checkout.to_string_lossy().replace('\\', "/");
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let run = |pipeline: Vec<Vec<String>>| read_output(&project, &pipeline[0][1..]).is_some();
-    assert!(read_output(&project, &["init", "--quiet"]).is_some());
+    let repository = Repository::new(project);
+    let run = |pipeline: Vec<Vec<String>>| repository.read_output(&pipeline[0][1..]).is_some();
+    assert!(repository.read_output(&["init", "--quiet"]).is_some());
     let first_commit = [
         "-c",
         "user.name=ide",
@@ -41,14 +46,14 @@ fn a_worktree_is_added_in_a_new_folder_and_removed_refused_with_changes_unless_f
         "--allow-empty",
         "-mfirst",
     ];
-    assert!(read_output(&project, &first_commit).is_some());
+    assert!(repository.read_output(&first_commit).is_some());
     assert!(run(build_worktree_add_pipeline(&checkout_path, "feature")));
-    assert!(read_worktree_paths(&project).contains(&checkout_path));
+    assert!(repository.read_worktree_paths().contains(&checkout_path));
     std::fs::write(checkout.join("new.txt"), "").unwrap();
     assert!(!run(build_worktree_remove_pipeline(&checkout_path, false)));
     assert!(run(build_worktree_remove_pipeline(&checkout_path, true)));
     assert!(!checkout.exists());
-    let head = read_output(&project, &["rev-parse", "HEAD"]).unwrap();
+    let head = repository.read_output(&["rev-parse", "HEAD"]).unwrap();
     assert!(run(build_worktree_add_detached_pipeline(
         &checkout_path,
         head.trim_end()
@@ -60,7 +65,8 @@ fn a_worktree_is_added_in_a_new_folder_and_removed_refused_with_changes_unless_f
 fn a_branch_is_based_where_it_left_main_or_its_gh_merge_base_and_a_detached_head_on_itself() {
     let root = create_test_root("ide-git-branch-base");
     std::fs::create_dir_all(&root).unwrap();
-    let run = |arguments: &[&str]| read_output(&root, arguments).unwrap().trim_end().to_string();
+    let repository = Repository::new(root);
+    let run = |arguments: &[&str]| repository.read_output(arguments).unwrap().trim_end().to_string();
     let commit = |message: &str| {
         run(&[
             "-c",
@@ -80,30 +86,31 @@ fn a_branch_is_based_where_it_left_main_or_its_gh_merge_base_and_a_detached_head
     let second = commit("-msecond");
     run(&["switch", "--quiet", "--create", "feature"]);
     commit("-mthird");
-    assert_eq!(read_branch_base(&root), first);
+    assert_eq!(repository.read_branch_base(), first);
     run(&["config", "branch.feature.gh-merge-base", "release"]);
-    assert_eq!(read_branch_base(&root), second);
+    assert_eq!(repository.read_branch_base(), second);
     run(&["switch", "--quiet", "main"]);
-    assert_eq!(read_branch_base(&root), first);
+    assert_eq!(repository.read_branch_base(), first);
     run(&["switch", "--quiet", "--detach", "feature"]);
-    assert_eq!(read_branch_base(&root), "HEAD");
+    assert_eq!(repository.read_branch_base(), "HEAD");
 }
 
 #[test]
 fn head_is_the_empty_tree_only_in_a_repository_with_no_commit_whatever_its_hash_format() {
     let root = create_test_root("ide-git-head");
     std::fs::create_dir_all(&root).unwrap();
-    assert_eq!(read_head(&root), "HEAD");
+    assert_eq!(Repository::new(&root).read_head(), "HEAD");
     for format in ["sha1", "sha256"] {
         let project = root.join(format);
         std::fs::create_dir_all(&project).unwrap();
-        let run = |arguments: &[&str]| read_output(&project, arguments).unwrap();
+        let repository = Repository::new(&project);
+        let run = |arguments: &[&str]| repository.read_output(arguments).unwrap();
         run(&["init", "--quiet", &format!("--object-format={format}")]);
         let empty_tree = run(&["write-tree"]).trim_end().to_string();
-        assert_eq!(read_head(&project), empty_tree);
+        assert_eq!(repository.read_head(), empty_tree);
         std::fs::write(project.join("new.txt"), "one\ntwo\n").unwrap();
         run(&["add", "new.txt"]);
-        let diff = run(&build_diff_pipeline(&[&read_head(&project)], "new.txt")[0][1..]
+        let diff = run(&build_diff_pipeline(&[&repository.read_head()], "new.txt")[0][1..]
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>());
@@ -117,7 +124,7 @@ fn head_is_the_empty_tree_only_in_a_repository_with_no_commit_whatever_its_hash_
             "--quiet",
             "--message=first",
         ]);
-        assert_eq!(read_head(&project), "HEAD");
+        assert_eq!(repository.read_head(), "HEAD");
     }
 }
 
@@ -160,7 +167,7 @@ fn a_path_never_reads_as_an_option() {
 fn check_ignore_takes_paths_past_the_command_line_limit_on_its_input() {
     let root = create_test_root("ide-git-check-ignore-input");
     std::fs::create_dir_all(&root).unwrap();
-    assert!(read_output(&root, &["init", "--quiet"]).is_some());
+    assert!(Repository::new(&root).read_output(&["init", "--quiet"]).is_some());
     std::fs::write(root.join(".gitignore"), "*.log\nbuild*/\n").unwrap();
     let paths: Vec<String> = (0..5000)
         .map(|index| match index % 3 {
@@ -232,10 +239,10 @@ fn a_switch_never_reads_the_branch_as_an_option_and_a_push_forces_only_with_a_le
 fn create_repository(name: &str) -> (std::path::PathBuf, impl Fn(&[&str]) -> Option<String>) {
     let root = create_test_root(name);
     std::fs::create_dir_all(&root).unwrap();
-    let cwd = root.clone();
+    let repository = Repository::new(&root);
     let run = move |arguments: &[&str]| {
         let identity = ["-c", "user.name=ide", "-c", "user.email=ide@localhost"];
-        read_output(&cwd, &[&identity, arguments].concat())
+        repository.read_output(&[&identity, arguments].concat())
     };
     run(&["init", "--quiet", "--initial-branch=main"]).unwrap();
     std::fs::write(root.join("first.txt"), "one\n").unwrap();
@@ -247,7 +254,8 @@ fn create_repository(name: &str) -> (std::path::PathBuf, impl Fn(&[&str]) -> Opt
 #[test]
 fn a_branch_is_created_from_another_and_deleted_refused_when_not_merged_unless_forced() {
     let (root, run) = create_repository("ide-git-branch-delete");
-    let start = |pipeline: Vec<Vec<String>>| read_output(&root, &pipeline[0][1..]).is_some();
+    let repository = Repository::new(root);
+    let start = |pipeline: Vec<Vec<String>>| repository.read_output(&pipeline[0][1..]).is_some();
     assert!(start(build_branch_create_pipeline("fix", None)));
     run(&["commit", "--quiet", "--allow-empty", "-msecond"]).unwrap();
     assert!(start(build_branch_create_pipeline("from-main", Some("main"))));
@@ -271,10 +279,11 @@ fn a_comparison_starts_where_the_branch_left_the_other_and_lists_each_file_with_
     run(&["commit", "--quiet", "-msecond"]).unwrap();
     std::fs::write(root.join("first.txt"), "changed\n").unwrap();
     run(&["branch", "ahead", "main"]).unwrap();
-    assert_eq!(read_compare_base(&root, Some("ahead"), "HEAD"), Ok(left.clone()));
-    assert_eq!(read_compare_base(&root, None, "HEAD"), Ok(left.clone()));
-    assert!(read_compare_base(&root, Some("--all"), "HEAD").is_err());
-    let read = |pipeline: Vec<Vec<String>>| read_output(&root, &pipeline[0][1..]).unwrap();
+    let repository = Repository::new(root);
+    assert_eq!(repository.read_compare_base(Some("ahead"), "HEAD"), Ok(left.clone()));
+    assert_eq!(repository.read_compare_base(None, "HEAD"), Ok(left.clone()));
+    assert!(repository.read_compare_base(Some("--all"), "HEAD").is_err());
+    let read = |pipeline: Vec<Vec<String>>| repository.read_output(&pipeline[0][1..]).unwrap();
     assert_eq!(read(build_hash_pipeline(&left)).trim_end(), left);
     let head = run(&["rev-parse", "HEAD"]).unwrap();
     let committed = read(build_compare_pipeline(&left, Some(head.trim_end())));

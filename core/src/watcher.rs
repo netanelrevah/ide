@@ -3,6 +3,7 @@
 // (payload: the root), `files-changed` (the folders whose entries changed) and `ignore-changed` (the folders whose
 // ignore rules changed). notify drops a buffer overflow silently, so the webview also refreshes on window focus.
 use crate::app::App;
+use crate::git::Repository;
 use crate::git_config;
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
@@ -126,7 +127,8 @@ impl Watchers {
         debouncer.watcher().watch(Path::new(cwd), RecursiveMode::Recursive)?;
         app.file_lists.forget(cwd); // a list kept while nothing watched may be stale
         let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-        let outside_repository = crate::git::read_output(Path::new(cwd), &common)
+        let outside_repository = Repository::new(cwd)
+            .read_output(&common)
             .map(|output| PathBuf::from(output.trim_end()))
             .filter(|folder| {
                 !folder.starts_with(cwd) && debouncer.watcher().watch(folder, RecursiveMode::Recursive).is_ok()
@@ -153,7 +155,7 @@ impl Watchers {
     fn watch_outside(&self, root: &str) {
         let files: Vec<_> = git_config::global_config_files()
             .into_iter()
-            .chain(git_config::excludes_file(Path::new(root)))
+            .chain(Repository::new(root).read_excludes_file())
             .filter(|file| !file.starts_with(root))
             .collect();
         let mut watched = self.0.lock().unwrap();

@@ -3,14 +3,14 @@ use super::caller::Caller;
 use super::commands::Commands;
 use super::runner::Run;
 use crate::git::{
-    build_add_pipeline, build_branch_create_pipeline, build_branch_delete_pipeline, build_branch_list_pipeline,
-    build_check_ignore_pipeline, build_commit_pipeline, build_compare_pipeline, build_diff_numstat_pipeline,
-    build_diff_pipeline, build_fetch_commits_pipeline, build_fetch_pipeline, build_hash_pipeline, build_init_pipeline,
-    build_last_commits_pipeline, build_ls_files_pipeline, build_pull_pipeline, build_push_pipeline,
-    build_remote_branch_delete_pipeline, build_reset_pipeline, build_show_base_pipeline, build_stash_list_pipeline,
-    build_stash_pipeline, build_stash_push_pipeline, build_status_pipeline, build_switch_pipeline,
-    build_worktree_add_detached_pipeline, build_worktree_add_pipeline, build_worktree_list_pipeline,
-    build_worktree_remove_pipeline, check_hash, read_branch_base, read_compare_base, read_head, read_worktree_paths,
+    Repository, build_add_pipeline, build_branch_create_pipeline, build_branch_delete_pipeline,
+    build_branch_list_pipeline, build_check_ignore_pipeline, build_commit_pipeline, build_compare_pipeline,
+    build_diff_numstat_pipeline, build_diff_pipeline, build_fetch_commits_pipeline, build_fetch_pipeline,
+    build_hash_pipeline, build_init_pipeline, build_last_commits_pipeline, build_ls_files_pipeline,
+    build_pull_pipeline, build_push_pipeline, build_remote_branch_delete_pipeline, build_reset_pipeline,
+    build_show_base_pipeline, build_stash_list_pipeline, build_stash_pipeline, build_stash_push_pipeline,
+    build_status_pipeline, build_switch_pipeline, build_worktree_add_detached_pipeline, build_worktree_add_pipeline,
+    build_worktree_list_pipeline, build_worktree_remove_pipeline, check_hash,
 };
 use crate::github::{
     PullRequests, build_pull_request_base_pipeline, build_pull_request_checkout_pipeline,
@@ -18,7 +18,6 @@ use crate::github::{
 };
 use serde::Deserialize;
 use serde::de::IgnoredAny;
-use std::path::Path;
 
 pub fn add(commands: Commands) -> Commands {
     commands
@@ -30,13 +29,13 @@ pub fn add(commands: Commands) -> Commands {
         })
         .add("call_git_diff_base", |caller, run: Run<File>| {
             run.start(caller, |cwd, File { path }| {
-                let cwd = Path::new(cwd);
-                build_diff_pipeline(&[&read_branch_base(cwd), &read_head(cwd)], &path)
+                let repository = Repository::new(cwd);
+                build_diff_pipeline(&[&repository.read_branch_base(), &repository.read_head()], &path)
             })
         })
         .add("call_git_diff_head", |caller, run: Run<File>| {
             run.start(caller, |cwd, File { path }| {
-                build_diff_pipeline(&[&read_head(Path::new(cwd))], &path)
+                build_diff_pipeline(&[&Repository::new(cwd).read_head()], &path)
             })
         })
         .add("call_git_ls_files", |caller, run: Run<File>| {
@@ -44,7 +43,7 @@ pub fn add(commands: Commands) -> Commands {
         })
         .add("call_git_show_base", |caller, run: Run<File>| {
             run.start(caller, |cwd, File { path }| {
-                build_show_base_pipeline(&read_branch_base(Path::new(cwd)), &path)
+                build_show_base_pipeline(&Repository::new(cwd).read_branch_base(), &path)
             })
         })
         .add("call_git_show_head", |caller, run: Run<File>| {
@@ -127,7 +126,7 @@ pub fn add(commands: Commands) -> Commands {
         .add("call_git_compare_base", |caller, run: Run<Comparison>| {
             run.start_with_input(caller, |cwd, Comparison { against, head }| {
                 let head = head.as_deref().map(check_hash).transpose()?.unwrap_or("HEAD");
-                let base = read_compare_base(Path::new(cwd), against.as_deref(), head)?;
+                let base = Repository::new(cwd).read_compare_base(against.as_deref(), head)?;
                 Ok((build_hash_pipeline(&base), None))
             })
         })
@@ -310,7 +309,7 @@ struct Checkout {
 /// when git lists it as one of the project's worktrees.
 fn open_checkout(caller: Caller, Checkout { cwd, checkout }: Checkout) -> Result<(), String> {
     caller.check_project(&cwd)?;
-    if !read_worktree_paths(Path::new(&cwd)).contains(&checkout) {
+    if !Repository::new(&cwd).read_worktree_paths().contains(&checkout) {
         return Err(format!("{checkout}: not a worktree of {cwd}"));
     }
     caller.app.windows.open_checkout(&cwd, checkout);

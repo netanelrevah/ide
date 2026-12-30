@@ -8,15 +8,15 @@ impl Fixture {
         let _ = std::fs::remove_dir_all(&folder);
         let fixture = Self(folder);
         for (path, text) in files {
-            let path = fixture.checkout().join(path);
+            let path = fixture.checkout().root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
         fixture
     }
 
-    fn checkout(&self) -> PathBuf {
-        self.0.join("checkout")
+    fn checkout(&self) -> Checkout {
+        Checkout::new(self.0.join("checkout"))
     }
 
     fn modules(&self) -> Modules {
@@ -24,7 +24,7 @@ impl Fixture {
     }
 
     fn quoted(&self, path: &str) -> String {
-        quote_path(&self.checkout().join(path))
+        quote_path(&self.checkout().root.join(path))
     }
 }
 
@@ -196,17 +196,17 @@ fn a_folder_with_an_active_module_inside_or_of_two_kinds_stays_searched() {
     assert_eq!(folders.into_iter().collect::<Vec<_>>(), ["alone", "outer/inn"]);
 }
 
-fn add_linked_checkout(fixture: &Fixture, git_folder: &str, go_work: &str) -> PathBuf {
+fn add_linked_checkout(fixture: &Fixture, git_folder: &str, go_work: &str) -> Checkout {
     let linked = fixture.0.join("linked");
-    let git_folder = fixture.checkout().join(git_folder);
+    let git_folder = fixture.checkout().root.join(git_folder);
     std::fs::create_dir_all(&git_folder).unwrap();
     std::fs::create_dir_all(&linked).unwrap();
     std::fs::write(linked.join("go.work"), go_work).unwrap();
     std::fs::write(linked.join(".git"), format!("gitdir: {}\n", git_folder.display())).unwrap();
-    linked
+    Checkout::new(linked)
 }
 
-fn active_go(modules: &Modules, checkout: &Path) -> Vec<String> {
+fn active_go(modules: &Modules, checkout: &Checkout) -> Vec<String> {
     modules.workspaces(checkout).unwrap().remove(0).active
 }
 
@@ -241,7 +241,7 @@ fn a_selection_once_made_for_a_worktree_alone_becomes_its_projects() {
     let (modules, checkout) = (fixture.modules(), fixture.checkout());
     let worktree = add_linked_checkout(&fixture, ".git/worktrees/feature", "use ./api\n");
     std::fs::create_dir_all(fixture.0.join("data")).unwrap();
-    let selections = json!({key(&worktree): {"go": ["api"]}});
+    let selections = json!({worktree.make_key():{"go": ["api"]}});
     std::fs::write(modules.selections_file(), selections.to_string()).unwrap();
     assert_eq!(active_go(&modules, &checkout), ["api"]);
 }

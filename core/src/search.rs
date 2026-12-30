@@ -1,7 +1,7 @@
 // The search bar's tools: each pipeline built here, never from the webview, so it runs only these programs with these
 // flags. The user's text is always an option's `=` value, one argv entry: never a flag, even with a leading `-`, and
 // no shell reads it; the bar's options come as booleans. Dot folders are searched (`.git` isn't); a git-ignored one only
-// once `files::set_searched` lists it.
+// once `ProjectFiles::set_searched` lists it.
 
 use crate::modules::Inactive;
 use std::collections::HashMap;
@@ -55,15 +55,27 @@ pub fn fd_program(on_path: impl Fn(&str) -> bool) -> &'static str {
     }
 }
 
-pub fn build_fd_fzf_pipeline(
-    fd: &str,
-    query: &str,
-    match_case: bool,
-    path: Option<&str>,
-    inactive: Option<&Inactive>,
-) -> Vec<Vec<String>> {
+/// The bar's values, as the builders take them; `path` is the folder searched, none for the project. The page sends a
+/// tool only the options it has.
+#[derive(Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchValues {
+    pub path: Option<String>,
+    pub query: String,
+    #[serde(default)]
+    pub match_case: bool,
+    #[serde(default)]
+    pub whole_word: bool,
+    #[serde(default)]
+    pub regex: bool,
+    pub all_modules: bool,
+}
+
+pub type Build = fn(&SearchValues, Option<&Inactive>) -> Vec<Vec<String>>;
+
+pub fn build_fd_fzf_pipeline(fd: &str, values: &SearchValues, inactive: Option<&Inactive>) -> Vec<Vec<String>> {
     // Not `--ignore-case`: Ubuntu 22.04's fzf (0.29) has the short names only.
-    let case = if match_case { "+i" } else { "-i" };
+    let case = if values.match_case { "+i" } else { "-i" };
     let mut fd = arguments(&[
         fd,
         "--type",
@@ -74,45 +86,39 @@ pub fn build_fd_fzf_pipeline(
         "/",
     ]);
     fd.extend(ignore_file_argument(inactive));
-    fd.extend(path.map(|path| format!("--search-path={path}")));
-    vec![fd, arguments(&["fzf", case, &format!("--filter={query}")])]
+    fd.extend(values.path.iter().map(|path| format!("--search-path={path}")));
+    vec![fd, arguments(&["fzf", case, &format!("--filter={}", values.query)])]
 }
 
-pub fn build_rg_pipeline(
-    pattern: &str,
-    match_case: bool,
-    whole_word: bool,
-    regex: bool,
-    path: Option<&str>,
-    inactive: Option<&Inactive>,
-) -> Vec<Vec<String>> {
+pub fn build_rg_pipeline(values: &SearchValues, inactive: Option<&Inactive>) -> Vec<Vec<String>> {
     let mut argv = arguments(&["rg", "--json", "--hidden", "--glob=!.git", "--path-separator", "/"]);
     argv.push(
-        if match_case {
+        if values.match_case {
             "--case-sensitive"
         } else {
             "--ignore-case"
         }
         .into(),
     );
-    if whole_word {
+    if values.whole_word {
         argv.push("--word-regexp".into());
     }
-    if !regex {
+    if !values.regex {
         argv.push("--fixed-strings".into());
     }
-    argv.push(format!("--regexp={pattern}"));
+    argv.push(format!("--regexp={}", values.query));
     argv.extend(ignore_file_argument(inactive));
-    argv.extend(path_arguments(path));
+    argv.extend(path_arguments(values));
     vec![argv]
 }
 
 /// ast-grep takes no ignore file, so each inactive module is an argument.
-pub fn build_ast_grep_pipeline(pattern: &str, path: Option<&str>, inactive: Option<&Inactive>) -> Vec<Vec<String>> {
-    let mut argv = arguments(&["ast-grep", "run", &format!("--pattern={pattern}"), "--json=stream"]);
+pub fn build_ast_grep_pipeline(values: &SearchValues, inactive: Option<&Inactive>) -> Vec<Vec<String>> {
+    let pattern = format!("--pattern={}", values.query);
+    let mut argv = arguments(&["ast-grep", "run", &pattern, "--json=stream"]);
     let patterns = inactive.into_iter().flat_map(|inactive| &inactive.patterns);
     argv.extend(patterns.map(|pattern| format!("{INACTIVE_GLOB}{pattern}")));
-    argv.extend(path_arguments(path));
+    argv.extend(path_arguments(values));
     vec![argv]
 }
 
@@ -122,23 +128,9 @@ fn ignore_file_argument(inactive: Option<&Inactive>) -> Option<String> {
     inactive.map(|inactive| format!("--ignore-file={}", inactive.file.display()))
 }
 
-fn path_arguments(path: Option<&str>) -> impl Iterator<Item = String> {
-    path.into_iter().flat_map(|path| ["--".to_string(), path.to_string()])
+fn path_arguments(values: &SearchValues) -> impl Iterator<Item = String> {
+    values.path.iter().flat_map(|path| ["--".to_string(), path.clone()])
 }
-
-/// The bar's values, as the builders take them; `path` is the folder searched, none for the project.
-#[derive(Debug, PartialEq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchValues {
-    pub path: Option<String>,
-    pub query: String,
-    pub match_case: bool,
-    pub whole_word: bool,
-    pub regex: bool,
-    pub all_modules: bool,
-}
-
-pub type Build = fn(&SearchValues, Option<&Inactive>) -> Vec<Vec<String>>;
 
 /// The values `build` builds `pipeline` from, its flags in any order: the bar's editable command line runs only a line
 /// it could have shown. Tries each `=` value as the query with every option, so the builders stay the one place that

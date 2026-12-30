@@ -51,12 +51,12 @@ impl Modules {
         }
     }
 
-    pub fn workspaces(&self, checkout: &Path) -> Result<Vec<Workspace>, String> {
-        let selection = select(&self.load()?, checkout);
+    pub fn workspaces(&self, checkout: &Checkout) -> Result<Vec<Workspace>, String> {
+        let selection = checkout.find_selection(&self.load()?);
         Ok([Kind::Go, Kind::Python]
             .into_iter()
             .filter_map(|kind| {
-                let folders = module_folders(checkout, kind);
+                let folders = checkout.find_modules(kind);
                 let active = selection.get(&kind);
                 let (active, inactive): (Vec<_>, Vec<_>) = folders
                     .into_iter()
@@ -64,7 +64,7 @@ impl Modules {
                 (!active.is_empty() || !inactive.is_empty()).then(|| Workspace {
                     kind,
                     required: match kind {
-                        Kind::Go if !inactive.is_empty() => find_required(checkout, &inactive),
+                        Kind::Go if !inactive.is_empty() => checkout.find_required(&inactive),
                         _ => Vec::new(),
                     },
                     active,
@@ -76,25 +76,23 @@ impl Modules {
 
     /// Makes `folders` the active modules of `kind` in every checkout of the project; none: all, those added to the
     /// workspace later too. The project's modules that `checkout`'s branch doesn't have stay as they were.
-    pub fn set_active(&self, checkout: &Path, kind: Kind, folders: Option<Vec<String>>) -> Result<(), String> {
+    pub fn set_active(&self, checkout: &Checkout, kind: Kind, folders: Option<Vec<String>>) -> Result<(), String> {
         let _writing = self.writing.lock().unwrap();
         let mut selections = self.load()?;
-        let mut selection = select(&selections, checkout);
-        let project = find_project(checkout);
-        let modules = module_folders(checkout, kind);
+        let mut selection = checkout.find_selection(&selections);
+        let project = checkout.find_project();
+        let modules = checkout.find_modules(kind);
         let active: Option<BTreeSet<String>> =
             folders.map(|folders| folders.into_iter().filter(|folder| modules.contains(folder)).collect());
         match active {
             Some(mut active) if active.len() < modules.len() => {
-                let before = selection
-                    .remove(&kind)
-                    .unwrap_or_else(|| module_folders(&project, kind));
+                let before = selection.remove(&kind).unwrap_or_else(|| project.find_modules(kind));
                 active.extend(before.difference(&modules).cloned());
                 selection.insert(kind, active)
             }
             _ => selection.remove(&kind),
         };
-        selections.insert(key(&project), selection);
+        selections.insert(project.make_key(), selection);
         let text = serde_json::to_string_pretty(&selections).map_err(|e| e.to_string())?;
         let new = self.folder.join("selections.json.new");
         std::fs::create_dir_all(&self.folder)
@@ -104,8 +102,8 @@ impl Modules {
     }
 
     /// What a search of `checkout` leaves out; none when every module is active.
-    pub fn inactive(&self, checkout: &Path) -> Result<Option<Inactive>, String> {
-        if select(&self.load()?, checkout).is_empty() {
+    pub fn inactive(&self, checkout: &Checkout) -> Result<Option<Inactive>, String> {
+        if checkout.find_selection(&self.load()?).is_empty() {
             return Ok(None);
         }
         let patterns: Vec<String> = inactive_folders(&self.workspaces(checkout)?)
@@ -120,21 +118,21 @@ impl Modules {
     }
 
     /// The `go.work` gopls gets in place of the checkout's; none when every Go module is active.
-    pub fn go_work(&self, checkout: &Path) -> Result<Option<PathBuf>, String> {
-        let Some(active) = select(&self.load()?, checkout).remove(&Kind::Go) else {
+    pub fn go_work(&self, checkout: &Checkout) -> Result<Option<PathBuf>, String> {
+        let Some(active) = checkout.find_selection(&self.load()?).remove(&Kind::Go) else {
             return Ok(None);
         };
-        let Ok(text) = std::fs::read_to_string(checkout.join("go.work")) else {
+        let Ok(text) = std::fs::read_to_string(checkout.root.join("go.work")) else {
             return Ok(None);
         };
-        let file = self.write_generated(checkout, "go.work", &build_go_work(checkout, &text, &active))?;
-        let sums = std::fs::read_to_string(checkout.join("go.work.sum")).unwrap_or_default();
+        let file = self.write_generated(checkout, "go.work", &checkout.build_go_work(&text, &active))?;
+        let sums = std::fs::read_to_string(checkout.root.join("go.work.sum")).unwrap_or_default();
         self.write_generated(checkout, "go.work.sum", &sums)?;
         Ok(Some(file))
     }
 
     /// ty's `initializationOptions` with the inactive modules excluded, beside what `options` and the project exclude.
-    pub fn ty_options(&self, checkout: &Path, options: Option<Value>) -> Result<Option<Value>, String> {
+    pub fn ty_options(&self, checkout: &Checkout, options: Option<Value>) -> Result<Option<Value>, String> {
         let mut workspaces = self.workspaces(checkout)?;
         workspaces.retain(|workspace| workspace.kind == Kind::Python);
         let folders = inactive_folders(&workspaces);
@@ -172,7 +170,7 @@ impl Modules {
             Err(e) => return Err(format!("{}: {e}", file.display())),
         };
         let with_project = saved.into_iter().map(|(checkout, selection)| {
-            let project = key(&find_project(Path::new(&checkout)));
+            let project = Checkout::new(&checkout).find_project().make_key();
             (project, checkout, selection)
         });
         let (mut selections, worktrees): (Vec<_>, Vec<_>) =
@@ -186,9 +184,9 @@ impl Modules {
     }
 
     /// Writes only what changed: a running search may be reading it.
-    fn write_generated(&self, checkout: &Path, name: &str, text: &str) -> Result<PathBuf, String> {
+    fn write_generated(&self, checkout: &Checkout, name: &str, text: &str) -> Result<PathBuf, String> {
         let mut hasher = DefaultHasher::new();
-        key(checkout).hash(&mut hasher);
+        checkout.make_key().hash(&mut hasher);
         let folder = self.folder.join(format!("{:016x}", hasher.finish()));
         let file = folder.join(name);
         if std::fs::read_to_string(&file).is_ok_and(|written| written == text) {
@@ -201,36 +199,172 @@ impl Modules {
     }
 }
 
-fn select(selections: &Selections, checkout: &Path) -> Selection {
-    selections
-        .get(&key(&find_project(checkout)))
-        .cloned()
-        .unwrap_or_default()
+/// A project's folder or one of its worktrees, as its files say.
+pub struct Checkout {
+    root: PathBuf,
 }
 
-fn key(checkout: &Path) -> String {
-    std::fs::canonicalize(checkout)
-        .unwrap_or_else(|_| checkout.into())
-        .to_string_lossy()
-        .into_owned()
-}
+impl Checkout {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
 
-/// What a worktree shares with the others: its main checkout, or its bare repository; any other checkout is its own. A
-/// worktree's `.git` is a file: `gitdir: <main checkout>/.git/worktrees/<name>`.
-fn find_project(checkout: &Path) -> PathBuf {
-    let shared = || -> Option<PathBuf> {
-        let text = std::fs::read_to_string(checkout.join(".git")).ok()?;
-        let folder = checkout.join(text.strip_prefix("gitdir:")?.trim());
-        let worktrees = folder.parent().filter(|parent| parent.ends_with("worktrees"))?;
-        let repository = worktrees.parent()?;
-        let project = if repository.ends_with(".git") {
-            repository.parent()?
-        } else {
-            repository
+    fn find_selection(&self, selections: &Selections) -> Selection {
+        selections
+            .get(&self.find_project().make_key())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn make_key(&self) -> String {
+        std::fs::canonicalize(&self.root)
+            .unwrap_or_else(|_| self.root.clone())
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// What a worktree shares with the others: its main checkout, or its bare repository; any other checkout is its
+    /// own. A worktree's `.git` is a file: `gitdir: <main checkout>/.git/worktrees/<name>`.
+    fn find_project(&self) -> Self {
+        let shared = || -> Option<PathBuf> {
+            let text = std::fs::read_to_string(self.root.join(".git")).ok()?;
+            let folder = self.root.join(text.strip_prefix("gitdir:")?.trim());
+            let worktrees = folder.parent().filter(|parent| parent.ends_with("worktrees"))?;
+            let repository = worktrees.parent()?;
+            let project = if repository.ends_with(".git") {
+                repository.parent()?
+            } else {
+                repository
+            };
+            Some(project.into())
         };
-        Some(project.into())
-    };
-    shared().unwrap_or_else(|| checkout.into())
+        Self::new(shared().unwrap_or_else(|| self.root.clone()))
+    }
+
+    fn find_modules(&self, kind: Kind) -> BTreeSet<String> {
+        match kind {
+            Kind::Go => self
+                .read_go_work_uses()
+                .iter()
+                .filter_map(|folder| folder_inside(folder))
+                .collect(),
+            Kind::Python => self.find_uv_members(),
+        }
+    }
+
+    fn find_uv_members(&self) -> BTreeSet<String> {
+        let workspace = || -> Option<toml::Value> {
+            let text = std::fs::read_to_string(self.root.join("pyproject.toml")).ok()?;
+            let manifest: toml::Table = text.parse().ok()?;
+            Some(manifest.get("tool")?.get("uv")?.get("workspace")?.clone())
+        };
+        let Some(workspace) = workspace() else {
+            return BTreeSet::new();
+        };
+        let globs = |name: &str| -> Vec<&str> {
+            let globs = workspace.get(name).and_then(toml::Value::as_array);
+            globs.into_iter().flatten().filter_map(toml::Value::as_str).collect()
+        };
+        let excluded: Vec<glob::Pattern> = globs("exclude")
+            .into_iter()
+            .filter_map(|pattern| glob::Pattern::new(pattern).ok())
+            .collect();
+        let options = glob::MatchOptions {
+            require_literal_separator: true,
+            ..Default::default()
+        };
+        let root = glob::Pattern::escape(&self.root.to_string_lossy());
+        globs("members")
+            .into_iter()
+            .filter_map(|pattern| glob::glob_with(&format!("{root}/{pattern}"), options).ok())
+            .flatten()
+            .flatten()
+            .filter(|folder| folder.join("pyproject.toml").is_file())
+            .filter_map(|folder| folder_inside(folder.strip_prefix(&self.root).ok()?.to_str()?))
+            .filter(|folder| !excluded.iter().any(|pattern| pattern.matches_with(folder, options)))
+            .collect()
+    }
+
+    fn read_go_work_uses(&self) -> Vec<String> {
+        let text = std::fs::read_to_string(self.root.join("go.work")).unwrap_or_default();
+        let directives = read_directives(&text).into_iter();
+        directives
+            .filter(|directive| directive[0] == "use" && directive.len() > 1)
+            .map(|mut directive| directive.swap_remove(1))
+            .collect()
+    }
+
+    fn find_required(&self, inactive: &[String]) -> Vec<String> {
+        let modules: HashMap<String, (Option<String>, GoModule)> = self
+            .read_go_work_uses()
+            .into_iter()
+            .filter_map(|folder| {
+                let module = read_go_module(&self.root.join(&folder))?;
+                Some((module.name.clone(), (folder_inside(&folder), module)))
+            })
+            .collect();
+        let is_inactive = |folder: &Option<String>| folder.as_ref().is_some_and(|folder| inactive.contains(folder));
+        let mut waiting: Vec<&GoModule> = modules
+            .values()
+            .filter(|(folder, _)| !is_inactive(folder))
+            .map(|(_, module)| module)
+            .collect();
+        let mut required = BTreeSet::new();
+        while let Some(module) = waiting.pop() {
+            let requires = module.directives.iter().filter(|directive| directive[0] == "require");
+            for (folder, module) in requires.filter_map(|directive| modules.get(directive.get(1)?)) {
+                if let Some(folder) = folder.as_ref().filter(|folder| inactive.contains(folder))
+                    && required.insert(folder.clone())
+                {
+                    waiting.push(module);
+                }
+            }
+        }
+        required.into_iter().collect()
+    }
+
+    /// `text`, the checkout's `go.work`, for a file elsewhere: `use` only of the active modules, the others replaced by
+    /// their folders, so an import of one resolves without gopls loading it as the workspace's.
+    fn build_go_work(&self, text: &str, active: &BTreeSet<String>) -> String {
+        let mut lines = Vec::new();
+        let mut inactive = Vec::new();
+        let mut names = HashSet::new();
+        let mut replaced = HashSet::new();
+        for directive in read_directives(text) {
+            match directive[0].as_str() {
+                "use" => {
+                    let Some(used) = directive.get(1) else { continue };
+                    let folder = self.root.join(used);
+                    let module = read_go_module(&folder);
+                    names.extend(module.as_ref().map(|module| module.name.clone()));
+                    match module {
+                        Some(module) if folder_inside(used).is_some_and(|used| !active.contains(&used)) => {
+                            inactive.push((folder, module))
+                        }
+                        _ => lines.push(format!("use {}", quote_path(&folder))),
+                    }
+                }
+                "replace" => {
+                    let (line, target) = build_replace(&self.root, &directive);
+                    lines.push(line);
+                    replaced.insert(target);
+                }
+                _ => lines.push(directive.join(" ")),
+            }
+        }
+        for (folder, module) in &inactive {
+            lines.push(format!("replace {} => {}", module.name, quote_path(folder)));
+            for directive in &module.directives {
+                if directive[0] == "replace" && directive.get(1).is_some_and(|name| !names.contains(name)) {
+                    let (line, target) = build_replace(folder, directive);
+                    if replaced.insert(target) {
+                        lines.push(line);
+                    }
+                }
+            }
+        }
+        lines.join("\n") + "\n"
+    }
 }
 
 /// The inactive modules, less those with an active one inside: a tool never enters an excluded folder.
@@ -254,16 +388,6 @@ pub fn escape_pattern(path: &str) -> String {
         .collect()
 }
 
-fn module_folders(checkout: &Path, kind: Kind) -> BTreeSet<String> {
-    match kind {
-        Kind::Go => go_work_uses(checkout)
-            .iter()
-            .filter_map(|folder| folder_inside(folder))
-            .collect(),
-        Kind::Python => uv_members(checkout),
-    }
-}
-
 /// `./services/api/` → `services/api`; none for the checkout itself and for a folder outside it.
 fn folder_inside(folder: &str) -> Option<String> {
     let mut names = Vec::new();
@@ -275,48 +399,6 @@ fn folder_inside(folder: &str) -> Option<String> {
         }
     }
     (!names.is_empty()).then(|| names.join("/"))
-}
-
-fn uv_members(checkout: &Path) -> BTreeSet<String> {
-    let workspace = || -> Option<toml::Value> {
-        let text = std::fs::read_to_string(checkout.join("pyproject.toml")).ok()?;
-        let manifest: toml::Table = text.parse().ok()?;
-        Some(manifest.get("tool")?.get("uv")?.get("workspace")?.clone())
-    };
-    let Some(workspace) = workspace() else {
-        return BTreeSet::new();
-    };
-    let globs = |name: &str| -> Vec<&str> {
-        let globs = workspace.get(name).and_then(toml::Value::as_array);
-        globs.into_iter().flatten().filter_map(toml::Value::as_str).collect()
-    };
-    let excluded: Vec<glob::Pattern> = globs("exclude")
-        .into_iter()
-        .filter_map(|pattern| glob::Pattern::new(pattern).ok())
-        .collect();
-    let options = glob::MatchOptions {
-        require_literal_separator: true,
-        ..Default::default()
-    };
-    let root = glob::Pattern::escape(&checkout.to_string_lossy());
-    globs("members")
-        .into_iter()
-        .filter_map(|pattern| glob::glob_with(&format!("{root}/{pattern}"), options).ok())
-        .flatten()
-        .flatten()
-        .filter(|folder| folder.join("pyproject.toml").is_file())
-        .filter_map(|folder| folder_inside(folder.strip_prefix(checkout).ok()?.to_str()?))
-        .filter(|folder| !excluded.iter().any(|pattern| pattern.matches_with(folder, options)))
-        .collect()
-}
-
-fn go_work_uses(checkout: &Path) -> Vec<String> {
-    let text = std::fs::read_to_string(checkout.join("go.work")).unwrap_or_default();
-    let directives = read_directives(&text).into_iter();
-    directives
-        .filter(|directive| directive[0] == "use" && directive.len() > 1)
-        .map(|mut directive| directive.swap_remove(1))
-        .collect()
 }
 
 /// The directives of a `go.work` or `go.mod`, each its words, unquoted; one per line of a `use ( … )` block.
@@ -370,77 +452,6 @@ fn read_go_module(folder: &Path) -> Option<GoModule> {
         .get(1)?
         .clone();
     Some(GoModule { name, directives })
-}
-
-fn find_required(checkout: &Path, inactive: &[String]) -> Vec<String> {
-    let modules: HashMap<String, (Option<String>, GoModule)> = go_work_uses(checkout)
-        .into_iter()
-        .filter_map(|folder| {
-            let module = read_go_module(&checkout.join(&folder))?;
-            Some((module.name.clone(), (folder_inside(&folder), module)))
-        })
-        .collect();
-    let is_inactive = |folder: &Option<String>| folder.as_ref().is_some_and(|folder| inactive.contains(folder));
-    let mut waiting: Vec<&GoModule> = modules
-        .values()
-        .filter(|(folder, _)| !is_inactive(folder))
-        .map(|(_, module)| module)
-        .collect();
-    let mut required = BTreeSet::new();
-    while let Some(module) = waiting.pop() {
-        let requires = module.directives.iter().filter(|directive| directive[0] == "require");
-        for (folder, module) in requires.filter_map(|directive| modules.get(directive.get(1)?)) {
-            if let Some(folder) = folder.as_ref().filter(|folder| inactive.contains(folder))
-                && required.insert(folder.clone())
-            {
-                waiting.push(module);
-            }
-        }
-    }
-    required.into_iter().collect()
-}
-
-/// `text`, the checkout's `go.work`, for a file elsewhere: `use` only of the active modules, the others replaced by their
-/// folders, so an import of one resolves without gopls loading it as the workspace's.
-fn build_go_work(checkout: &Path, text: &str, active: &BTreeSet<String>) -> String {
-    let mut lines = Vec::new();
-    let mut inactive = Vec::new();
-    let mut names = HashSet::new();
-    let mut replaced = HashSet::new();
-    for directive in read_directives(text) {
-        match directive[0].as_str() {
-            "use" => {
-                let Some(used) = directive.get(1) else { continue };
-                let folder = checkout.join(used);
-                let module = read_go_module(&folder);
-                names.extend(module.as_ref().map(|module| module.name.clone()));
-                match module {
-                    Some(module) if folder_inside(used).is_some_and(|used| !active.contains(&used)) => {
-                        inactive.push((folder, module))
-                    }
-                    _ => lines.push(format!("use {}", quote_path(&folder))),
-                }
-            }
-            "replace" => {
-                let (line, target) = build_replace(checkout, &directive);
-                lines.push(line);
-                replaced.insert(target);
-            }
-            _ => lines.push(directive.join(" ")),
-        }
-    }
-    for (folder, module) in &inactive {
-        lines.push(format!("replace {} => {}", module.name, quote_path(folder)));
-        for directive in &module.directives {
-            if directive[0] == "replace" && directive.get(1).is_some_and(|name| !names.contains(name)) {
-                let (line, target) = build_replace(folder, directive);
-                if replaced.insert(target) {
-                    lines.push(line);
-                }
-            }
-        }
-    }
-    lines.join("\n") + "\n"
 }
 
 /// A `replace` of a file in `folder` for a file elsewhere, and what it replaces: a module, or one version of it.

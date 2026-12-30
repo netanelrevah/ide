@@ -1,5 +1,5 @@
 use crate::app::{App, BoxError};
-use crate::git;
+use crate::git::Repository;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -79,7 +79,7 @@ fn find_window_file(file: &Path, place: Option<Place>) -> Result<WindowFile, Box
         file.canonicalize()?
     };
     let own_folder = file.parent().ok_or("not a file")?;
-    let git_root = git::read_output(own_folder, &["rev-parse", "--show-toplevel"]);
+    let git_root = Repository::new(own_folder).read_output(&["rev-parse", "--show-toplevel"]);
     let in_repository = git_root.is_some();
     let folder = git_root.map_or_else(|| own_folder.to_owned(), |root| PathBuf::from(root.trim_end()));
     let folder = std::path::absolute(folder)?;
