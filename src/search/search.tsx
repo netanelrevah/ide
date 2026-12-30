@@ -8,7 +8,7 @@ import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ask } from "../ask";
 import { toggleItem } from "../context/section";
-import { type MatchPosition, Preview, setSearchMatches } from "../editor/editor";
+import { findMatches, type MatchPosition, type MatchRange, Preview, setSearchPattern } from "../editor/editor";
 import { folderStatuses } from "../git/git";
 import { delete_file, searched_folders, set_searched } from "../ipc/files";
 import type { Workspace, WorkspaceKind } from "../ipc/modules";
@@ -272,34 +272,20 @@ function useRun(
   return { pipeline, results, errors };
 }
 
-type Range = { from: number; to: number };
-
-/* In file's own search: the query as the options read it, an invalid regex matching nothing. */
-function findMatches(doc: Text, query: string, { matchCase, wholeWord, regex }: SearchOptions) {
+/* The query as the options read it, for In file's own search and the editor's highlights; none for an invalid regex. */
+function buildPattern(query: string, { matchCase, wholeWord, regex }: SearchOptions) {
   if (!query) {
-    return [];
+    return undefined;
   }
-  let pattern: RegExp;
   try {
     const source = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    pattern = new RegExp(wholeWord ? `\\b(?:${source})\\b` : source, matchCase ? "g" : "gi");
+    return new RegExp(wholeWord ? `\\b(?:${source})\\b` : source, matchCase ? "g" : "gi");
   } catch {
-    return [];
+    return undefined;
   }
-  const ranges: Range[] = [];
-  for (const match of doc.toString().matchAll(pattern)) {
-    if (match[0] === "") {
-      continue;
-    }
-    ranges.push({ from: match.index, to: match.index + match[0].length });
-    if (ranges.length === RESULTS_KEPT) {
-      break;
-    }
-  }
-  return ranges;
 }
 
-function showMatchOnFirstLine(doc: Text, path: string, { from, to }: Range): SearchResult {
+function showMatchOnFirstLine(doc: Text, path: string, { from, to }: MatchRange): SearchResult {
   const line = doc.lineAt(from);
   const [start, end] = [from - line.from, Math.min(to, line.to) - line.from];
   return { path, line: line.number, column: start + 1, text: line.text, marks: [[start, end]] };
@@ -378,17 +364,31 @@ export function SearchBar(props: BarProps) {
             {folder}
           </span>
         )}
-        <input
-          ref={input}
-          class={unsupported ? "unsupported" : undefined}
-          value={query}
-          placeholder={mode.placeholder}
-          aria-label="Search"
-          onInput={(event) => on.onQuery(event.currentTarget.value)}
-          onKeyDown={on.onKeyDown}
-          onFocus={on.onFocus}
-          onBlur={onBlur}
-        />
+        <div class="query">
+          <input
+            ref={input}
+            class={unsupported ? "unsupported" : undefined}
+            value={query}
+            placeholder={mode.placeholder}
+            aria-label="Search"
+            onInput={(event) => on.onQuery(event.currentTarget.value)}
+            onKeyDown={on.onKeyDown}
+            onFocus={on.onFocus}
+            onBlur={onBlur}
+          />
+          {query && (
+            <button
+              class="clear"
+              tabIndex={-1}
+              aria-label="Clear the search"
+              title="Clear"
+              onMouseDown={keepFocus}
+              onClick={() => on.onQuery("")}
+            >
+              ×
+            </button>
+          )}
+        </div>
         {count && <span class="count">{count}</span>}
         {shownOptions.map(([option, label, name, key]) => (
           <button
@@ -503,13 +503,14 @@ export function Search(props: SearchProps) {
     // A destroyed view takes a dispatch quietly (it only updates its state).
     return () => view.dispatch({ effects: docListener.reconfigure([]) });
   }, [view]);
+  const pattern = useMemo(() => buildPattern(query, options), [query, options]);
   const found = useMemo(() => {
     if (!inFile || !view) {
       return { ranges: [], results: [] };
     }
-    const ranges = findMatches(view.state.doc, query, options);
+    const ranges = findMatches(view.state.doc, pattern, RESULTS_KEPT);
     return { ranges, results: ranges.map((range) => showMatchOnFirstLine(view.state.doc, relative(path), range)) };
-  }, [inFile, view, doc, query, options]);
+  }, [inFile, view, doc, pattern]);
   const results = inFile ? found.results : run.results;
 
   const start = () => {
@@ -629,7 +630,7 @@ export function Search(props: SearchProps) {
       select(selectionOf(found.results[index]), !docChanged);
     }
   }, [found]);
-  useEffect(() => view?.dispatch({ effects: setSearchMatches.of(found.ranges) }), [view, found]);
+  useEffect(() => view?.dispatch({ effects: setSearchPattern.of(pattern) }), [view, pattern]);
 
   const stepTo = (step: number) => {
     const all = [...rows.current!.querySelectorAll<HTMLElement>("[data-key]")];
@@ -799,6 +800,7 @@ export function Search(props: SearchProps) {
             cwd={cwd}
             path={`${cwd}/${selected.path}`}
             at={selected.at}
+            pattern={pattern}
             onOpen={() => openRow(selected)}
           />
         ) : (
