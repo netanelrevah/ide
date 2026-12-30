@@ -3,6 +3,10 @@
 ## Comments
 - No comments or doc comments — ever, `ponytail:` notes included. Don't restate what code does; extract instead.
 
+## Structure
+- Functions in a module that share their first argument become methods of a struct holding it:
+  `ProjectFiles::new(root).read(path)`, not `read(root, path)`.
+
 ## Tests
 - Unit tests sit beside their module, Go style: `files.rs` keeps its tests in `files_tests.rs`, and ends with the stub:
   ```rust

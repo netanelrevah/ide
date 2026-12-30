@@ -18,7 +18,7 @@ import {
   useSaveOnWindowClose,
 } from "./editor/editor";
 import { FileWindow } from "./editor/file-window";
-import { missing_files } from "./ipc/files";
+import { list_dir, missing_files } from "./ipc/files";
 import { open_checkout } from "./ipc/git";
 import { close_project, detect_project, move_project, window_projects } from "./ipc/projects";
 import type { ProgramStatus } from "./ipc/runner";
@@ -26,6 +26,7 @@ import { onGitChanged } from "./ipc/watcher";
 import { KeymapHelp, useBinding } from "./keymap";
 import { Panel } from "./panel/panel";
 import { useRemembered } from "./remembered";
+import { listParents } from "./search/search";
 import { focusedShellKey, type Shells, TerminalPane, type TerminalView } from "./terminal/terminal-pane";
 import { inBrowserTab, projectPage } from "./web-tauri";
 import { ProjectList, useWorktrees } from "./window/spaces";
@@ -76,11 +77,12 @@ function useHandoff(cwd: string, root: string) {
   return handedTo.current ? handoff : undefined;
 }
 
-/* `diff` shows over the file until one opens. */
+/* `diff` shows over the file until one opens. `folder`: with no file open, the one the files tree goes to. */
 function useOpenFile(root: string) {
   const [diff, setDiff] = useState<Diff>();
-  const [opened, setOpened] = useState<{ root: string; path: string }>();
-  const path = opened?.root === root ? opened.path : (localStorage.getItem(lastFileKey(root)) ?? "");
+  const [opened, setOpened] = useState<{ root: string; path: string; folder?: string }>();
+  const { path, folder } =
+    opened?.root === root ? opened : { path: localStorage.getItem(lastFileKey(root)) ?? "", folder: undefined };
   const [goTo, setGoTo] = useState<{ path: string; line: number; column: number }>();
   // A new object each time, so going to the same place again lands again.
   const open = (newPath: string, at?: { line: number; column: number }) => {
@@ -89,12 +91,33 @@ function useOpenFile(root: string) {
     setGoTo(at && { path: newPath, line: at.line, column: at.column });
     setDiff(undefined);
   };
-  return { path, goTo, open, diff: diff?.cwd === root ? diff : undefined, setDiff };
+  const showFolder = (shownFolder: string) => {
+    open("");
+    setOpened({ root, path: "", folder: shownFolder });
+  };
+  return { path, folder, goTo, open, showFolder, diff: diff?.cwd === root ? diff : undefined, setDiff };
 }
 type OpenFile = ReturnType<typeof useOpenFile>;
 
+/* The nearest folder above `path` that still exists, both project-relative; "" for the project's. */
+async function findFolderLeft(root: string, path: string) {
+  for (const folder of listParents(path).reverse()) {
+    const exists = await list_dir(root, folder).then(
+      () => true,
+      () => false,
+    );
+    if (exists) {
+      return folder;
+    }
+  }
+  return "";
+}
+
 /* `from`: the entry the box opened at, where Esc goes back to. */
 type CaretBox = { from: number };
+
+/* How long after the caret left a file it still opens in a deleted one's place, in ms. */
+const recentVisit = 10 * 60_000;
 
 /* Alt+← / Alt+→ step. Double Alt opens the box while the second Alt is held: releasing it, an entry, Esc or a click
    outside closes it. */
@@ -109,8 +132,8 @@ function useCaretHistory(root: string, file: OpenFile, active: boolean) {
     return onGitChanged(root, check);
   }, [root, paths.join("\n")]);
   // A key can come before an effect would re-register its listener with the new history.
-  const latest = useRef({ history, missing, box });
-  latest.current = { history, missing, box };
+  const latest = useRef({ history, missing, box, path: file.path });
+  latest.current = { history, missing, box, path: file.path };
   const changeBox = (next?: CaretBox) => {
     latest.current.box = next;
     setBox(next);
@@ -128,6 +151,25 @@ function useCaretHistory(root: string, file: OpenFile, active: boolean) {
     if (index !== undefined) {
       go(index);
     }
+  };
+  /* The open file is gone from the disk: the last one the caret was in lately that's left opens, else the files tree on
+     its folder. Without a caret to go to, which would take the keys from a shell. */
+  const leaveGone = async (gone: string) => {
+    const absent = await missing_files(root, [...paths, gone]);
+    const { entries } = latest.current.history;
+    const last = entries
+      .filter(({ path, time }) => !absent.includes(path) && Date.now() - time < recentVisit)
+      .sort((one, other) => other.time - one.time)[0];
+    const folder = last ? "" : await findFolderLeft(root, withForwardSlashes(gone.slice(root.length + 1)));
+    // Back on the disk (git replacing it), or another file opened meanwhile.
+    if (!absent.includes(gone) || latest.current.path !== gone) {
+      return;
+    }
+    if (!last) {
+      return file.showFolder(folder);
+    }
+    setHistory((current) => ({ ...current, index: entries.indexOf(last) }));
+    file.open(last.path);
   };
   useBinding(active, {
     keys: "Alt Alt",
@@ -189,7 +231,7 @@ function useCaretHistory(root: string, file: OpenFile, active: boolean) {
   };
   const record = (caret: Caret) => setHistory((current) => recordCaret(current, caret));
   const edited = (path: string, update: ViewUpdate) => setHistory((current) => mapCarets(current, path, update));
-  return { history, missing, boxShown: box !== undefined, goFromBox, record, edited };
+  return { history, missing, boxShown: box !== undefined, goFromBox, leaveGone, record, edited };
 }
 
 /** A config chip's click, which closes its file when it's the open one. */
@@ -304,8 +346,10 @@ function Project(props: ProjectProps) {
           minimap={minimap}
           path={file.path}
           restore={handoff?.editor}
+          folder={file.folder}
           goTo={file.goTo}
           onOpen={file.open}
+          onGone={carets.leaveGone}
           onCaret={carets.record}
           onEdit={carets.edited}
           onNewShell={(startIn) => setNewShell({ checkout: root, startIn })}

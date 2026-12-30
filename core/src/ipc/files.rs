@@ -1,15 +1,15 @@
 // Editor commands: read a file of the project, list a folder, write it; the git-ignored folders searched. `root` must be
-// one of the calling window's projects: the files module keeps paths inside it, this keeps it one of the window's.
+// one of the calling window's projects: `open_project_files` checks it, and what it returns keeps paths inside it.
 use super::caller::Caller;
 use super::commands::Commands;
-use crate::files;
 use serde::Deserialize;
-use std::path::Path;
 
 pub fn add(commands: Commands) -> Commands {
     commands
         .add("read_file", read_file)
         .add("delete_file", delete_file)
+        .add("create_path", create_path)
+        .add("rename_path", rename_path)
         .add("missing_files", missing_files)
         .add("list_dir", list_dir)
         .add("searched_folders", searched_folders)
@@ -30,13 +30,37 @@ pub(super) struct File {
 }
 
 fn read_file(caller: Caller, File { root, path }: File) -> Result<String, String> {
-    caller.check_project(&root)?;
-    files::read(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))
+    let files = caller.open_project_files(&root)?;
+    files.read(&path).map_err(|e| format!("{path}: {e}"))
 }
 
 fn delete_file(caller: Caller, File { root, path }: File) -> Result<(), String> {
-    caller.check_project(&root)?;
-    files::delete(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))
+    let files = caller.open_project_files(&root)?;
+    files.delete(&path).map_err(|e| format!("{path}: {e}"))
+}
+
+#[derive(Deserialize)]
+struct Create {
+    root: String,
+    path: String,
+    folder: bool,
+}
+
+fn create_path(caller: Caller, Create { root, path, folder }: Create) -> Result<(), String> {
+    let files = caller.open_project_files(&root)?;
+    files.create(&path, folder).map_err(|e| format!("{path}: {e}"))
+}
+
+#[derive(Deserialize)]
+struct Rename {
+    root: String,
+    from: String,
+    to: String,
+}
+
+fn rename_path(caller: Caller, Rename { root, from, to }: Rename) -> Result<(), String> {
+    let files = caller.open_project_files(&root)?;
+    files.rename(&from, &to).map_err(|e| format!("{to}: {e}"))
 }
 
 #[derive(Deserialize)]
@@ -46,18 +70,16 @@ struct Files {
 }
 
 fn missing_files(caller: Caller, Files { root, paths }: Files) -> Result<Vec<String>, String> {
-    caller.check_project(&root)?;
-    Ok(files::missing(Path::new(&root), paths))
+    Ok(caller.open_project_files(&root)?.find_missing(paths))
 }
 
 fn list_dir(caller: Caller, File { root, path }: File) -> Result<Vec<(String, bool, u64)>, String> {
-    caller.check_project(&root)?;
-    files::list(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))
+    let files = caller.open_project_files(&root)?;
+    files.list(&path).map_err(|e| format!("{path}: {e}"))
 }
 
 fn searched_folders(caller: Caller, Root { root }: Root) -> Result<Vec<String>, String> {
-    caller.check_project(&root)?;
-    Ok(files::searched(Path::new(&root)))
+    Ok(caller.open_project_files(&root)?.list_searched())
 }
 
 #[derive(Deserialize)]
@@ -68,8 +90,10 @@ struct Searched {
 }
 
 fn set_searched(caller: Caller, Searched { root, folder, searched }: Searched) -> Result<(), String> {
-    caller.check_project(&root)?;
-    files::set_searched(Path::new(&root), &folder, searched).map_err(|e| format!("{folder}: {e}"))
+    let files = caller.open_project_files(&root)?;
+    files
+        .set_searched(&folder, searched)
+        .map_err(|e| format!("{folder}: {e}"))
 }
 
 #[derive(Deserialize)]
@@ -89,6 +113,8 @@ fn write_file(
         expected,
     }: Write,
 ) -> Result<(), String> {
-    caller.check_project(&root)?;
-    files::write(Path::new(&root), Path::new(&path), &text, expected.as_deref()).map_err(|e| format!("{path}: {e}"))
+    let files = caller.open_project_files(&root)?;
+    files
+        .write(&path, &text, expected.as_deref())
+        .map_err(|e| format!("{path}: {e}"))
 }

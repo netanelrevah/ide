@@ -2,10 +2,10 @@
 // from a command that builds its own pipeline (search.rs, git.rs), through `Run`.
 use super::caller::{Caller, ChannelId};
 use super::commands::{Commands, Id, Project};
-use crate::files;
+use crate::files::ProjectFiles;
 use crate::runner::{Event, on_path, start};
 use crate::search::fd_program;
-use crate::terminals::{Listed, ProjectTerminal};
+use crate::terminals::{Listed, ProjectTerminal, Size};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::HashMap;
@@ -87,8 +87,8 @@ struct Opening {
     checkout: String,
     start_in: Option<String>,
     shell_key: String,
-    cols: u16,
-    rows: u16,
+    #[serde(flatten)]
+    size: Size,
     events: ChannelId,
 }
 
@@ -102,8 +102,7 @@ async fn open_terminal(caller: Caller, opening: Opening) -> Result<String, Strin
         checkout,
         start_in,
         shell_key,
-        cols,
-        rows,
+        size,
         events,
     } = opening;
     crate::mcp_server::check_shell_key(&shell_key)?;
@@ -114,7 +113,10 @@ async fn open_terminal(caller: Caller, opening: Opening) -> Result<String, Strin
     let start_in = match start_in {
         Some(folder) => {
             let folder = Path::new(&checkout).join(folder);
-            files::inside(Path::new(&checkout), &folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+            let files = ProjectFiles::new(&checkout);
+            files
+                .resolve(&folder)
+                .map_err(|e| format!("{}: {e}", folder.display()))?;
             folder.to_string_lossy().into_owned()
         }
         None => checkout.clone(),
@@ -130,8 +132,7 @@ async fn open_terminal(caller: Caller, opening: Opening) -> Result<String, Strin
             &shell_key,
             argv,
             env,
-            cols,
-            rows,
+            size,
             &caller.label,
             events,
         )
@@ -142,19 +143,19 @@ async fn open_terminal(caller: Caller, opening: Opening) -> Result<String, Strin
 #[derive(Deserialize)]
 struct Attaching {
     id: String,
-    cols: u16,
-    rows: u16,
+    #[serde(flatten)]
+    size: Size,
     events: ChannelId,
 }
 
 /// Moves a live terminal's output to `events` and the calling window: its screen first, then as `open_terminal`.
 /// Fails once it exited.
-async fn attach_terminal(caller: Caller, Attaching { id, cols, rows, events }: Attaching) -> Result<(), String> {
+async fn attach_terminal(caller: Caller, Attaching { id, size, events }: Attaching) -> Result<(), String> {
     let events = caller.channel(events)?;
     caller
         .app
         .terminals
-        .attach(&id, cols, rows, &caller.label, events)
+        .attach(&id, size, &caller.label, events)
         .await
         .map_err(|e| format!("terminal {id}: {e}"))
 }
@@ -225,14 +226,14 @@ fn write_terminal_reply(caller: Caller, Input { id, data }: Input) -> Result<(),
 }
 
 #[derive(Deserialize)]
-struct Size {
+struct Resizing {
     id: String,
-    cols: u16,
-    rows: u16,
+    #[serde(flatten)]
+    size: Size,
 }
 
-fn resize_terminal(caller: Caller, Size { id, cols, rows }: Size) -> Result<(), String> {
-    caller.app.terminals.resize(&id, cols, rows).map_err(|e| e.to_string())
+fn resize_terminal(caller: Caller, Resizing { id, size }: Resizing) -> Result<(), String> {
+    caller.app.terminals.resize(&id, size).map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]

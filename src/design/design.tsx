@@ -185,8 +185,10 @@ const sampleBars = [
   {
     mode: 2,
     query: "parse_expr",
+    count: "12 results",
+    folder: "src/parser",
     open: true,
-    command: "rg --json --path-separator / --ignore-case --regexp=parse_expr",
+    command: "rg --json --path-separator / --ignore-case --regexp=parse_expr src/parser",
     unsupported: false,
   },
   {
@@ -509,12 +511,14 @@ function Design() {
 
       <h3>Search bar</h3>
       <p>
-        Under the editor. Its toggles: match case, whole word, regex, greyed where the mode can't use one. With the
-        focus and the search open, the command line it runs shows above it and the modes on its right (Tab / Shift+Tab
-        switch them, keeping the query); a mode missing a program is greyed, and shows what to install instead of
-        results. The command line is editable: a line with only the mode's own flags, in any order, sets the query and
-        the toggles; any other is red, the query greys out and nothing runs. Ctrl+Enter writes it into the shell. The
-        editor and the preview highlight the query in every mode, also once the search closes, until × clears it.
+        Under the editor. Its toggles: match case, whole word, regex, greyed where the mode can't use one. While the
+        search is open, the command line it runs shows above it and the modes on its right (Tab / Shift+Tab switch them,
+        keeping the query), under the query in a narrow pane; a mode missing a program is greyed, and shows what to
+        install instead of results. The count says "Searching…", how many it found, or why there are none. The command
+        line is editable: a line with only the mode's own flags, in any order, sets the query and the toggles; any other
+        is red, the query greys out and nothing runs. Ctrl+Enter writes it into the shell. The editor and the preview
+        highlight the query in every mode, also once the search closes, until × clears it. A folder searched alone shows
+        before the query, with its own ×.
       </p>
       <div class="search-pane" style={{ display: "flex", flexDirection: "column", gap: "12px", width: "760px" }}>
         {sampleBars.map(({ mode, ...props }, index) => (
@@ -530,9 +534,9 @@ function Design() {
               onCommand={noop}
               onKeyDown={noop}
               onFocus={noop}
-              onBlur={noop}
               onMode={noop}
               onOption={noop}
+              onClearFolder={noop}
             />
           </div>
         ))}

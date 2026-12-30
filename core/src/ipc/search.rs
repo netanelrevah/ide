@@ -2,38 +2,27 @@
 use super::caller::Caller;
 use super::commands::Commands;
 use super::runner::{Run, Started};
-use crate::modules::Inactive;
+use crate::modules::{Checkout, Inactive};
 use crate::runner::{on_path, read_output};
 use crate::search::{
     Build, SearchValues, build_ast_grep_pipeline, build_fd_fzf_pipeline, build_rg_pipeline, fd_program,
     read_search_pipeline,
 };
 use serde::Deserialize;
-use std::path::Path;
 
 pub fn add(commands: Commands) -> Commands {
     commands
         .add("call_fd_fzf", call_fd_fzf)
-        .add("call_rg", |caller, run: Run<Text>| {
-            let inactive = read_inactive(&caller, &run.cwd, run.arguments.all_modules)?;
-            run.start(caller, |_, text| {
-                build_rg_pipeline(
-                    &text.query,
-                    text.match_case,
-                    text.whole_word,
-                    text.regex,
-                    text.path.as_deref(),
-                    inactive.as_ref(),
-                )
-            })
-        })
-        .add("call_ast_grep", |caller, run: Run<Pattern>| {
-            let inactive = read_inactive(&caller, &run.cwd, run.arguments.all_modules)?;
-            run.start(caller, |_, Pattern { query, path, .. }| {
-                build_ast_grep_pipeline(&query, path.as_deref(), inactive.as_ref())
-            })
+        .add("call_rg", |caller, run| start_search(caller, run, build_rg_pipeline))
+        .add("call_ast_grep", |caller, run| {
+            start_search(caller, run, build_ast_grep_pipeline)
         })
         .add("read_search_command_line", read_search_command_line)
+}
+
+fn start_search(caller: Caller, run: Run<SearchValues>, build: Build) -> Result<Started, String> {
+    let inactive = read_inactive(&caller, &run.cwd, run.arguments.all_modules)?;
+    run.start(caller, |_, values| build(&values, inactive.as_ref()))
 }
 
 /// What the search leaves out, `cwd` checked first: reading it writes a file for the tools.
@@ -42,31 +31,19 @@ fn read_inactive(caller: &Caller, cwd: &str, all_modules: bool) -> Result<Option
     if all_modules {
         return Ok(None);
     }
-    caller.app.modules.inactive(Path::new(cwd))
+    caller.app.modules.inactive(&Checkout::new(cwd))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct FileName {
-    query: String,
-    match_case: bool,
-    all_modules: bool,
-    path: Option<String>,
+fn build_installed_fd_fzf_pipeline(values: &SearchValues, inactive: Option<&Inactive>) -> Vec<Vec<String>> {
+    build_fd_fzf_pipeline(fd_program(on_path), values, inactive)
 }
 
 /// Files: fzf filters the project's file list, which fd makes once and the watcher's changes clear (`FileLists`). Only
 /// fzf runs, reading the list; the webview is shown the whole `fd | fzf` pipeline, which gives the same results and is
 /// what its command line edits and writes into the shell.
-fn call_fd_fzf(caller: Caller, run: Run<FileName>) -> Result<Started, String> {
-    let name = &run.arguments;
-    let inactive = read_inactive(&caller, &run.cwd, name.all_modules)?;
-    let pipeline = build_fd_fzf_pipeline(
-        fd_program(on_path),
-        &name.query,
-        name.match_case,
-        name.path.as_deref(),
-        inactive.as_ref(),
-    );
+fn call_fd_fzf(caller: Caller, run: Run<SearchValues>) -> Result<Started, String> {
+    let inactive = read_inactive(&caller, &run.cwd, run.arguments.all_modules)?;
+    let pipeline = build_installed_fd_fzf_pipeline(&run.arguments, inactive.as_ref());
     let app = caller.app.clone();
     let mut started = run.start_with_input(caller, |cwd, _| {
         let files = app
@@ -77,25 +54,6 @@ fn call_fd_fzf(caller: Caller, run: Run<FileName>) -> Result<Started, String> {
     })?;
     started.pipeline = pipeline;
     Ok(started)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Text {
-    query: String,
-    match_case: bool,
-    whole_word: bool,
-    regex: bool,
-    all_modules: bool,
-    path: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Pattern {
-    query: String,
-    all_modules: bool,
-    path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -119,20 +77,9 @@ fn read_search_command_line(
 ) -> Result<Option<SearchValues>, String> {
     let inactive = read_inactive(&caller, &cwd, false)?;
     let build: Build = match command.as_str() {
-        "call_fd_fzf" => |v, inactive| {
-            build_fd_fzf_pipeline(fd_program(on_path), &v.query, v.match_case, v.path.as_deref(), inactive)
-        },
-        "call_rg" => |v, inactive| {
-            build_rg_pipeline(
-                &v.query,
-                v.match_case,
-                v.whole_word,
-                v.regex,
-                v.path.as_deref(),
-                inactive,
-            )
-        },
-        "call_ast_grep" => |v, inactive| build_ast_grep_pipeline(&v.query, v.path.as_deref(), inactive),
+        "call_fd_fzf" => build_installed_fd_fzf_pipeline,
+        "call_rg" => build_rg_pipeline,
+        "call_ast_grep" => build_ast_grep_pipeline,
         _ => return Ok(None),
     };
     Ok(read_search_pipeline(
@@ -148,13 +95,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_a_runs_folder_channel_and_its_tools_own_arguments() {
-        let run: Run<Text> = serde_json::from_value(serde_json::json!({
+    fn parses_a_runs_folder_channel_and_only_the_options_its_tool_has() {
+        let run: Run<SearchValues> = serde_json::from_value(serde_json::json!({
             "cwd": "C:/project", "events": "__CHANNEL__:3",
-            "query": "fn", "matchCase": true, "wholeWord": false, "regex": false, "allModules": false, "path": null,
+            "query": "fn", "matchCase": true, "allModules": false, "path": null,
         }))
         .unwrap();
         assert_eq!(run.cwd, "C:/project");
-        assert!(run.arguments.match_case && run.arguments.path.is_none());
+        let expected = SearchValues {
+            query: "fn".into(),
+            match_case: true,
+            ..Default::default()
+        };
+        assert_eq!(run.arguments, expected);
     }
 }

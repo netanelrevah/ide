@@ -1,6 +1,7 @@
 // The page a command came from: its window's label, which every check and state is keyed by, and the app. The desktop
 // app builds it from the invoking webview; a browser tab's socket builds one of its own.
 use crate::app::App;
+use crate::files::ProjectFiles;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -68,6 +69,11 @@ impl Caller {
             Some(file) if file.folder == project => Ok(()),
             _ => self.app.windows.check_project(&self.label, project),
         }
+    }
+
+    pub fn open_project_files(&self, project: &str) -> Result<ProjectFiles, String> {
+        self.check_project(project)?;
+        Ok(ProjectFiles::new(project))
     }
 
     pub fn channel(&self, id: ChannelId) -> Result<Channel, String> {

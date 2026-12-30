@@ -101,6 +101,15 @@ export const moduleToggles = ({ workspaces, setActive }: Modules, folder: string
     return [{ kind, name: kindNames[kind], isActive, toggle }];
   });
 
+/** `folder` is no active module, holds none and is in none; in nested modules the nearest one counts. */
+export function isOutsideModules({ workspaces }: Modules, folder: string) {
+  const active = workspaces.flatMap((workspace) => workspace.active);
+  const around = [...active, ...workspaces.flatMap(({ inactive }) => inactive)]
+    .filter((module) => `${folder}/`.startsWith(`${module}/`))
+    .sort((a, b) => b.length - a.length);
+  return !active.includes(around[0]!) && !active.some((module) => module.startsWith(`${folder}/`));
+}
+
 /** "3/40" for a folder with modules inside, once some module is inactive. */
 export function countInside({ workspaces }: Modules, folder: string) {
   if (!workspaces.some(({ inactive }) => inactive.length)) {
@@ -155,8 +164,8 @@ export function WorkspaceLines({ workspaces, setActive }: Modules) {
             <span>
               {active.length}/{active.length + inactive.length} active
             </span>
-            {action("Select all", null, inactive.length === 0)}
-            {action("Clear all", [], active.length === 0)}
+            {action("Activate all", null, inactive.length === 0)}
+            {action("Deactivate all", [], active.length === 0)}
             {required.length > 0 && action(`Add the ${required.length} they require`, [...active, ...required])}
           </fieldset>
         );

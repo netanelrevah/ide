@@ -40,6 +40,13 @@ fn retry_delays(total: Duration) -> impl Iterator<Item = Duration> {
     })
 }
 
+/// A terminal's, in characters.
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+}
+
 /// A shell's stream to a window, with what it takes to attach it again.
 struct Shown {
     channel: u32,
@@ -47,8 +54,7 @@ struct Shown {
     reply_kind: u8,
     window: String,
     cwd: String,
-    cols: u16,
-    rows: u16,
+    size: Size,
     /// The window's cell size and colours (hc's `Display`), for programs that ask the terminal; null until sent.
     display: Value,
     events: Channel,
@@ -220,9 +226,9 @@ impl Terminals {
             .lock()
             .unwrap()
             .get(id)
-            .map(|s| (s.cols, s.rows, s.window.clone(), s.events.clone(), s.display.clone()));
-        let (cols, rows, window, events, display) = shown.ok_or_else(|| not_shown(id))?;
-        self.attach_on(herdr, id, cols, rows, &window, events).await?;
+            .map(|s| (s.size, s.window.clone(), s.events.clone(), s.display.clone()));
+        let (size, window, events, display) = shown.ok_or_else(|| not_shown(id))?;
+        self.attach_on(herdr, id, size, &window, events).await?;
         if display.is_null() {
             Ok(())
         } else {
@@ -271,13 +277,11 @@ impl Terminals {
         key: &str,
         argv: Option<Vec<String>>,
         env: Value,
-        cols: u16,
-        rows: u16,
+        size: Size,
         window: &str,
         events: Channel,
     ) -> Result<String> {
         let labels = json!({PROJECT: cwd, CHECKOUT: checkout, SHELL_KEY: key});
-        let size = json!({"cols": cols, "rows": rows});
         let mut run = json!({"cwd": start_in, "size": size, "keep": true, "labels": labels, "env": env});
         if let Some(argv) = argv {
             run["argv"] = argv.into();
@@ -287,26 +291,25 @@ impl Terminals {
         let id = run["address"]
             .as_str()
             .ok_or_else(|| Error::other("terminal.run answered no address"))?;
-        self.attach_on(&herdr, id, cols, rows, window, events).await?;
+        self.attach_on(&herdr, id, size, window, events).await?;
         Ok(id.to_owned())
     }
 
     /// Shows a live terminal in `window`, its screen and scrollback first; another window showing it stops.
-    pub async fn attach(self: &Arc<Self>, id: &str, cols: u16, rows: u16, window: &str, events: Channel) -> Result<()> {
+    pub async fn attach(self: &Arc<Self>, id: &str, size: Size, window: &str, events: Channel) -> Result<()> {
         let herdr = self.herdr().await?;
-        self.attach_on(&herdr, id, cols, rows, window, events).await
+        self.attach_on(&herdr, id, size, window, events).await
     }
 
     async fn attach_on(
         self: &Arc<Self>,
         herdr: &Herdr,
         id: &str,
-        cols: u16,
-        rows: u16,
+        size: Size,
         window: &str,
         events: Channel,
     ) -> Result<()> {
-        let attach = json!({"terminal": id, "cols": cols, "rows": rows, "history": HISTORY});
+        let attach = json!({"terminal": id, "cols": size.cols, "rows": size.rows, "history": HISTORY});
         let attached = herdr
             .open("terminal.attach", attach, self.make_stream_sink(id, events.clone()))
             .await?;
@@ -323,8 +326,7 @@ impl Terminals {
                 .as_str()
                 .unwrap_or_default()
                 .into(),
-            cols,
-            rows,
+            size,
             display: Value::Null,
             events: events.clone(),
         };
@@ -356,14 +358,14 @@ impl Terminals {
     }
 
     /// A shown terminal's new size, kept for its reattach.
-    pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<()> {
+    pub fn resize(&self, id: &str, size: Size) -> Result<()> {
         let channel = {
             let mut shown = self.shown.lock().unwrap();
             let shown = shown.get_mut(id).ok_or_else(|| not_shown(id))?;
-            (shown.cols, shown.rows) = (cols, rows);
+            shown.size = size;
             shown.channel
         };
-        let size = [cols.to_le_bytes(), rows.to_le_bytes()].concat();
+        let size = [size.cols.to_le_bytes(), size.rows.to_le_bytes()].concat();
         self.current()
             .ok_or_else(|| not_shown(id))?
             .send(channel, herdr::RESIZE, &size)

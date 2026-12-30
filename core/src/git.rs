@@ -2,7 +2,7 @@
 // comes after `--` (or inside `HEAD:./…`), so none reads as an option. `--no-optional-locks`: a status's index.lock
 // would wake the watcher, which runs the status again.
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
 
 pub fn build_status_pipeline() -> Vec<Vec<String>> {
@@ -29,48 +29,6 @@ pub fn build_diff_pipeline(revisions: &[&str], path: &str) -> Vec<Vec<String>> {
         .into_iter()
         .chain(revisions.iter().copied())
         .chain(["--", path]))
-}
-
-/// "HEAD", or in a repository with no commit yet (a branch HEAD names, which holds nothing) the empty tree, so a diff
-/// against it reads each staged file as new. Any other failure stays "HEAD": git's own error. The empty tree's hash
-/// follows the repository's object format; a git too old to name it is SHA-1.
-pub fn read_head(cwd: &Path) -> String {
-    let succeeds = |arguments: &[&str]| read_output(cwd, arguments).is_some();
-    if succeeds(&["rev-parse", "--verify", "--quiet", "HEAD"]) || !succeeds(&["symbolic-ref", "--quiet", "HEAD"]) {
-        return "HEAD".into();
-    }
-    match read_output(cwd, &["rev-parse", "--show-object-format"])
-        .as_deref()
-        .map(str::trim)
-    {
-        Some("sha256") => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
-        _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-    }
-    .into()
-}
-
-/// Where the checked-out branch left its base, as a hash, so a branch's change bars show all its work: the base is
-/// `branch.<name>.gh-merge-base` (gh's pull request target) when set, else the remote's default branch, else main or
-/// master. `read_head`'s on a detached HEAD or with no base.
-pub fn read_branch_base(cwd: &Path) -> String {
-    let read = |arguments: &[&str]| {
-        read_output(cwd, arguments)
-            .map(|output| output.trim_end().to_string())
-            .filter(|output| !output.is_empty())
-    };
-    read(&["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .and_then(|branch| {
-            read(&["config", &format!("branch.{branch}.gh-merge-base")])
-                .or_else(|| read(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]))
-                .or_else(|| {
-                    ["main", "master"]
-                        .into_iter()
-                        .find(|name| read(&["rev-parse", "--verify", "--quiet", name]).is_some())
-                        .map(String::from)
-                })
-        })
-        .and_then(|base| read(&["merge-base", "--end-of-options", "HEAD", &base]))
-        .unwrap_or_else(|| read_head(cwd))
 }
 
 /// Fails for a file not in the index (untracked, ignored, outside a repository).
@@ -197,16 +155,6 @@ pub fn build_pull_pipeline() -> Vec<Vec<String>> {
     git(["pull", "--no-edit"])
 }
 
-/// Where `head` left `against` (a branch, any revision); `read_branch_base`'s when none.
-pub fn read_compare_base(cwd: &Path, against: Option<&str>, head: &str) -> Result<String, String> {
-    let Some(against) = against else {
-        return Ok(read_branch_base(cwd));
-    };
-    read_output(cwd, &["merge-base", "--end-of-options", head, against])
-        .map(|base| base.trim_end().to_string())
-        .ok_or_else(|| format!("{against}: not found, or it shares no commit with this branch"))
-}
-
 /// Prints `revision`'s hash.
 pub fn build_hash_pipeline(revision: &str) -> Vec<Vec<String>> {
     git(["rev-parse", "--verify", "--end-of-options", revision])
@@ -268,29 +216,93 @@ pub fn build_worktree_remove_pipeline(path: &str, force: bool) -> Vec<Vec<String
         .chain(["--", path]))
 }
 
-/// The paths of `cwd`'s checkouts, as git writes them (forward slashes on Windows); none outside a repository.
-pub fn read_worktree_paths(cwd: &Path) -> Vec<String> {
-    read_output(cwd, &build_worktree_list_pipeline()[0][1..])
-        .map(|output| {
-            output
-                .lines()
-                .filter_map(|line| line.strip_prefix("worktree "))
-                .map(String::from)
-                .collect()
-        })
-        .unwrap_or_default()
+/// The repository `folder` is in, if any: for answers Rust needs itself.
+pub struct Repository {
+    folder: PathBuf,
 }
 
-/// `git <arguments>` in `cwd`, run with no window, its stdout when it succeeds: for answers Rust needs itself.
-pub fn read_output(cwd: &Path, arguments: &[impl AsRef<OsStr>]) -> Option<String> {
-    let mut command = Command::new("git");
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
-    let output = command.args(arguments).current_dir(cwd).output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+impl Repository {
+    pub fn new(folder: impl Into<PathBuf>) -> Self {
+        Self { folder: folder.into() }
+    }
+
+    /// `git <arguments>` in the folder, run with no window, its stdout when it succeeds.
+    pub fn read_output(&self, arguments: &[impl AsRef<OsStr>]) -> Option<String> {
+        let mut command = Command::new("git");
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
+        let output = command.args(arguments).current_dir(&self.folder).output().ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    /// "HEAD", or in a repository with no commit yet (a branch HEAD names, which holds nothing) the empty tree, so a
+    /// diff against it reads each staged file as new. Any other failure stays "HEAD": git's own error. The empty tree's
+    /// hash follows the repository's object format; a git too old to name it is SHA-1.
+    pub fn read_head(&self) -> String {
+        let succeeds = |arguments: &[&str]| self.read_output(arguments).is_some();
+        if succeeds(&["rev-parse", "--verify", "--quiet", "HEAD"]) || !succeeds(&["symbolic-ref", "--quiet", "HEAD"]) {
+            return "HEAD".into();
+        }
+        match self
+            .read_output(&["rev-parse", "--show-object-format"])
+            .as_deref()
+            .map(str::trim)
+        {
+            Some("sha256") => "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+            _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        }
+        .into()
+    }
+
+    /// Where the checked-out branch left its base, as a hash, so a branch's change bars show all its work: the base is
+    /// `branch.<name>.gh-merge-base` (gh's pull request target) when set, else the remote's default branch, else main
+    /// or master. `read_head`'s on a detached HEAD or with no base.
+    pub fn read_branch_base(&self) -> String {
+        let read = |arguments: &[&str]| {
+            self.read_output(arguments)
+                .map(|output| output.trim_end().to_string())
+                .filter(|output| !output.is_empty())
+        };
+        read(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .and_then(|branch| {
+                read(&["config", &format!("branch.{branch}.gh-merge-base")])
+                    .or_else(|| read(&["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]))
+                    .or_else(|| {
+                        ["main", "master"]
+                            .into_iter()
+                            .find(|name| read(&["rev-parse", "--verify", "--quiet", name]).is_some())
+                            .map(String::from)
+                    })
+            })
+            .and_then(|base| read(&["merge-base", "--end-of-options", "HEAD", &base]))
+            .unwrap_or_else(|| self.read_head())
+    }
+
+    /// Where `head` left `against` (a branch, any revision); `read_branch_base`'s when none.
+    pub fn read_compare_base(&self, against: Option<&str>, head: &str) -> Result<String, String> {
+        let Some(against) = against else {
+            return Ok(self.read_branch_base());
+        };
+        self.read_output(&["merge-base", "--end-of-options", head, against])
+            .map(|base| base.trim_end().to_string())
+            .ok_or_else(|| format!("{against}: not found, or it shares no commit with this branch"))
+    }
+
+    /// The paths of its checkouts, as git writes them (forward slashes on Windows); none outside a repository.
+    pub fn read_worktree_paths(&self) -> Vec<String> {
+        self.read_output(&build_worktree_list_pipeline()[0][1..])
+            .map(|output| {
+                output
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("worktree "))
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 }
 
 fn git<'a>(arguments: impl IntoIterator<Item = &'a str>) -> Vec<Vec<String>> {

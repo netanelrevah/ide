@@ -14,7 +14,11 @@ type TreeMenuProps = {
   onSearchFolder: (folder: string) => void;
   onHistory: (path: string) => void;
   onTerminal: (folder: string) => void;
+  onCreate: (parent: string, folder: boolean) => void;
+  onRename: (row: Selection) => void;
   onDelete: (path: string) => void;
+  /** The row's own buttons (the eye, the modules'), for the keyboard. */
+  toggles: MenuItem[];
 };
 
 export function TreeMenu({
@@ -25,7 +29,10 @@ export function TreeMenu({
   onSearchFolder,
   onHistory,
   onTerminal,
+  onCreate,
+  onRename,
   onDelete,
+  toggles,
 }: TreeMenuProps) {
   const [lists, setLists] = useState<ExcludeList[]>([]);
   useEffect(() => {
@@ -68,9 +75,16 @@ export function TreeMenu({
     } else if (onDesktop()) {
       items.push({ label: hostOs === "macos" ? "Quick Look" : "Open with…", action: () => open_with(cwd, row.path) });
     }
-    items.push({ label: "File history", action: () => onHistory(row.path) });
+    items.push(
+      { label: "File history", action: () => onHistory(row.path) },
+      ...toggles,
+      "-",
+      { label: "New file…", action: () => onCreate(folder, false) },
+      { label: "New folder…", action: () => onCreate(folder, true) },
+      { label: "Rename…", action: () => onRename(row) },
+    );
     if (!row.folder) {
-      items.push("-", { label: "Delete…", danger: true, action: () => onDelete(row.path) });
+      items.push({ label: "Delete…", danger: true, action: () => onDelete(row.path) });
     }
     // Last: they arrive after the menu shows, and nothing moves under the mouse.
     if (lists.length > 0) {

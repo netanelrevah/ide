@@ -46,11 +46,21 @@ fn a_change_during_a_walk_keeps_no_list_and_other_folders_walk_meanwhile() {
     assert_eq!(*lists.get_or_list("a", &[], || Ok(b"new".to_vec())).unwrap(), b"new");
 }
 
+fn values(query: &str) -> SearchValues {
+    SearchValues {
+        query: query.into(),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn the_text_stays_one_option_value_even_as_a_flag() {
-    let text = "--pre=calc.exe 'x' | y";
+    let text = SearchValues {
+        regex: true,
+        ..values("--pre=calc.exe 'x' | y")
+    };
     assert_eq!(
-        build_fd_fzf_pipeline("fd", text, false, None, None),
+        build_fd_fzf_pipeline("fd", &text, None),
         [
             arguments(&[
                 "fd",
@@ -65,7 +75,7 @@ fn the_text_stays_one_option_value_even_as_a_flag() {
         ]
     );
     assert_eq!(
-        build_rg_pipeline(text, false, false, true, None, None),
+        build_rg_pipeline(&text, None),
         [arguments(&[
             "rg",
             "--json",
@@ -78,7 +88,7 @@ fn the_text_stays_one_option_value_even_as_a_flag() {
         ])]
     );
     assert_eq!(
-        build_ast_grep_pipeline(text, None, None),
+        build_ast_grep_pipeline(&text, None),
         [arguments(&[
             "ast-grep",
             "run",
@@ -88,39 +98,28 @@ fn the_text_stays_one_option_value_even_as_a_flag() {
     );
 }
 
-const RG: Build = |v, inactive| {
-    build_rg_pipeline(
-        &v.query,
-        v.match_case,
-        v.whole_word,
-        v.regex,
-        v.path.as_deref(),
-        inactive,
-    )
-};
-
 #[test]
 fn a_built_pipeline_reads_back_whatever_its_flags_order() {
-    let mut pipeline = build_rg_pipeline("a=b", true, true, false, Some("src"), None);
+    let text = SearchValues {
+        path: Some("src".into()),
+        match_case: true,
+        whole_word: true,
+        ..values("a=b")
+    };
+    let mut pipeline = build_rg_pipeline(&text, None);
     pipeline[0].reverse();
     pipeline[0].rotate_right(1);
     assert_eq!(
-        read_search_pipeline(RG, &pipeline, Some("src"), None),
-        Some(SearchValues {
-            path: Some("src".into()),
-            query: "a=b".into(),
-            match_case: true,
-            whole_word: true,
-            regex: false,
-            all_modules: false,
-        })
+        read_search_pipeline(build_rg_pipeline, &pipeline, Some("src"), None),
+        Some(text)
     );
-    let fd_fzf: Build = |v, inactive| build_fd_fzf_pipeline("fd", &v.query, v.match_case, v.path.as_deref(), inactive);
-    let pipeline = build_fd_fzf_pipeline("fd", "x", true, None, None);
-    assert_eq!(
-        read_search_pipeline(fd_fzf, &pipeline, None, None).map(|values| values.match_case),
-        Some(true)
-    );
+    let fd_fzf: Build = |values, inactive| build_fd_fzf_pipeline("fd", values, inactive);
+    let name = SearchValues {
+        match_case: true,
+        ..values("x")
+    };
+    let pipeline = fd_fzf(&name, None);
+    assert_eq!(read_search_pipeline(fd_fzf, &pipeline, None, None), Some(name));
 }
 
 #[test]
@@ -129,15 +128,19 @@ fn inactive_modules_are_left_out_unless_all_are_searched() {
         file: "list".into(),
         patterns: arguments(&["/old/", "/libs/a=b/"]),
     };
-    let fd = &build_fd_fzf_pipeline("fd", "x", true, None, Some(&inactive))[0];
+    let fd = &build_fd_fzf_pipeline("fd", &values("x"), Some(&inactive))[0];
     assert_eq!(fd.last().unwrap(), "--ignore-file=list");
-    let ast_grep = build_ast_grep_pipeline("x", Some("src"), Some(&inactive));
+    let in_folder = SearchValues {
+        path: Some("src".into()),
+        ..values("x")
+    };
+    let ast_grep = build_ast_grep_pipeline(&in_folder, Some(&inactive));
     assert_eq!(ast_grep[0][4..], ["--globs=!/old/", "--globs=!/libs/a=b/", "--", "src"]);
 
     let read = |pipeline: &[Vec<String>]| {
-        read_search_pipeline(RG, pipeline, None, Some(&inactive)).map(|values| values.all_modules)
+        read_search_pipeline(build_rg_pipeline, pipeline, None, Some(&inactive)).map(|values| values.all_modules)
     };
-    let rg = |inactive| build_rg_pipeline("x", true, false, true, None, inactive);
+    let rg = |inactive| build_rg_pipeline(&values("x"), inactive);
     assert_eq!(read(&rg(Some(&inactive))), Some(false));
     assert_eq!(read(&rg(None)), Some(true));
 }
@@ -152,42 +155,46 @@ fn fd_goes_by_debians_name_only_on_linux_without_fd() {
 
 #[test]
 fn a_pipeline_its_builder_doesnt_build_reads_as_none() {
-    let mut extra_flag = build_rg_pipeline("a", false, false, true, None, None);
+    let mut extra_flag = build_rg_pipeline(&values("a"), None);
     extra_flag[0].push("--pre=calc.exe".into());
-    let mut no_case = build_rg_pipeline("a", false, false, true, None, None);
+    let mut no_case = build_rg_pipeline(&values("a"), None);
     no_case[0].retain(|argument| argument != "--ignore-case");
-    let other_tool = build_ast_grep_pipeline("a", None, None);
+    let other_tool = build_ast_grep_pipeline(&values("a"), None);
     for pipeline in [extra_flag, no_case, other_tool, vec![vec![]], vec![]] {
-        assert_eq!(read_search_pipeline(RG, &pipeline, None, None), None);
+        assert_eq!(read_search_pipeline(build_rg_pipeline, &pipeline, None, None), None);
     }
 }
 
 #[test]
 fn a_folder_ends_each_tool_s_arguments() {
+    let in_folder = SearchValues {
+        path: Some("src".into()),
+        ..values("a")
+    };
     assert_eq!(
-        build_fd_fzf_pipeline("fd", "a", true, Some("src"), None)[0]
-            .last()
-            .unwrap(),
+        build_fd_fzf_pipeline("fd", &in_folder, None)[0].last().unwrap(),
         "--search-path=src"
     );
+    assert_eq!(build_rg_pipeline(&in_folder, None)[0][8..], ["--regexp=a", "--", "src"]);
     assert_eq!(
-        build_rg_pipeline("a", true, true, false, Some("src"), None)[0][9..],
-        ["--regexp=a", "--", "src"]
-    );
-    assert_eq!(
-        build_ast_grep_pipeline("a", Some("src"), None)[0][3..],
+        build_ast_grep_pipeline(&in_folder, None)[0][3..],
         ["--json=stream", "--", "src"]
     );
 }
 
 #[test]
 fn the_options_become_flags() {
+    let options = SearchValues {
+        match_case: true,
+        whole_word: true,
+        ..values("a")
+    };
     assert_eq!(
-        build_fd_fzf_pipeline("fd", "a", true, None, None)[1],
+        build_fd_fzf_pipeline("fd", &options, None)[1],
         arguments(&["fzf", "+i", "--filter=a"])
     );
     assert_eq!(
-        build_rg_pipeline("a", true, true, false, None, None),
+        build_rg_pipeline(&options, None),
         [arguments(&[
             "rg",
             "--json",

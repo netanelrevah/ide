@@ -33,7 +33,7 @@ fn a_files_window_works_in_its_git_root_else_in_its_folder() {
     };
 
     check(false, &source);
-    git::read_output(&root.join("repository"), &["init"]).unwrap();
+    Repository::new(root.join("repository")).read_output(&["init"]).unwrap();
     check(true, &root.join("repository"));
     assert!(find_window_file(&source.join("gone.rs"), None).is_err());
     fs::remove_dir_all(root).unwrap();

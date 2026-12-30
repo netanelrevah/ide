@@ -4,8 +4,8 @@ use super::commands::Commands;
 use super::files::File;
 use crate::app::BoxError;
 use crate::file_to_open::WindowFile;
+use crate::project;
 use crate::windows::projects_of_line;
-use crate::{files, project};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::HashMap;
@@ -148,8 +148,8 @@ fn reveal_path(_: Caller, Folder { path }: Folder) -> std::io::Result<()> {
 
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(unused_variables))]
 fn open_with(caller: Caller, File { root, path }: File) -> Result<(), String> {
-    caller.check_project(&root)?;
-    files::inside(Path::new(&root), Path::new(&path)).map_err(|e| format!("{path}: {e}"))?;
+    let files = caller.open_project_files(&root)?;
+    files.resolve(&path).map_err(|e| format!("{path}: {e}"))?;
     let file = Path::new(&root).join(&path);
     #[cfg(windows)]
     std::process::Command::new("rundll32")

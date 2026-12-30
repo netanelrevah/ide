@@ -12,7 +12,7 @@ import { call_git_check_ignore } from "../ipc/git";
 import { onFilesChanged, onIgnoreChanged } from "../ipc/watcher";
 import { TechIcon, techOfFile } from "../shell-icon";
 import { useLastCommits } from "./last-commits";
-import { countInside, type Modules, ModuleToggle, moduleToggles } from "./modules";
+import { countInside, isOutsideModules, type Modules, ModuleToggle, moduleToggles } from "./modules";
 
 /** A file, or a line in it: `line` and `column` from 1, `marks` the matched ranges of `text`. */
 export type SearchResult = { path: string; line?: number; column?: number; text?: string; marks?: [number, number][] };
@@ -47,9 +47,17 @@ function FileTypeIcon({ name }: { name: string }) {
   return tech ? <TechIcon name={tech} /> : plainFileIcon;
 }
 
+/** What the files tree can leave out, by its checkbox's label. */
+export type Hideable = "git-ignored" | "outside active modules";
+
 export type Tree = {
   cwd: string;
+  hidden: Hideable[];
+  /** The open file, relative: it and the folders it's in are never hidden. */
+  openPath: string;
   expanded: string[];
+  /** The closed folders of a search's results, which start open. */
+  folded: string[];
   selected?: string;
   select: (selection: Selection) => void;
   toggle: (path: string) => void;
@@ -69,6 +77,9 @@ const gitStatusLetter = (tree: Tree, path: string, folder: boolean) =>
 const isSearched = (tree: Tree, path: string) =>
   tree.searched.some((folder) => path === folder || path.startsWith(`${folder}/`));
 
+/** The row's element id, for the bar's aria-activedescendant: every open project's tree is in the page. */
+export const rowId = (cwd: string, key: string) => encodeURIComponent(`${cwd}/${key}`);
+
 type RowProps = {
   row: Selection;
   depth: number;
@@ -82,7 +93,12 @@ type RowProps = {
 function Row({ row, depth, expanded = false, ignored = false, status, tree, children }: RowProps) {
   return (
     <button
+      id={rowId(tree.cwd, row.key)}
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-selected={row.key === tree.selected}
       class={ignored ? "section-row ignored" : "section-row"}
+      title={row.folder ? row.path : `${row.path}\nDouble-click or Enter: open it`}
       data-status={status}
       data-key={row.key}
       data-path={row.path}
@@ -104,7 +120,9 @@ function Row({ row, depth, expanded = false, ignored = false, status, tree, chil
         tree.openMenu(event.currentTarget, event.clientX, event.clientY);
       }}
     >
-      <span class="twisty">{row.folder && (expanded ? "▾" : "▸")}</span>
+      <span class="twisty" aria-hidden="true">
+        {row.folder && (expanded ? "▾" : "▸")}
+      </span>
       {children}
     </button>
   );
@@ -151,10 +169,11 @@ function PathRow({ path, folder, modified, commit, ...props }: PathRowProps) {
   );
 }
 
-/* `text` with its `marks` highlighted. */
+/* `text` with its `marks` highlighted, from a little before the first when that is far along the line. */
 export function MarkedText({ text, marks }: { text: string; marks: [number, number][] }) {
-  const parts: (string | JSX.Element)[] = [];
-  let at = 0;
+  const first = marks[0]?.[0] ?? 0;
+  let at = first > 40 ? first - 20 : 0;
+  const parts: (string | JSX.Element)[] = at ? ["…"] : [];
   for (const [start, end] of marks) {
     parts.push(text.slice(at, start), <mark key={start}>{text.slice(start, end)}</mark>);
     at = end;
@@ -179,7 +198,8 @@ export function LineRow({ result, depth, tree }: { result: SearchResult; depth: 
 
 /* A folder's entries, listed when it shows, when they change and when its ignore rules do. Git-ignored ones are
    dimmed; inside an ignored folder everything is, without asking git. An ignored folder's toggle (the bar's "Aa"
-   look, an eye after its name, unpressed shown on hover) has the search look into it: it and what it holds lose the dimming. */
+   look, an eye after its name, unpressed shown on hover and on the selected row) has the search look into it: it and
+   what it holds lose the dimming. */
 export function FolderRows({
   path,
   depth,
@@ -232,6 +252,14 @@ export function FolderRows({
   if (typeof entries === "string") {
     return <p class="section-note">{entries}</p>;
   }
+  const hidesIgnored = tree.hidden.includes("git-ignored");
+  if (hidesIgnored && !ignored && !ignoredPaths) {
+    return null;
+  }
+  const isHidden = (child: string, folder: boolean, childIgnored: boolean) =>
+    !`${tree.openPath}/`.startsWith(`${child}/`) &&
+    ((hidesIgnored && (`/${child}`.endsWith("/.git") || (childIgnored && !isSearched(tree, child)))) ||
+      (folder && tree.hidden.includes("outside active modules") && isOutsideModules(tree.modules, child)));
   return (
     <>
       {entries?.map(([name, folder, modified]) => {
@@ -239,6 +267,9 @@ export function FolderRows({
           expanded = tree.expanded.includes(child),
           ownIgnored = !ignored && !!ignoredPaths?.has(gitPath(name, folder)),
           childIgnored = ignored || ownIgnored;
+        if (isHidden(child, folder, childIgnored)) {
+          return null;
+        }
         const row = (
           <PathRow
             path={child}
@@ -260,7 +291,7 @@ export function FolderRows({
                 <button
                   class="option"
                   tabIndex={-1}
-                  aria-label={`Search in ${name}`}
+                  aria-label={`Include ${name} in searches`}
                   title="Git ignores it: search in it anyway"
                   aria-pressed={tree.searched.includes(child)}
                   onMouseDown={(event) => event.preventDefault()}
@@ -316,16 +347,15 @@ export function MatchTree({ folder, path, depth, tree }: { folder: Matched; path
     <>
       {[...folder].map(([name, children]) => {
         const child = path ? `${path}/${name}` : name;
+        const expanded = !tree.folded.includes(child);
         return (
           <Fragment key={name}>
-            <PathRow path={child} folder={children instanceof Map} expanded depth={depth} tree={tree} />
-            {children instanceof Map ? (
-              <MatchTree folder={children} path={child} depth={depth + 1} tree={tree} />
-            ) : (
-              children.map((result) => (
-                <LineRow key={`${result.line}:${result.column}`} result={result} depth={depth + 1} tree={tree} />
-              ))
-            )}
+            <PathRow path={child} folder={children instanceof Map} expanded={expanded} depth={depth} tree={tree} />
+            {children instanceof Map
+              ? expanded && <MatchTree folder={children} path={child} depth={depth + 1} tree={tree} />
+              : children.map((result) => (
+                  <LineRow key={`${result.line}:${result.column}`} result={result} depth={depth + 1} tree={tree} />
+                ))}
           </Fragment>
         );
       })}

@@ -2,6 +2,7 @@
 // per shell, `/projects/<the project's path in hex>/shells/<the shell's key>/mcp` (shells from before keys have the
 // project's, without `/shells/<key>`). Shells find it in `IDE_MCP_URL` / `IDE_MCP_TOKEN`.
 use crate::claude_code::{self, OpenFiles};
+use crate::git::Repository;
 use crate::notes::{Edit, Item, Notes};
 use crate::webapp_server::{is_websocket_request, switch_to_websocket};
 use http_body_util::{BodyExt, Full, Limited};
@@ -589,8 +590,8 @@ async fn call(
                 Err(e) => text_content(e, true),
             };
             if name == "get_project" {
-                let project =
-                    json!({"path": project, "worktrees": crate::git::read_worktree_paths(Path::new(project))});
+                let worktrees = Repository::new(project).read_worktree_paths();
+                let project = json!({"path": project, "worktrees": worktrees});
                 return Ok(text_content(project.to_string(), false));
             }
             if EDITOR_TOOLS.contains(&name) {

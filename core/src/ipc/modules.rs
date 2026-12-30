@@ -2,7 +2,7 @@
 use super::caller::Caller;
 use super::commands::Commands;
 use crate::excludes::{self, Exclude, List};
-use crate::modules::{Kind, Workspace};
+use crate::modules::{Checkout, Kind, Workspace};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -21,7 +21,7 @@ struct Root {
 
 fn workspaces(caller: Caller, Root { root }: Root) -> Result<Vec<Workspace>, String> {
     caller.check_project(&root)?;
-    caller.app.modules.workspaces(Path::new(&root))
+    caller.app.modules.workspaces(&Checkout::new(root))
 }
 
 #[derive(Deserialize)]
@@ -35,7 +35,7 @@ struct Active {
 /// its next start. `modules` none: all.
 fn set_active_modules(caller: Caller, Active { root, kind, modules }: Active) -> Result<(), String> {
     caller.check_project(&root)?;
-    caller.app.modules.set_active(Path::new(&root), kind, modules)?;
+    caller.app.modules.set_active(&Checkout::new(root), kind, modules)?;
     caller.app.file_lists.forget_all();
     caller.app.notify(None, "modules-changed", ());
     Ok(())

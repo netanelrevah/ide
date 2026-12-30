@@ -95,8 +95,7 @@ body:has(.project) {
   /* Each pane a rounded card on the window's background, the gap between them in place of a pane line (herdr). */
   .panes {
     display: grid;
-    grid-template: minmax(0, 2fr) minmax(0, 3fr) / auto;
-    justify-content: start;
+    grid-template: minmax(0, 2fr) minmax(0, 3fr) / minmax(0, 1fr);
     gap: var(--pane-gap);
     padding: var(--pane-gap);
     overflow: hidden;
@@ -138,10 +137,10 @@ body:has(.project) {
     height: var(--pane-gap);
     border: 0;
   }
+  /* As wide as the window: the text keeps its 120 columns (editor.tsx). */
   .editing {
     grid-area: 2 / 1;
-    --width: calc(120ch + 40px);
-    width: var(--width);
+    width: auto;
     background: var(--bg-editor);
   }
   .terminal-pane {
@@ -162,6 +161,7 @@ body:has(.project) {
   }
   .editing {
     grid-area: 1 / 2;
+    width: calc(120ch + 40px);
   }
   .original {
     grid-area: 1 / 1;
@@ -177,7 +177,7 @@ body:has(.project) {
 @media (min-width: 1098px) and (max-width: 1903px),
   (max-device-width: 1920px) and (min-width: 1026px) and (max-width: 1903px) {
   .panes {
-    grid-template: minmax(0, 2fr) minmax(0, 3fr) / auto auto;
+    grid-template: minmax(0, 2fr) minmax(0, 3fr) / minmax(0, 1fr) auto;
   }
   .terminal-pane {
     grid-column: 1 / 3;
@@ -433,7 +433,7 @@ button.note {
 /* Tabs: one card at a time, the other kept (a hidden terminal keeps its size); Alt+F12 switches. */
 [data-view="tabs"] .panes {
   display: grid;
-  grid-template: minmax(0, 1fr) / auto;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
 [data-view="tabs"] :is(.editing, .terminal-pane) {
   grid-area: 1 / 1;
@@ -785,6 +785,14 @@ button.note {
   flex-direction: column;
   min-height: 0;
   overflow: auto;
+}
+/* Two lines of tabs in a sidebar too narrow for one. */
+.sidebar .tabs {
+  flex-wrap: wrap;
+  height: auto;
+  > .tab > button:first-child {
+    height: 32px;
+  }
 }
 .sidebar-split {
   flex: none;
@@ -1311,9 +1319,11 @@ button.note {
   }
 }
 /* No right padding: the views' width leaves 8px past the 80 columns, then xterm's 14px scrollbar and its marks, over
-   no text. Hidden overflow: the screen drawn down to the bottom (terminal.tsx) would scroll the panes. xterm's own
-   element is a `.terminal` too: the padding is the host's only. */
+   no text. Hidden overflow: the screen drawn down to the bottom (terminal.tsx) would scroll the panes. Isolated: xterm's
+   z-indexes would draw its ruler over what covers it (search.css). xterm's own element is a `.terminal` too: the
+   padding is the host's only. */
 .terminal {
+  isolation: isolate;
   min-height: 0;
   overflow: hidden;
   background: var(--bg-editor);

@@ -16,6 +16,7 @@
     "test": "node --test src/**/*.test.ts",
     "test:ui": "playwright test",
     "test:server": "playwright test --config playwright.server.config.ts",
+    "screenshots": "node scripts/screenshots.ts",
     "server": "cargo run --package ide-cli -- server run",
     "audit": "npm audit && npm audit signatures",
     "tauri": "tauri",

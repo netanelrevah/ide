@@ -4,6 +4,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { copyText } from "../clipboard";
 import { outputIcon } from "../context/git-section";
+import { dragHeight } from "../drag-height";
 import { absolutePath } from "../editor/editing-pane";
 import { GitOutput, GitOutputLabel } from "../git/git-output";
 import { edit_notes, forget_notes, type Note, type NoteEdit, onNotesChanged, open_url, read_notes } from "../ipc/notes";
@@ -88,16 +89,6 @@ export function Tab({ name, label, selected, hint, onSelect, onClose, items = []
     </span>
   );
 }
-
-const dragHeight = (setHeight: (height: number) => void) => (down: PointerEvent) => {
-  const line = down.currentTarget as HTMLElement;
-  const top = line.previousElementSibling!.getBoundingClientRect().top;
-  line.setPointerCapture(down.pointerId);
-  line.onpointermove = (move) => setHeight(Math.max(0, Math.round(move.clientY - top)));
-  line.onpointerup = () => {
-    line.onpointermove = null;
-  };
-};
 
 /* The sidebar: Spaces (`children`: the projects and the shells) over Context's pages (Git, Branches), their own tabs
    showing one. Stacked it's too short for both halves: `Spaces | Git | Branches` tabs show one (project.css);

@@ -1,7 +1,7 @@
 // The project's own exclude lists, shared with everyone who works on it: a file or folder is added to or removed from
 // `.gitignore`, `.ignore`, ty's and Ruff's, and the rest of the file stays as it was. Only the entry written here is seen
 // as excluding it, not a pattern that matches it.
-use crate::files::inside;
+use crate::files::ProjectFiles;
 use crate::modules::escape_pattern;
 use serde::{Deserialize, Serialize};
 use std::io::{Error, ErrorKind, Result};
@@ -27,7 +27,7 @@ pub struct Exclude {
 
 /// The lists the project can have `path` in: ty's and Ruff's only beside a file that configures them.
 pub fn read_excludes(root: &Path, path: &str) -> Result<Vec<Exclude>> {
-    let folder = inside(root, Path::new(path))?.is_dir();
+    let folder = ProjectFiles::new(root).resolve(path)?.is_dir();
     let mut excludes = Vec::new();
     for list in [List::Gitignore, List::Ignore, List::Ty, List::Ruff] {
         let Some(file) = list.file(root) else { continue };
@@ -57,7 +57,7 @@ pub fn set_excluded(root: &Path, path: &str, list: List, excluded: bool) -> Resu
     if path.is_empty() || path.contains(['\n', '\r']) {
         return Err(Error::new(ErrorKind::InvalidInput, "not a file or folder"));
     }
-    let folder = inside(root, Path::new(path))?.is_dir();
+    let folder = ProjectFiles::new(root).resolve(path)?.is_dir();
     let file = list
         .file(root)
         .ok_or_else(|| Error::new(ErrorKind::NotFound, "no pyproject.toml"))?;
