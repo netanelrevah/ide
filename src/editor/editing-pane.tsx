@@ -18,10 +18,13 @@ import {
   highlightLines,
   liveEditors,
   loadLanguage,
+  menuItems,
   positionOf,
   StatusLine,
+  selectedLines,
 } from "./editor";
 import { LanguageServerStatus, useLanguageServerKeys, useLanguageServers } from "./language-servers";
+import type { Review } from "./review-comments";
 
 type OpenFileArguments = { path: string; line?: number; column?: number; preview?: boolean };
 type HighlightArguments = { path: string; tooltip?: string; timeout_seconds?: number };
@@ -157,6 +160,7 @@ type PaneProps = {
   goTo?: { path: string; line: number; column: number };
   /** The diff to show in its file's editor. */
   diff?: Diff;
+  review: Review;
   onOpen: (path: string, at?: { line: number; column: number }) => void;
   /** `path`, the open file, isn't on the disk any more: something else has to open. */
   onGone: (path: string) => void;
@@ -181,6 +185,7 @@ export function EditingPane({
   restore,
   goTo,
   diff,
+  review,
   onOpen,
   onGone,
   onCaret,
@@ -420,7 +425,12 @@ export function EditingPane({
                     highlightLines(shown, pending.highlight);
                   }
                 }}
-                extensions={languageServers.extensionFor(file.path)}
+                extensions={[
+                  languageServers.extensionFor(file.path) ?? [],
+                  menuItems.of((shown) => [
+                    { label: "Comment…", action: () => review.comment(selectedLines(shown, file.path)) },
+                  ]),
+                ]}
               />
               {previewing && isDiagram(file.path) && view && (
                 <Diagram
@@ -477,6 +487,7 @@ export function EditingPane({
                 </div>
               )}
             </div>
+            {review.list}
             {view && (
               <StatusLine view={view} path={file.path} caret={caret} gitState={fileGitState}>
                 {server && <LanguageServerStatus server={server} />}

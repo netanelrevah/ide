@@ -1,8 +1,9 @@
 // The editor's answer to an agent's tool call that `mcp_server::Relay` sent it as `mcp-request`, its open file for
 // Claude Code, and the tools' registration with Claude Code (the tray panel's settings).
 use super::caller::Caller;
+use crate::agy;
 use crate::claude_code::OpenFile;
-use crate::mcp_server::{build_agent_lookup, build_agent_registration};
+use crate::mcp_server::{Agent, find_ide_command};
 use crate::runner::{fresh_environment, spawn};
 use ide_macros::command;
 use serde_json::Value;
@@ -24,29 +25,34 @@ fn share_open_file(caller: Caller, #[project] project: String, open_file: Option
     Ok(())
 }
 
-/// Runs `argv` (a `claude` command) as a shell would find it; fails with what it printed.
-fn run_agent_command(argv: &[String]) -> Result<(), String> {
+fn run_agent_command(argv: &[String]) -> Result<String, String> {
     let output = spawn(argv, ".", &fresh_environment(), &HashMap::new(), Stdio::null())
         .and_then(Child::wait_with_output)
-        .map_err(|e| format!("claude: {e}"))?;
-    let printed = String::from_utf8_lossy(if output.stderr.is_empty() {
+        .map_err(|e| format!("{}: {e}", argv[0]))?;
+    let printed = String::from_utf8_lossy(if output.stderr.is_empty() || output.status.success() {
         &output.stdout
     } else {
         &output.stderr
     });
-    output
-        .status
-        .success()
-        .then_some(())
-        .ok_or_else(|| printed.trim().into())
+    let printed = printed.trim().to_owned();
+    if output.status.success() {
+        Ok(printed)
+    } else {
+        Err(printed)
+    }
 }
 
 #[command]
-fn agent_registered() -> Result<bool, Infallible> {
-    Ok(run_agent_command(&build_agent_lookup()).is_ok())
+fn agent_registered(agent: Agent) -> Result<bool, Infallible> {
+    Ok(run_agent_command(&agent.build_lookup()).is_ok_and(|printed| agent.is_registered(&printed)))
 }
 
 #[command]
-fn register_agent() -> Result<(), String> {
-    run_agent_command(&build_agent_registration())
+fn register_agent(caller: Caller, agent: Agent) -> Result<(), String> {
+    let plugin = caller.app.data_file("agy-plugin");
+    if matches!(agent, Agent::Agy) {
+        let running = std::env::current_exe().map_err(|e| e.to_string())?;
+        agy::write_plugin(&plugin, &find_ide_command(&running).to_string_lossy()).map_err(|e| e.to_string())?;
+    }
+    run_agent_command(&agent.build_registration(&plugin.to_string_lossy())).map(drop)
 }

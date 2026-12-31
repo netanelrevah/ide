@@ -10,7 +10,17 @@ import { git } from "../git/git-output";
 import { read_file } from "../ipc/files";
 import { call_git_show_commit, call_git_show_head } from "../ipc/git";
 import { onGitChanged } from "../ipc/watcher";
-import { editorTheme, Header, highlightStyle, loadLanguage } from "./editor";
+import {
+  contextMenu,
+  editorTheme,
+  Header,
+  highlightStyle,
+  loadLanguage,
+  menuItems,
+  selectedLines,
+  sendItem,
+} from "./editor";
+import type { Review } from "./review-comments";
 
 /** `base`, `head`: hashes; the last commit when `base` is null, the worktree when `head` is. */
 export type Diff = { cwd: string; base: string | null; head: string | null; change: Change };
@@ -18,13 +28,16 @@ export type Diff = { cwd: string; base: string | null; head: string | null; chan
 /** Its new side is the worktree's file, so the editor on it shows the diff (editor.tsx) rather than this view. */
 export const showsInEditor = ({ head, change }: Diff) => head === null && change.status !== "D";
 
-type DiffViewProps = { diff: Diff; onOpen: (path: string) => void; onClose: () => void };
+type DiffViewProps = { diff: Diff; review: Review; onOpen: (path: string) => void; onClose: () => void };
 
-export function DiffView({ diff, onOpen, onClose }: DiffViewProps) {
+export function DiffView({ diff, review, onOpen, onClose }: DiffViewProps) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState("");
   const { cwd, base, head, change } = diff;
   const path = `${cwd}/${change.path}`;
+  const [shown, setShown] = useState<EditorView>();
+  const linesOf = (view: EditorView) => ({ ...selectedLines(view, path), revision: head ?? undefined });
+  const comment = (view: EditorView) => review.comment(linesOf(view));
   useEffect(() => {
     let stale = false;
     let view: EditorView | undefined;
@@ -59,11 +72,17 @@ export function DiffView({ diff, onOpen, onClose }: DiffViewProps) {
               editorTheme,
               syntaxHighlighting(highlightStyle),
               support ?? [],
+              contextMenu,
+              menuItems.of((clicked) => [
+                { label: "Comment…", action: () => comment(clicked) },
+                sendItem(clicked, linesOf(clicked)),
+              ]),
               unifiedMergeView({ original, gutter: false, mergeControls: false, collapseUnchanged: {} }),
             ],
           });
           const opening = !view;
           view ??= new EditorView({ parent: host.current! });
+          setShown(view);
           view.setState(state);
           if (opening) {
             view.focus();
@@ -79,6 +98,7 @@ export function DiffView({ diff, onOpen, onClose }: DiffViewProps) {
       stale = true;
       stop?.();
       view?.destroy();
+      setShown(undefined);
     };
   }, [diff]);
   return (
@@ -92,6 +112,9 @@ export function DiffView({ diff, onOpen, onClose }: DiffViewProps) {
         <span class="original-revision">
           {base?.slice(0, 7) ?? "HEAD"} → {head?.slice(0, 7) ?? "now"}
         </span>
+        <button title="Comment on the selected lines, for the agent" disabled={!shown} onClick={() => comment(shown!)}>
+          Comment…
+        </button>
         <button onClick={() => onOpen(path)}>Open the file</button>
         <button aria-label="Close the diff" title="Close (Esc)" onClick={onClose}>
           ×
@@ -99,6 +122,7 @@ export function DiffView({ diff, onOpen, onClose }: DiffViewProps) {
       </Header>
       {error && <p class="section-note">{error}</p>}
       <div class="editor" ref={host} />
+      {review.list}
     </section>
   );
 }

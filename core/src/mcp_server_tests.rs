@@ -267,7 +267,7 @@ fn the_default_endpoint_answers_without_a_token_with_no_tools() {
 
 #[test]
 fn the_registration_reads_a_shells_endpoint_falling_back_to_the_default_one() {
-    let registration = build_agent_registration();
+    let registration = Agent::Claude.build_registration("ide");
     assert_eq!(
         registration[8..],
         [
@@ -276,5 +276,39 @@ fn the_registration_reads_a_shells_endpoint_falling_back_to_the_default_one() {
             "Authorization: Bearer ${IDE_MCP_TOKEN:-none}"
         ]
     );
-    assert_eq!(registration[7], build_agent_lookup()[3]);
+    assert_eq!(registration[7], Agent::Claude.build_lookup()[3]);
+}
+
+#[test]
+fn agy_has_the_tools_once_this_version_of_the_plugin_is_enabled() {
+    assert_eq!(
+        Agent::Agy.build_registration("C:/data/agy-plugin"),
+        ["agy", "plugin", "install", "C:/data/agy-plugin"]
+    );
+    let enabled = format!("Installed plugins:\n- {}", agy::list_plugin_as_enabled());
+    assert!(Agent::Agy.is_registered(&enabled));
+    assert!(!Agent::Agy.is_registered(&enabled.replace("enabled", "disabled")));
+    assert!(!Agent::Agy.is_registered("No plugins installed."));
+}
+
+#[test]
+fn a_turn_is_told_the_open_file_once() {
+    let ask = r#"{"jsonrpc":"2.0","id":1,"method":"ide/turn_context","params":{"conversation":"c"}}"#;
+    let told = send(&project_path(), AUTHORIZED, ask);
+    assert!(told.contains("No file is open"), "{told}");
+    assert!(send("/mcp", "", ask).contains("no method"));
+}
+
+#[test]
+fn the_ide_command_is_the_installs_own_else_the_running_program() {
+    let install = std::env::temp_dir().join("ide-mcp-command");
+    let _ = std::fs::remove_dir_all(&install);
+    let command = install.join("bin").join(format!("ide{EXE_SUFFIX}"));
+    let app = install.join("libexec").join("app");
+    assert_eq!(find_ide_command(&app), app);
+    std::fs::create_dir_all(install.join("bin")).unwrap();
+    std::fs::write(&command, "").unwrap();
+    for running in [&app, &install.join("app"), &command] {
+        assert_eq!(find_ide_command(running), command);
+    }
 }

@@ -1,0 +1,48 @@
+.review-comments {
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  font: 12px var(--font-sans);
+  & ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  & li,
+  & footer {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 14px;
+  }
+  & li > span {
+    flex: none;
+    color: var(--text-muted);
+  }
+  & p {
+    flex: 1;
+    max-width: none;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  & footer {
+    justify-content: flex-end;
+  }
+  & [role="alert"] {
+    color: var(--problem-text);
+  }
+  & button {
+    flex: none;
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-5);
+    background: none;
+    color: var(--text);
+    font: 11px / 18px var(--font-sans);
+    cursor: pointer;
+    &:hover {
+      background: var(--bg-control-hover);
+    }
+  }
+}

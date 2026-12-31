@@ -1,6 +1,7 @@
 // Claude Code's own IDE connection: a `claude` in one of the IDE's shells connects by itself (a WebSocket on the MCP
 // server's port, found through a lock file and the shell's environment) and is told the project's open file and
 // selection, which it sends along with each prompt. Undocumented by Claude Code: as version 2.1.358 speaks it.
+use crate::agy::Conversations;
 use crate::mcp_server::{PORT, read_endpoint};
 use crate::windows::ProjectsByWindow;
 use futures_util::{SinkExt, StreamExt};
@@ -103,9 +104,12 @@ fn describe_open_file(open_file: Option<OpenFile>) -> Value {
     json!({"jsonrpc": "2.0", "method": "selection_changed", "params": params})
 }
 
-/// Each project's open file, as its shells' Claude Codes are told it.
+/// Each project's open file, as its shells' agents are told it.
 #[derive(Default)]
-pub struct OpenFiles(Mutex<HashMap<String, watch::Sender<Value>>>);
+pub struct OpenFiles {
+    senders: Mutex<HashMap<String, watch::Sender<Value>>>,
+    conversations: Conversations,
+}
 
 impl OpenFiles {
     pub fn share(&self, project: &str, open_file: Option<OpenFile>) {
@@ -114,11 +118,16 @@ impl OpenFiles {
 
     /// Projects no window holds have no open file any more.
     pub fn forget_closed_projects(&self, windows: &ProjectsByWindow) {
-        for (project, sender) in self.0.lock().expect("open files lock").iter() {
+        for (project, sender) in self.senders.lock().expect("open files lock").iter() {
             if windows.window_holding(project).is_none() {
                 sender.send_replace(describe_open_file(None));
             }
         }
+    }
+
+    pub fn tell_turn(&self, project: &str, conversation: &str) -> Option<String> {
+        let open_file = self.follow_sender(project, |sender| sender.borrow().clone());
+        self.conversations.tell(conversation, &open_file)
     }
 
     /// The project's open file now, then each change.
@@ -129,7 +138,7 @@ impl OpenFiles {
     }
 
     fn follow_sender<T>(&self, project: &str, act: impl FnOnce(&watch::Sender<Value>) -> T) -> T {
-        let mut senders = self.0.lock().expect("open files lock");
+        let mut senders = self.senders.lock().expect("open files lock");
         act(senders
             .entry(project.to_owned())
             .or_insert_with(|| watch::Sender::new(describe_open_file(None))))

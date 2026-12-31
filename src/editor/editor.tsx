@@ -60,7 +60,8 @@ import {
 } from "../ipc/git";
 import { onFileChanged, onGitChanged } from "../ipc/watcher";
 import { Keymap } from "../keymap";
-import { copyItem, pathItems, readClipboard, showMenu } from "../menu";
+import { copyItem, type MenuItems, pathItems, readClipboard, showMenu } from "../menu";
+import { type CodeLines, pasteToAgent, quoteCode, showsAgentShell } from "../terminal/agent-shell";
 
 /** Where a match is: `line` and `column` from 1, `length` in characters. */
 export type MatchPosition = { line: number; column: number; length: number };
@@ -582,7 +583,22 @@ const middleClick = EditorView.domEventHandlers({
   },
 });
 
-const contextMenu = EditorView.domEventHandlers({
+export const selectedLines = ({ state }: EditorView, path: string): CodeLines => {
+  const { from, to } = state.selection.main;
+  const [first, last] = [state.doc.lineAt(from), state.doc.lineAt(Math.max(from, to - 1))];
+  return { path, first: first.number, last: last.number, code: state.sliceDoc(first.from, last.to) };
+};
+
+export const sendItem = (view: EditorView, lines: CodeLines) =>
+  !view.state.selection.main.empty &&
+  showsAgentShell(view.dom) && {
+    label: "Send to the agent",
+    action: () => pasteToAgent(view.dom, quoteCode(lines)),
+  };
+
+export const menuItems = Facet.define<(view: EditorView) => MenuItems>();
+
+export const contextMenu = EditorView.domEventHandlers({
   contextmenu: (event, view) => {
     view.focus();
     const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -611,6 +627,8 @@ const contextMenu = EditorView.domEventHandlers({
       selected && { label: "Copy", keys: "Ctrl+C", action: () => document.execCommand("copy") },
       editable && { label: "Paste", keys: "Ctrl+V", action: paste },
       { label: "Select all", keys: "Ctrl+A", action: () => selectAll(view) },
+      "-",
+      ...view.state.facet(menuItems).flatMap((listItems) => listItems(view)),
     ]);
     return true;
   },
@@ -1170,6 +1188,7 @@ export function Editor({
     const config = {
       extensions: [
         extensions,
+        menuItems.of((shown) => [sendItem(shown, selectedLines(shown, path))]),
         ownExtensions,
         minimapMode.of(minimapShown.of(minimap)),
         language.of(loadedLanguage(path)),

@@ -1,18 +1,13 @@
 /* The tray panel's Settings page: the update lane, the config.toml updates folder (read-only), the editor tools'
-   registration with Claude Code, the language servers' settings per project, the third-party notices. */
+   registration with the agents, the language servers' settings per project, the third-party notices. */
 import { useEffect, useState } from "preact/hooks";
-import { agent_registered, register_agent } from "../ipc/mcp";
 import { type Lane, lanes, set_update_lane, update_folder, update_lane } from "../ipc/updater";
+import { AgentTools } from "./agent-tools";
 import { LanguageServerSettings } from "./language-server-settings";
-
-const agentRegistered = "Claude Code has the editor tools",
-  addingAgent = "Adding the editor tools…";
 
 export function Settings({ onBack }: { onBack: () => void }) {
   const [lane, setLane] = useState<Lane>("stable");
   const [updateFolder, setUpdateFolder] = useState<string | null>(null);
-  // Unregistered (none, a new install): the button adds the tools; registered, it says so.
-  const [agent, setAgent] = useState<string>();
   const [notices, setNotices] = useState<string>();
   // npm run build writes them: a dev server answers with something else.
   const readNotices = () =>
@@ -25,15 +20,7 @@ export function Settings({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     update_lane().then((saved) => setLane(saved ?? "stable"));
     update_folder().then((folder) => setUpdateFolder(folder ?? null));
-    agent_registered().then((registered) => registered && setAgent(agentRegistered));
   }, []);
-  const registerAgent = () => {
-    setAgent(addingAgent);
-    register_agent().then(
-      () => setAgent(agentRegistered),
-      (error) => setAgent(String(error)),
-    );
-  };
   return (
     <section class="settings-page" aria-label="Settings">
       <button class="menu-item" onClick={onBack}>
@@ -58,17 +45,16 @@ export function Settings({ onBack }: { onBack: () => void }) {
         Update folder: <code>{updateFolder ?? "none"}</code>
       </p>
       <h2>Claude Code</h2>
-      <button
-        class="menu-item"
-        disabled={agent === agentRegistered || agent === addingAgent}
-        title={agent}
-        onClick={registerAgent}
-      >
-        {agent ?? "Add the editor tools to Claude Code"}
-      </button>
+      <AgentTools agent="claude" name="Claude Code" />
       <p>
         A Claude Code in the IDE's shells knows your open file and selection. To see its edits in the terminal when it
         asks to make them, set "Diff tool" to "terminal" in its <code>/config</code>.
+      </p>
+      <h2>Antigravity CLI</h2>
+      <AgentTools agent="agy" name="Antigravity CLI" />
+      <p>
+        With them, an <code>agy</code> in the IDE's shells knows your open file and selection. One already running
+        learns them when it starts again.
       </p>
       <LanguageServerSettings />
       <h2>About</h2>

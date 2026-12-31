@@ -392,22 +392,22 @@ const bookmarkLines = ({ target = "", title }: Note) => ({
 type NotesProps = {
   cwd: string;
   commands: Command[];
-  /** The shown shell runs Claude: its tasks take the commands' place. */
-  claude: boolean;
+  /** The shown shell runs an agent: its tasks take the commands' place. */
+  hasAgent: boolean;
   /** The shown shell's key, its tasks' list; none on a shell from before keys. */
   shellKey?: string;
   onOpen: OpenFile;
 };
 
 /* Cards between the sidebar and the terminal (project.css: only with room for them): the shown shell's commands (its
-   tasks while it runs Claude) over the project's snippets over its bookmarks, the gaps between them dragged to size
+   tasks while it runs an agent) over the project's snippets over its bookmarks, the gaps between them dragged to size
    the upper two, the same in every project. A snippet's click copies it; a bookmark's opens its file (`path:line`,
    under the project unless absolute) or its http(s) URL in the browser; a task's state glyph steps its state. */
-function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
+function Notes({ cwd, commands, hasAgent, shellKey, onOpen }: NotesProps) {
   const [commandsHeight, setCommandsHeight] = useRemembered<number | null>("notes-commands-height", null);
   const [snippetsHeight, setSnippetsHeight] = useRemembered<number | null>("notes-snippets-height", null);
   const sized = (height: number | null) => (height === null ? undefined : { flex: `0 1 ${height}px` });
-  const tasks = useNotes(cwd, claude && shellKey ? `tasks/${shellKey}` : undefined);
+  const tasks = useNotes(cwd, hasAgent && shellKey ? `tasks/${shellKey}` : undefined);
   const snippets = useNotes(cwd, "snippets");
   const bookmarks = useNotes(cwd, "bookmarks");
   const [copy, setCopy] = useState<{ id: string; failed: boolean }>();
@@ -434,8 +434,8 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
     setState(task, taskStates[(Math.max(at, 0) + 1) % 3]![0]);
   };
   return (
-    <div class="notes" data-tasks-shell={claude ? shellKey : undefined}>
-      {claude ? (
+    <div class="notes" data-tasks-shell={hasAgent ? shellKey : undefined}>
+      {hasAgent ? (
         <NoteList
           name="Tasks"
           fields={{ text: "What to do" }}
@@ -443,7 +443,7 @@ function Notes({ cwd, commands, claude, shellKey, onOpen }: NotesProps) {
           notes={tasks}
           empty={
             shellKey
-              ? "Claude's tasks in this shell, and yours, show here."
+              ? "The agent's tasks in this shell, and yours, show here."
               : "A new shell has a task list; this one opened before them."
           }
           mark={(task) => {
@@ -684,7 +684,7 @@ function TerminalViews({
         <Notes
           cwd={cwd}
           commands={commands[view] ?? []}
-          claude={Boolean(statuses[view]?.app)}
+          hasAgent={Boolean(statuses[view]?.app)}
           shellKey={keys[view]}
           onOpen={onOpen}
         />
@@ -703,7 +703,13 @@ function TerminalViews({
         {shells.map(
           (tab) =>
             started.includes(tab) && (
-              <div key={tab} class="layer" hidden={view !== tab} data-shell={ids[tab]}>
+              <div
+                key={tab}
+                class="layer"
+                hidden={view !== tab}
+                data-shell={ids[tab]}
+                data-agent={statuses[tab]?.app ?? undefined}
+              >
                 <Terminal
                   cwd={cwd}
                   checkout={checkoutOf(tab)}
