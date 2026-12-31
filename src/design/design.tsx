@@ -407,25 +407,28 @@ function Design() {
       <h3>Context: Git</h3>
       <p>
         Context is the sidebar's tabs: Changes (a badge counts its files, its hint says of which branch), Branches and
-        Pull requests; they have no ×. "Compare with" lists, in place of the commit view, every file since the branch's
-        start, its pull request's base or a branch; one opens its diff. Caret history has no tab: Alt+← / Alt+→ step
-        through it; double Alt opens a box in the window's middle, the current entry highlighted. It shows while the
-        second Alt is held: ← / → step, an entry clicked goes there, releasing Alt closes it. Esc goes back to where it
-        opened. The Changes tab: staged and unstaged files with their counts; the open file is highlighted; untracked
-        files are U and files in conflict C, without counts, the latter in a list of their own until marked resolved. A
-        merge, a rebase or the like that stopped midway shows over the lists, with Abort. Hovering a file (or a list's
-        label) shows + to stage it (or all), − to unstage, ↶ to discard its changes after a question. The header's
-        toggle groups the files under their directories; a list of over 500 gets a filter. The commit box at the bottom
-        commits what's staged, or everything when nothing is (Ctrl+Enter too), its message kept until then; its ▾ amends
-        the last commit, and a line says why Commit is disabled. A failed operation keeps the message and shows git's
-        error over the box until the next one or an edit. Push, beside Commit, counts the commits to push (↑); it's Pull
-        while the remote has some the branch lacks (↓), and Publish on a branch with no upstream. Its ▾ holds Force
-        push, which asks first, then runs <code>git push --force-with-lease</code>. Stashes list under the changes, each
-        its message and age: one opens to its files, and a file to its diff; hovering shows apply, pop and drop (drop
-        asks); each finds the stash's index by its hash first. "Stash…" on Changes' label asks for a message and whether
-        untracked files go too. Arrow keys move in the lists and open or close a row. Outside a repository it offers{" "}
-        <code>git init</code> (after a Yes / No question); a status git can't read shows its error in place of the
-        lists. The header's icon opens git outputs.
+        Pull requests; they have no ×. "Compare with" adds a Committed list under the staged and unstaged ones: the
+        files committed since the branch's start, its pull request's base (the branch's start when there's none) or a
+        branch. A file in any of the lists opens in the editor; its ± shows its diff there, against the last commit or,
+        for a committed one, where the list starts, until Esc. Only a deleted file's diff covers the editor. Caret
+        history has no tab: Alt+← / Alt+→ step through it; double Alt opens a box in the window's middle, the current
+        entry highlighted. It shows while the second Alt is held: ← / → step, an entry clicked goes there, releasing Alt
+        closes it. Esc goes back to where it opened. The Changes tab: staged and unstaged files with their counts; the
+        open file is highlighted; untracked files are U and files in conflict C, without counts, the latter in a list of
+        their own until marked resolved. A merge, a rebase or the like that stopped midway shows over the lists, with
+        Abort. Hovering a file (or a list's label) shows + to stage it (or all), − to unstage, ↶ to discard its changes
+        after a question. The header's toggle groups the files under their directories; a list of over 500 gets a
+        filter. The commit box at the bottom commits what's staged, or everything when nothing is (Ctrl+Enter too), its
+        message kept until then; its ▾ amends the last commit, and a line says why Commit is disabled. A failed
+        operation keeps the message and shows git's error over the box until the next one or an edit. Push, beside
+        Commit, counts the commits to push (↑); it's Pull while the remote has some the branch lacks (↓), and Publish on
+        a branch with no upstream. Its ▾ holds Force push, which asks first, then runs{" "}
+        <code>git push --force-with-lease</code>. Stashes list under the changes, each its message and age: one opens to
+        its files, each with a ± for its diff; hovering shows apply, pop and drop (drop asks); each finds the stash's
+        index by its hash first. "Stash…" on Changes' label asks for a message and whether untracked files go too. Arrow
+        keys move in the lists and open or close a row. Outside a repository it offers <code>git init</code> (after a
+        Yes / No question); a status git can't read shows its error in place of the lists. The header's icon opens git
+        outputs.
       </p>
       <div class="side-by-side">
         <div class="layer" style={{ width: "456px", height: "420px", background: "var(--bg-panel)" }}>

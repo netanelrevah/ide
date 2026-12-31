@@ -1,5 +1,5 @@
 /* The Context drawer's Git section: files in conflict, staged and unstaged, the open one highlighted, each with hover
-   buttons that move it to the other list or discard its changes; the header's toggle shows them as a folder tree, where
+   buttons that show its diff, move it to the other list or discard its changes; the header's toggle shows them as a folder tree, where
    a folder's button moves all of it. Stashes and the commit box are under them. A string status is git's error, but
    outside a repository it offers `git init` instead. */
 import type { ComponentChildren } from "preact";
@@ -9,7 +9,7 @@ import type { Diff } from "../editor/diff-view";
 import type { Change, Stash, Status } from "../git/git";
 import { call_git_abort, call_git_add, call_git_reset, type GitOperation } from "../ipc/git";
 import type { Call } from "../ipc/runner";
-import { ChangeList } from "./change-list";
+import { ChangeList, DiffButton } from "./change-list";
 import { CommitBox } from "./commit-box";
 import { DirectoryToggle, moveInRows } from "./section";
 import { askStash, StashRow } from "./stashes";
@@ -50,7 +50,7 @@ type GitProps = {
   onCollapsed?: (collapsed: string[]) => void;
   actions?: ComponentChildren;
   picker?: ComponentChildren;
-  /** Compared with another point than the last commit: its files, in place of the lists and the commit box. */
+  /** Compared with another point than the last commit: the files committed since it, under the lists. */
   compared?: ComponentChildren;
 };
 
@@ -130,10 +130,14 @@ export function Git({
     }
   };
   const tree = { byDirectory, collapsed, onCollapsed };
+  const showDiff = (change: Change) => onDiff({ cwd, base: null, head: null, change });
+  // A deleted file has only its diff to open.
+  const openChange = (change: Change) => (change.status === "D" ? showDiff(change) : onOpen(change.path));
   const renderList = (label: keyof typeof staging, changes: Change[]) => {
     const { label: move, sign, call } = staging[label];
-    // A path ending with / is a repository inside this one: its own history would go too.
-    const discardable = (change?: Change) => label === "Changes" && !!change && !change.path.endsWith("/");
+    // A path ending with / is a repository inside this one: no diff, and discarding it would take its own history too.
+    const isRepository = (change: Change) => change.path.endsWith("/");
+    const discardable = (change: Change) => label === "Changes" && !isRepository(change);
     return (
       <>
         <div class="git-list-header">
@@ -158,9 +162,10 @@ export function Git({
           name={label}
           changes={changes}
           open={open}
-          onOpen={(change) => onOpen(change.path)}
+          onOpen={openChange}
           listActions={(change) => [
-            { label: "Open", action: () => onOpen(change.path) },
+            { label: "Open", action: () => openChange(change) },
+            !isRepository(change) && { label: "Show the diff", action: () => showDiff(change) },
             { label: move, action: () => run(call(change.path)) },
             discardable(change) && {
               label: change.status === "U" ? "Delete…" : "Discard changes…",
@@ -171,6 +176,7 @@ export function Git({
           listFolderActions={(path) => [{ label: `${move} all in it`, action: () => run(call(path)) }]}
           renderButtons={(path, change) => (
             <>
+              {change && !isRepository(change) && <DiffButton path={path} onDiff={() => showDiff(change)} />}
               {change && discardable(change) && (
                 <button
                   class="stage"
@@ -223,12 +229,12 @@ export function Git({
         </div>
       )}
       {typeof status === "object" && picker}
-      {compared}
-      <div class="section-body" hidden={!!compared}>
+      <div class="section-body">
         {typeof status === "string" && <StatusError error={status} onInit={onInit} />}
         {typeof status === "object" && (
           <>
             {renderChanges(status)}
+            {compared}
             {stashes.length > 0 && <div class="git-list-header">Stashes · {stashes.length}</div>}
             {stashes.map((stash) => (
               <StashRow
@@ -244,7 +250,7 @@ export function Git({
           </>
         )}
       </div>
-      {typeof status === "object" && !compared && (
+      {typeof status === "object" && (
         <CommitBox
           cwd={cwd}
           status={status}

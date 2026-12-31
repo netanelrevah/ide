@@ -2,10 +2,8 @@
 // cursor and the updater, none of which a browser tab has. And the Tauri invoke handler they all dispatch through.
 use crate::{dialog, updater};
 use ide_core::app::App;
-use ide_core::ipc::{Caller, Commands, Reply};
+use ide_core::ipc::{Caller, Commands, Reply, command};
 use ide_core::update_lane::Lane;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
 use std::convert::Infallible;
 use std::error::Error;
 use std::sync::{Arc, OnceLock};
@@ -23,15 +21,9 @@ fn window_of(caller: &Caller) -> Option<WebviewWindow> {
     handle().get_webview_window(&caller.label)
 }
 
-pub fn add(commands: Commands) -> Commands {
-    commands
-        .add_async("pick_project", pick_project)
-        .add_async("pick_file", pick_file)
-        .add("project_window_at_cursor", project_window_at_cursor)
-        .add("pending_update", pending_update)
-        .add_async("install_update", install_update)
-        .add_async("check_for_updates", check_for_updates)
-        .add_async("set_update_lane", set_update_lane)
+/// Core's, and the ones here.
+pub fn commands() -> Commands {
+    ide_core::ipc::commands().collect(env!("CARGO_PKG_NAME"))
 }
 
 /// Answers a window's `invoke` when its command is here, else hands it back to Tauri's plugins.
@@ -62,7 +54,8 @@ pub fn dispatch(commands: &Commands, invoke: Invoke) -> Option<Invoke> {
 /// Native folder picker, parented to the calling window; a project window gets the project as a new tab.
 /// Cancel is not an error.
 // Async: creating a window from a sync command deadlocks on Windows.
-async fn pick_project(caller: Caller, _: IgnoredAny) -> Result<(), Box<dyn Error + Send + Sync>> {
+#[command]
+async fn pick_project(caller: Caller) -> Result<(), Box<dyn Error + Send + Sync>> {
     let Some(window) = window_of(&caller) else {
         return Ok(());
     };
@@ -72,13 +65,9 @@ async fn pick_project(caller: Caller, _: IgnoredAny) -> Result<(), Box<dyn Error
     }
 }
 
-#[derive(Deserialize)]
-struct Root {
-    root: String,
-}
-
 /// Native file picker starting in the project, parented to its window. Cancel gives `None`.
-async fn pick_file(caller: Caller, Root { root }: Root) -> Result<Option<String>, Infallible> {
+#[command]
+async fn pick_file(caller: Caller, #[project] root: String) -> Result<Option<String>, Infallible> {
     let Some(window) = window_of(&caller) else {
         return Ok(None);
     };
@@ -87,8 +76,9 @@ async fn pick_file(caller: Caller, Root { root }: Root) -> Result<Option<String>
 }
 
 /// The project window on top under the cursor, where a dragged tab drops; None over anything else.
+#[command]
 #[cfg_attr(not(windows), allow(unused_variables))]
-fn project_window_at_cursor(caller: Caller, _: IgnoredAny) -> tauri::Result<Option<String>> {
+fn project_window_at_cursor(caller: Caller) -> tauri::Result<Option<String>> {
     #[cfg(not(windows))]
     return Ok(None);
     #[cfg(windows)]
@@ -120,18 +110,21 @@ fn project_window_at_cursor(caller: Caller, _: IgnoredAny) -> tauri::Result<Opti
 }
 
 /// The downloaded update's version, waiting for the restart; None: up to date, or not downloaded yet.
-fn pending_update(_: Caller, _: IgnoredAny) -> Result<Option<String>, Infallible> {
+#[command]
+fn pending_update() -> Result<Option<String>, Infallible> {
     Ok(handle().state::<updater::PendingUpdate>().version())
 }
 
 /// Installs the downloaded update and starts the IDE again with the same windows.
-async fn install_update(_: Caller, _: IgnoredAny) -> Result<(), Box<dyn Error>> {
+#[command]
+async fn install_update() -> Result<(), Box<dyn Error>> {
     updater::install(handle()).await
 }
 
 /// Checks now, as the 6-hourly check does: the downloaded update's version, None when up to date. A dev build isn't
 /// the installed IDE, which its update would replace.
-async fn check_for_updates(_: Caller, _: IgnoredAny) -> Result<Option<String>, String> {
+#[command]
+async fn check_for_updates() -> Result<Option<String>, String> {
     if cfg!(debug_assertions) {
         return Err("A dev build doesn't update".into());
     }
@@ -139,15 +132,52 @@ async fn check_for_updates(_: Caller, _: IgnoredAny) -> Result<Option<String>, S
     Ok(handle().state::<updater::PendingUpdate>().version())
 }
 
-#[derive(Deserialize)]
-struct LaneArguments {
-    lane: Lane,
-}
-
 /// Drops the other lane's downloaded update, then checks the new lane.
-async fn set_update_lane(caller: Caller, LaneArguments { lane }: LaneArguments) -> tauri::Result<()> {
+#[command]
+async fn set_update_lane(caller: Caller, lane: Lane) -> tauri::Result<()> {
     lane.save(&caller.app.data_folder)?;
     updater::set_pending(handle(), None)?;
     updater::check(handle()).await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names in `src/ipc/*.ts`: each `invoke("name"` and `call("name"`.
+    fn read_names_the_page_calls() -> Vec<String> {
+        let mut names = Vec::new();
+        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../src/ipc")).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            let parts: Vec<&str> = text.split('"').collect();
+            for pair in parts.windows(2) {
+                let calls = pair[0].trim_end().strip_suffix('(').is_some_and(|before| {
+                    ["invoke", "call"].iter().any(|function| {
+                        before
+                            .rfind(function)
+                            .is_some_and(|start| !before[start..].contains('('))
+                    })
+                });
+                if calls {
+                    names.push(pair[1].to_owned());
+                }
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn has_every_command_the_page_calls() {
+        let commands = commands();
+        let names = read_names_the_page_calls();
+        assert!(names.len() > 100, "{names:?}");
+        let missing: Vec<_> = names.iter().filter(|name| !commands.contains(name)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn a_browser_tab_has_no_command_of_the_desktop_apps() {
+        assert!(!ide_core::ipc::commands().contains("pick_file"));
+    }
 }

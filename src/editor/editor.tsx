@@ -13,7 +13,7 @@ import {
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { LSPPlugin } from "@codemirror/lsp-client";
-import { Chunk, getOriginalDoc, unifiedMergeView, updateOriginalDoc } from "@codemirror/merge";
+import { Chunk, getChunks, getOriginalDoc, unifiedMergeView, updateOriginalDoc } from "@codemirror/merge";
 import {
   ChangeSet,
   Compartment,
@@ -55,6 +55,7 @@ import {
   call_git_diff_head,
   call_git_ls_files,
   call_git_show_base,
+  call_git_show_commit,
   call_git_show_head,
 } from "../ipc/git";
 import { onFileChanged, onGitChanged } from "../ipc/watcher";
@@ -249,6 +250,8 @@ export const highlightLines = (
    bar then. Null for a file git doesn't track (until git says it does): it has no diff, so no bars, edits neither.
    Local: uncommitted (worktree against HEAD), edits included; branch: the branch's commits (HEAD against its base). */
 type ChangeKind = "local" | "branch";
+/* What the open diff is against: a change kind's revision, or a commit. */
+type DiffedRevision = ChangeKind | { commit: string };
 const changeBarMarker = (kind: ChangeKind) =>
   new (class extends GutterMarker {
     override elementClass = `cm-changed cm-changed-${kind}`;
@@ -775,6 +778,8 @@ type EditorProps = {
   /** `expected`: the text the file should still hold, null to save over whatever it holds. */
   onSave?: (text: string, expected: string | null) => Promise<void>;
   goTo?: { line: number; column: number };
+  /** `base`: a commit's hash, null for the last commit. */
+  diffAgainst?: { base: string | null };
   onCaret?: (caret: Caret) => void;
   onEdit?: (path: string, update: ViewUpdate) => void;
   onGone?: () => void;
@@ -805,7 +810,8 @@ const changedSpan = (now: Text, next: Text) => {
    change made on disk since (see `save`). The file's line ending is kept on save. The language comes from the file name
    (@codemirror/language-data), loaded lazily: plain text until it arrives. Each file's caret and scroll are kept in
    localStorage, so it opens where it was left, even after it closed. The caret goes to `onCaret` when the editor opens
-   and on each move; `goTo` (a new object each time) moves it there, centred, instead of where the file was left. */
+   and on each move; `goTo` (a new object each time) moves it there, centred, instead of where the file was left.
+   `diffAgainst` (a new object each time) shows the unified diff at its first change; taken away, the diff closes. */
 export function Editor({
   cwd,
   doc,
@@ -814,6 +820,7 @@ export function Editor({
   minimap = false,
   onSave,
   goTo,
+  diffAgainst,
   onCaret,
   onEdit,
   onGone,
@@ -823,6 +830,7 @@ export function Editor({
 }: EditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(undefined);
+  const changeDiff = useRef<(against: EditorProps["diffAgainst"]) => void>(undefined);
   // The `goTo` the editor opened at, which the `goTo` effect needn't move to again.
   const openedAt = useRef(goTo);
   // Before paint, so a new file shows in place of the old one with no empty frame between.
@@ -902,37 +910,61 @@ export function Editor({
     let diffShown = false;
     // Counts the diff's openings and closings and git's questions about it: an answer to an earlier one is dropped.
     let originalAsked = 0;
-    let shownKind: ChangeKind = "local";
+    let shownRevision: DiffedRevision = "local";
     const hideDiff = () => {
-      diffShown = false;
       originalAsked++;
+      if (!diffShown) {
+        return false;
+      }
+      diffShown = false;
       view.dispatch({ effects: diff.reconfigure([]) });
+      return true;
     };
-    const readOriginal = (kind: ChangeKind) => {
-      const show = kind === "branch" ? call_git_show_base : call_git_show_head;
-      return git(cwd, show(path.slice(cwd.length + 1).replaceAll("\\", "/"))).then((lines) => {
+    const relative = path.slice(cwd.length + 1).replaceAll("\\", "/");
+    const showRevision = (revision: DiffedRevision) => {
+      if (typeof revision === "object") {
+        return call_git_show_commit(revision.commit, relative);
+      }
+      return revision === "branch" ? call_git_show_base(relative) : call_git_show_head(relative);
+    };
+    const readOriginal = (revision: DiffedRevision) =>
+      git(cwd, showRevision(revision)).then((lines) => {
         const original = view.state.doc.line(view.state.doc.lines).length ? lines : [...lines, ""];
         return Text.of(original.length ? original : [""]);
       });
+    const readOriginalOrEmpty = (revision: DiffedRevision) => readOriginal(revision).catch(() => Text.empty);
+    const showDiff = async (revision: DiffedRevision) => {
+      hideDiff();
+      const asked = originalAsked;
+      const text = await readOriginalOrEmpty(revision);
+      if (destroyed || original || asked !== originalAsked) {
+        return false;
+      }
+      diffShown = true;
+      shownRevision = revision;
+      view.dispatch({
+        effects: diff.reconfigure(
+          unifiedMergeView({ original: text, gutter: false, mergeControls: false, allowInlineDiffs: true }),
+        ),
+      });
+      return true;
     };
-    const readOriginalOrEmpty = (kind: ChangeKind) => readOriginal(kind).catch(() => Text.empty);
-    const toggleDiff = (kind: ChangeKind): void => {
-      if (diffShown) {
+    const toggleDiff = (kind: ChangeKind) => hideDiff() || showDiff(kind);
+    changeDiff.current = async (against) => {
+      closeOriginal();
+      if (!against) {
         hideDiff();
         return;
       }
-      readOriginalOrEmpty(kind).then((text) => {
-        if (destroyed || original) {
-          return;
+      if (await showDiff(against.base ? { commit: against.base } : "local")) {
+        const first = getChunks(view.state)?.chunks[0];
+        if (first) {
+          // Lines deleted at the end of the file start past it.
+          const start = Math.min(first.fromB, view.state.doc.length);
+          view.dispatch({ effects: EditorView.scrollIntoView(start, { y: "center" }) });
         }
-        diffShown = true;
-        shownKind = kind;
-        view.dispatch({
-          effects: diff.reconfigure(
-            unifiedMergeView({ original: text, gutter: false, mergeControls: false, allowInlineDiffs: true }),
-          ),
-        });
-      });
+        view.focus();
+      }
     };
     // The open diff, the original card or unified, takes the revision's text as git has it now; git failing leaves it.
     const refreshOriginal = () => {
@@ -940,7 +972,7 @@ export function Editor({
         return;
       }
       const asked = ++originalAsked;
-      readOriginal(shownKind).then(
+      readOriginal(view.state.field(comparison)?.kind ?? shownRevision).then(
         (next) => {
           if (destroyed || asked !== originalAsked) {
             return;
@@ -955,7 +987,7 @@ export function Editor({
             return;
           }
           original.view.dispatch({ changes });
-          view.dispatch({ effects: compareWith.of({ original: next, kind: shownKind }) });
+          view.dispatch({ effects: compareWith.of({ original: next, kind: view.state.field(comparison)!.kind }) });
         },
         () => {},
       );
@@ -1089,10 +1121,7 @@ export function Editor({
         if (destroyed || original || !originalHasRoom()) {
           return;
         }
-        if (diffShown) {
-          hideDiff();
-        }
-        shownKind = kind;
+        hideDiff();
         const marks = new Compartment();
         original = {
           marks,
@@ -1147,7 +1176,7 @@ export function Editor({
         diff.of([]),
         comparison,
         saveKeys,
-        keymap.of([{ key: "Escape", run: closeOriginal }]),
+        keymap.of([{ key: "Escape", run: () => closeOriginal() || hideDiff() }]),
         lineNumbers({
           domEventHandlers: {
             // The second press opens the original: the first press's unified diff moves the lines under the pointer,
@@ -1231,7 +1260,6 @@ export function Editor({
     const saveEditor = () => void save(view);
     editorSavers.add(saveEditor);
     showChangeBars();
-    const relative = path.slice(cwd.length + 1).replaceAll("\\", "/");
     const stops = [
       onGitChanged(cwd, () => {
         showChangeBars();
@@ -1273,6 +1301,7 @@ export function Editor({
     view.dispatch({ selection: { anchor: offset }, effects: EditorView.scrollIntoView(offset, { y: "center" }) });
     view.focus();
   }, [goTo]);
+  useEffect(() => changeDiff.current?.(diffAgainst), [diffAgainst]);
   return <div class="editor" ref={host} />;
 }
 

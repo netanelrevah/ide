@@ -1746,12 +1746,13 @@ test("every checkout's shells show under it at once, any one a click away; a wor
   await expect(shellsOf("feature").getByRole("tab")).toHaveCount(2);
 });
 
-test("stashes under the changes: apply / drop (asked) run on the hash's index in a fresh list; one opens to its files, untracked too, and a file to its diff; Stash takes a message and untracked", async ({
+test("stashes under the changes: apply / drop (asked) run on the hash's index in a fresh list; one opens to its files, untracked too, a file in the editor and its ± its diff; Stash takes a message and untracked", async ({
   page,
 }) => {
   const [parent, untracked] = ["c".repeat(40), "d".repeat(40)];
   await launch(page, {
     projects: [alpha],
+    files: { [`${alpha}/login.ts`]: "on the disk\n" },
     stdout: {
       [status]: ["## main", " M src/main.ts", "?? notes.txt"],
       call_git_stash_list: ["a1\t2 hours ago\tOn main: newer", "b2\t3 days ago\tOn main: older"],
@@ -1779,6 +1780,8 @@ test("stashes under the changes: apply / drop (asked) run on the hash's index in
   await older.locator(".row-name").click();
   await expect(page.locator(".row-files .section-row")).toContainText(["login.ts", "draft.ts"]);
   await page.locator(".row-files .section-row", { hasText: "login.ts" }).click();
+  await expect(page.locator(".editing .cm-content")).toHaveText("on the disk");
+  await page.getByRole("button", { name: "Show the diff of login.ts" }).click();
   await expect(page.getByRole("region", { name: "Diff" })).toContainText("stashed");
   await page.getByRole("button", { name: "Stash…", exact: true }).click();
   await question.getByRole("checkbox").check();
@@ -1870,17 +1873,67 @@ test("branches: the filter searches the remote ones too; New asks again with git
 const base = "a".repeat(40);
 const head = "b".repeat(40);
 
-test("Compare with a branch lists every file since it, untracked too, in place of the commit box; a file opens its diff", async ({
+test("a changed file opens in the editor, its ± shows its diff there until Esc or a click on the file; a deleted one opens its diff over the editor; the pane's text isn't selectable", async ({
+  page,
+}) => {
+  const lines = Array.from({ length: 200 }, (_, index) => `line ${index}`);
+  await launch(page, {
+    projects: [alpha],
+    files: { [`${alpha}/src/main.ts`]: `${[...lines, "now"].join("\n")}\n` },
+    stdout: {
+      [status]: ["## main", " M src/main.ts", " D gone.ts"],
+      call_git_diff_numstat: ["1\t1\tsrc/main.ts", "0\t1\tgone.ts"],
+      "call_git_show_head src/main.ts": [...lines, "before"],
+      "call_git_show_head gone.ts": ["the last text"],
+    },
+  });
+  const row = page.locator(".section-row", { hasText: "main.ts" });
+  const covering = page.getByRole("region", { name: "Diff" });
+  const deleted = page.locator(".editing .cm-deletedChunk");
+  const showDiff = page.getByRole("button", { name: "Show the diff of src/main.ts" });
+  await expect(page.locator(".context-section").first()).toHaveCSS("user-select", "none");
+  await row.click();
+  await expect(page.locator(".editing .cm-content")).toContainText("line 1");
+  await expect(row).toHaveAttribute("aria-current", "true");
+  await expect(deleted).toHaveCount(0);
+
+  await showDiff.click();
+  await expect(deleted).toContainText("before");
+  await expect(deleted).toBeInViewport();
+  await expect(covering).toHaveCount(0);
+  await expect(page.locator(".editing .cm-content")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(deleted).toHaveCount(0);
+  await showDiff.click();
+  await expect(deleted).toContainText("before");
+  await row.click();
+  await expect(deleted).toHaveCount(0);
+
+  await page.locator(".section-row", { hasText: "gone.ts" }).click();
+  await expect(covering).toContainText("the last text");
+  await expect(covering).toContainText("HEAD → now");
+  // Esc closes it, so do the keys going to what's under it.
+  await expect(covering.locator(".cm-content")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(covering).toHaveCount(0);
+  await page.getByRole("button", { name: "Show the diff of gone.ts" }).click();
+  await expect(covering.locator(".cm-content")).toBeFocused();
+  await searchBar(page).focus();
+  await expect(covering).toHaveCount(0);
+});
+
+test("Compare with a branch adds the files committed since it under the staged and unstaged ones; ± diffs one from there in the editor, also in place of its uncommitted diff", async ({
   page,
 }) => {
   await launch(page, {
     projects: [alpha],
     files: { [`${alpha}/src/main.ts`]: "one\nnow\n" },
     stdout: {
-      [status]: ["## fix", "?? new.ts"],
+      [status]: ["## fix", " M src/main.ts", "?? new.ts"],
       "call_git_compare_base develop": [base],
       [`call_git_compare ${base}`]: [":100644 100644 1a2b3c4 0000000 M\tsrc/main.ts", "1\t1\tsrc/main.ts"],
       [`call_git_show_commit ${base} src/main.ts`]: ["one", "before"],
+      "call_git_show_head src/main.ts": ["one", "committed"],
     },
   });
   await page.getByRole("button", { name: "Last commit ▾" }).click();
@@ -1888,22 +1941,46 @@ test("Compare with a branch lists every file since it, untracked too, in place o
   await page.getByRole("dialog").getByRole("combobox", { name: "Branch" }).fill("develop");
   await page.getByRole("dialog").getByRole("button", { name: "Yes" }).click();
   await expect(page.getByRole("button", { name: "develop ▾" })).toBeVisible();
-  await expect(page.getByText("Changed files · 2")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Commit message" })).toHaveCount(0);
-  await page.locator(".section-row", { hasText: "main.ts" }).click();
-  const diff = page.locator(".editing").getByRole("region", { name: "Diff" });
-  await expect(diff.locator(".cm-deletedChunk")).toContainText("before");
-  await expect(diff.locator(".cm-changedLine")).toContainText("now");
-  await expect(diff).toContainText("aaaaaaa → now");
-  // Esc closes it, so do the keys going to what's under it.
-  await expect(diff.locator(".cm-content")).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(diff).toHaveCount(0);
-  await page.locator(".section-row", { hasText: "main.ts" }).click();
-  await expect(diff.locator(".cm-content")).toBeFocused();
-  await searchBar(page).focus();
-  await expect(diff).toHaveCount(0);
+  await expect(page.locator(".git-list-header")).toContainText(["Staged · 0", "Changes · 2", "Committed · 1"]);
+  await expect(page.getByRole("textbox", { name: "Commit message" })).toBeVisible();
+  const rows = page.locator(".git-row", { hasText: "main.ts" });
+  const deleted = page.locator(".editing .cm-deletedChunk");
+  await rows.nth(0).hover();
+  await rows.nth(0).getByRole("button", { name: "Show the diff" }).click();
+  await expect(deleted).toContainText("committed");
+  await rows.nth(1).hover();
+  await rows.nth(1).getByRole("button", { name: "Show the diff" }).click();
+  await expect(deleted).toContainText("before");
+  await expect(deleted).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Diff" })).toHaveCount(0);
 });
+
+for (const { why, stdout, stderr } of [
+  { why: "there's no pull request", stdout: {}, stderr: { call_gh_pull_request_base: ["no pull requests found"] } },
+  {
+    why: "its base isn't fetched",
+    stdout: { call_gh_pull_request_base: ["develop"] },
+    stderr: { "call_git_compare_base origin/develop": ["fatal: Not a valid object name origin/develop"] },
+  },
+]) {
+  test(`Compare with the pull request's base falls back to the branch's start when ${why}`, async ({ page }) => {
+    await launch(page, {
+      projects: [alpha],
+      stdout: {
+        [status]: ["## fix"],
+        call_git_compare_base: [base],
+        [`call_git_compare ${base}`]: [":000000 100644 0000000 1a2b3c4 A\tlogin.ts", "1\t0\tlogin.ts"],
+        ...stdout,
+      },
+      stderr,
+    });
+    await page.getByRole("button", { name: "Last commit ▾" }).click();
+    await page.getByRole("menuitem", { name: "Pull request base" }).click();
+    await expect(page.locator(".git-list-header")).toContainText(["Committed · 1 (no pull request base: since the"]);
+    await expect(page.locator(".section-row", { hasText: "login.ts" })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+}
 
 test("pull requests: a group is asked for once opened, all by the filter; one lists its files without a checkout; Check out asks, then runs gh; the branch without one offers to create it", async ({
   page,

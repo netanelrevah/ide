@@ -9,9 +9,9 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 ### Bridge
 
 - Rust commands live only in `core/src/ipc/<module>.rs` (a desktop-only one in `desktop/src/commands.rs`), thin wrappers over the module's logic: a plain
-  `fn(Caller, Arguments)` (`Arguments` one serde struct, camelCase as the page sends it; `IgnoredAny` for none), its
-  states from `caller.app.state()`. The module's `add` registers each in `ipc::commands::Commands` by name: `add`
-  (spawned), `add_async`, or `add_inline` for one whose order matters (a terminal's keystrokes).
+  function, `async` or not, with `#[command]` (`macros/`), which registers it by its name. The page sends its parameters
+  (camelCase there), all but `caller: Caller`, whose `caller.app` holds the states; it returns a `Result`.
+  `#[command(inline)]` is for one whose order matters (a terminal's keystrokes).
 - A command never assumes a native window: `ide server run` serves the same `Commands` to browser tabs over a socket
   (`webapp_server.rs`), each tab a label as a window is. A channel argument is `ipc::ChannelId` and becomes a channel
   through `caller.channel(id)`; closing anything per window goes in `forget_window`, which both call. Rust's events go
@@ -23,10 +23,14 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 - They're called only through typed wrappers in `src/ipc/<module>.ts` (the only `invoke` callers). Command names are
   snake_case and identical on both sides, wrappers included.
 - Grant webview permissions in `desktop/capabilities/`: least privilege, only what a feature needs.
-- A command that takes a project (`root`, `cwd`) checks it against the calling window's projects first
-  (`Caller::check_project`): the webview names it, Rust decides.
+- A command that takes a project marks the parameter `#[project]`, checked against the calling window's projects before
+  the function runs: the webview names it, Rust decides. One named `cwd`, `root` or `project` doesn't compile unmarked;
+  `#[project(unchecked)]` is for a command that takes any project, its doc saying why.
+- A value git or a program could misread is a type that checks it as it's parsed (`git::CommitHash`, `ipc::ChannelId`),
+  not a check in each command. A command returns its error as it is, with what it was about when the error doesn't say.
 - No command runs an argv from the webview: a program runs only through its own `call_<tool>` command
-  (`ipc/runner.rs` `Run::start`), whose pipeline Rust builds; the webview sends values only.
+  (`ipc/runner.rs` `Run::start`), whose pipeline Rust builds; the webview sends values only. `#[call]` makes one of a
+  function that returns the pipeline; its parameter `cwd: &str`, if any, is the project's folder, checked.
 
 ### TypeScript (Biome)
 
@@ -44,8 +48,9 @@ Read [CODE_STYLE.ts.md](CODE_STYLE.ts.md), [CODE_STYLE.css.md](CODE_STYLE.css.md
 ### Rust (rustfmt)
 
 - Formatting is rustfmt's (`rustfmt.toml`, 120 columns): run `cargo fmt --all`.
-- Three crates in one workspace. Only `ide-desktop` may depend on Tauri (or GTK, WebKit): `ide-core` and `ide-cli` run
-  where no desktop does, and CI fails if `cargo tree --package ide-cli` shows any of them.
+- Three crates in one workspace, and `ide-macros` with the commands' attributes. Only `ide-desktop` may depend on Tauri
+  (or GTK, WebKit): `ide-core` and `ide-cli` run where no desktop does, and CI fails if `cargo tree --package ide-cli`
+  shows any of them.
 
 ### CSS
 
@@ -80,8 +85,10 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       language-server-settings.tsx: its per-project language servers (on / off, command, environment, JSON)
   window/             Project window: topbar.tsx (project tabs, "+", own buttons, drag strip), project.css (layout, panes)
   context/            Context's sidebar tabs (context.tsx): git-section.tsx (its commit-box.tsx and stashes.tsx),
-                      compared-files.tsx ("Compare with"), branches-section.tsx, pull-requests-section.tsx (through `gh`), change-list.tsx (files that open
-                      their diff, editor/diff-view.tsx) and section.tsx (the rows it shares with the search tree); watches its project (ipc/watcher.ts);
+                      compared-files.tsx ("Compare with"), branches-section.tsx, pull-requests-section.tsx (through `gh`),
+                      change-list.tsx (files, and ± for their diff: in the editor, or editor/diff-view.tsx when its file
+                      isn't the new side) and section.tsx (the rows it shares with the search tree); watches its project
+                      (ipc/watcher.ts);
                       caret-history.tsx (the held-Alt box)
   editor/             Editing pane (editing-pane.tsx): the editor (editor.tsx: CodeMirror 6, 120 columns, save,
                       highlighting, git change bars and diff against the branch's base, search match marks) and its status line
@@ -115,7 +122,7 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       file's), not out of the searches; new file, show the open file, collapse all. The query field keeps
                       the focus, so whatever the mouse does in the tree needs a key or a row menu item (tree-menu.tsx)
 tests/ui/             Playwright UI tests; mock-tauri.ts answers `invoke` in the page
-Cargo.toml            The workspace: core, cli, desktop; Cargo.lock, deny.toml, rustfmt.toml beside it
+Cargo.toml            The workspace: core, cli, desktop, macros; Cargo.lock, deny.toml, rustfmt.toml beside it
 core/                 ide-core: the IDE's Rust without Tauri (a library); build.rs embeds dist/ for the webapp server
   src/app.rs          App: the states every command reads, over `Pages` (native windows or browser tabs)
   src/cli.rs          The `ide` command tree (clap): `desktop`, `server`, `self`, `config`, `ide <path>`
@@ -127,7 +134,7 @@ core/                 ide-core: the IDE's Rust without Tauri (a library); build.
   src/linux_update.rs  Its install on Linux: the lane's tarball, verified as the updater does, swapped in
   src/windows.rs      Which projects each window shows, recent projects, `open` (`ide <path>`)
   src/webapp_server.rs  `ide server run`: the page and `Commands` over a socket to browser tabs
-  src/ipc/            Webview commands, one file per module; mod.rs registers them in `Commands`
+  src/ipc/            Webview commands, one file per module; commands.rs: `Commands`, the registry they're collected in
   shell-integration/  Loaded into each shell: OSC 133 prompt marks, OSC 7 folder
   src/runner.rs       One-shot runs (git, tasks): pipelines, output lines over pipes; a fresh environment per run
                       (the registry's over the IDE's, as new terminals get), so installs show without a restart
@@ -157,6 +164,7 @@ core/                 ide-core: the IDE's Rust without Tauri (a library); build.
   src/project.rs      Project detection: the kind (Tauri app, Rust crate, Go service or workspace, Python CLI) from the manifests
 cli/                  ide-cli: the `ide` command without Tauri: a terminal's (it starts the desktop app beside it), and all
                       a machine with no desktop needs (`ide server run`)
+macros/               ide-macros: `#[command]` and `#[call]`, which make a function a webview command
 desktop/              ide-desktop: the Tauri app on ide-core (bundled as `ide`, `mainBinaryName`)
   src/main.rs         Runs cli.rs's command; `desktop` launches application.rs
   src/application.rs  The Tauri app: tray, MCP server, single instance, updater, window events

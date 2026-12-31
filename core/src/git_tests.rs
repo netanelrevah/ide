@@ -6,6 +6,10 @@ fn arguments(pipeline: Vec<Vec<String>>) -> Vec<String> {
     argv[4..].to_vec()
 }
 
+fn parse_hash(printed: &str) -> CommitHash {
+    printed.trim_end().to_owned().try_into().unwrap()
+}
+
 /// The temp folder as git writes it: long (a runner's can be 8.3-short, `RUNNER~1`), links resolved, no `\\?\`.
 fn create_test_root(name: &str) -> std::path::PathBuf {
     let temp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
@@ -56,7 +60,7 @@ fn a_worktree_is_added_in_a_new_folder_and_removed_refused_with_changes_unless_f
     let head = repository.read_output(&["rev-parse", "HEAD"]).unwrap();
     assert!(run(build_worktree_add_detached_pipeline(
         &checkout_path,
-        head.trim_end()
+        &parse_hash(&head)
     )));
     assert!(run(build_worktree_remove_pipeline(&checkout_path, false)));
 }
@@ -320,7 +324,7 @@ fn a_stashs_parents_are_its_commit_its_index_and_its_untracked_files() {
     std::fs::write(root.join("new.txt"), "new\n").unwrap();
     run(&["stash", "push", "--include-untracked"]).unwrap();
     let stash = run(&["rev-parse", "stash@{0}"]).unwrap();
-    let pipeline = build_parents_pipeline(check_hash(stash.trim_end()).unwrap());
+    let pipeline = build_parents_pipeline(&parse_hash(&stash));
     let parents = Repository::new(root).read_output(&pipeline[0][1..]).unwrap();
     let parents: Vec<&str> = parents.lines().collect();
     assert_eq!(parents.len(), 3);
@@ -348,18 +352,11 @@ fn a_comparison_starts_where_the_branch_left_the_other_and_lists_each_file_with_
     assert!(repository.read_compare_base(Some("--all"), "HEAD").is_err());
     let read = |pipeline: Vec<Vec<String>>| repository.read_output(&pipeline[0][1..]).unwrap();
     assert_eq!(read(build_hash_pipeline(&left)).trim_end(), left);
-    let head = run(&["rev-parse", "HEAD"]).unwrap();
-    let committed = read(build_compare_pipeline(&left, Some(head.trim_end())));
+    // first.txt's edit isn't committed.
+    let committed = read(build_compare_pipeline(&parse_hash(&left), "HEAD"));
     assert!(committed.ends_with(" A\tnew.txt\n2\t0\tnew.txt\n"), "{committed}");
-    let output = read(build_compare_pipeline(&left, None));
-    let lines: Vec<&str> = output.lines().collect();
-    assert!(
-        lines[0].ends_with(" M\tfirst.txt") && lines[1].ends_with(" A\tnew.txt"),
-        "{output}"
-    );
-    assert_eq!(lines[2..], ["1\t1\tfirst.txt", "2\t0\tnew.txt"]);
-    assert_eq!(check_hash(&left), Ok(left.as_str()));
-    assert!(check_hash("--output=evil").is_err());
+    assert!(!committed.contains("first.txt"), "{committed}");
+    assert!(CommitHash::try_from("--output=evil".to_owned()).is_err());
 }
 
 #[test]

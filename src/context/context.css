@@ -58,6 +58,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  user-select: none;
 
   & + .context-section {
     border-top: 1px solid var(--border-strong);
@@ -236,7 +237,7 @@
     visibility: hidden;
   }
   /* A stash's three are wider than its age. */
-  &:is(:hover, :focus-within, .selected):has(.row-actions > :nth-child(3)) > .section-row {
+  &:is(:hover, :focus-within, .selected):has(.row-actions > .worded:nth-child(3)) > .section-row {
     padding-inline-end: 144px;
 
     & .row-meta {
@@ -276,13 +277,6 @@
   padding: 6px 12px 2px 14px;
   font-size: 11px;
   color: var(--text-muted);
-
-  &.comparing {
-    flex-wrap: wrap;
-    padding-block: 6px;
-    background: var(--bg-selected);
-    color: var(--text-strong);
-  }
 }
 .git-operation {
   flex: none;
@@ -356,6 +350,7 @@
   color: var(--problem-text);
   font-size: 12px;
   white-space: pre-wrap;
+  user-select: text;
 }
 .commit-box {
   display: flex;
