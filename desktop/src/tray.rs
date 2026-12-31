@@ -521,7 +521,7 @@ fn stay_on_page(app: &AppHandle) -> impl Fn(&tauri::Url) -> bool + Send + 'stati
             None => url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"),
         };
         if !own {
-            let _ = open_url(url.as_str());
+            let _ = open_url(url.to_string());
         }
         own
     }
@@ -537,7 +537,7 @@ fn window_builder<'a>(app: &'a AppHandle, label: &str, title: &str) -> WebviewWi
         .enable_clipboard_access() // the right-click menus' Paste reads it: WebView2 would ask each time
         .on_navigation(stay_on_page(app))
         .on_new_window(|url, _| {
-            let _ = open_url(url.as_str());
+            let _ = open_url(url.to_string());
             tauri::webview::NewWindowResponse::Deny
         })
 }

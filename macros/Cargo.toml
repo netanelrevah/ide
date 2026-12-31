@@ -1,0 +1,15 @@
+[package]
+name = "ide-macros"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+proc-macro = true
+
+# Exact pins (supply-chain): bump deliberately, only to releases at least 14 days old.
+[dependencies]
+# Already in the tree (serde_derive's): reading and writing the functions under an attribute.
+proc-macro2 = "=1.0.107"
+quote = "=1.0.47"
+syn = { version = "=3.0.10", features = ["full"] }

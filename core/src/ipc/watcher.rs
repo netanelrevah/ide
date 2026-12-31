@@ -3,20 +3,17 @@
 // projects; an unwatch drops only the window's own watch, unchecked, since a closed tab's project has already left the
 // window when its Context unmounts.
 use super::caller::Caller;
-use super::commands::{Commands, Project};
+use ide_macros::command;
 use std::convert::Infallible;
 
-pub fn add(commands: Commands) -> Commands {
-    commands.add_inline("watch", watch).add_inline("unwatch", unwatch)
-}
-
-fn watch(caller: Caller, Project { cwd }: Project) -> Result<(), String> {
-    caller.check_project(&cwd)?;
+#[command(inline)]
+fn watch(caller: Caller, #[project] cwd: String) -> Result<(), Infallible> {
     caller.app.watchers.watch(&caller.app, &caller.label, cwd);
     Ok(())
 }
 
-fn unwatch(caller: Caller, Project { cwd }: Project) -> Result<(), Infallible> {
+#[command(inline)]
+fn unwatch(caller: Caller, #[project(unchecked)] cwd: String) -> Result<(), Infallible> {
     caller.app.watchers.unwatch(&caller.label, &cwd);
     Ok(())
 }

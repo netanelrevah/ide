@@ -1,5 +1,9 @@
 // The IDE without its front end: the app's states, the commands and what they run, and `ide server run`. The desktop
 // app (Tauri) and the `ide` command build on it; nothing here depends on Tauri.
+
+// The commands' attributes name this crate the same way in here and in the desktop app.
+extern crate self as ide_core;
+
 pub mod app;
 mod checked_command;
 pub mod claude_code;

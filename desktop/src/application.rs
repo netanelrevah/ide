@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tauri::{Builder, Manager, RunEvent, WindowEvent};
 
 pub fn run_desktop() {
-    let commands = commands::add(ide_core::ipc::commands());
+    let commands = commands::commands();
     // Registered first so a second launch exits before building anything.
     Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
