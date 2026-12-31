@@ -713,10 +713,8 @@ export function Search(props: SearchProps) {
   useEffect(() => setFailure(""), [query, shown]);
   // An editor arriving (its file read) takes the keys, but not from a shell: a restored one took them back.
   useLayoutEffect(() => {
-    if (shown) {
-      input.current!.focus();
-    } else if (!document.activeElement?.closest(".xterm")) {
-      view?.focus();
+    if (!document.activeElement?.closest(".xterm")) {
+      (shown ? input.current! : view)?.focus();
     }
   }, [shown, view]);
   const firstKey = results[0] && selectionOf(results[0]).key;

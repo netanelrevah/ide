@@ -26,7 +26,8 @@ import type { Event, ProjectTerminal, Terminal } from "../../src/ipc/runner";
     holds for it (the defaults when unset); `updateFolder`: config.toml's `[updates] folder` (none when unset);
     `gitOperation`: the merge or the like stopped midway (none when unset); `notes`: a list's name → its items, in
     every project; `failedNoteReads`: how many read_notes fail first;
-    `windowFile`: when set the page is that file's window, `ide desktop open-file`'s. */
+    `windowFile`: when set the page is that file's window, `ide desktop open-file`'s; `heldFiles`: read_file answers
+    only once the test calls `releaseFiles`. */
 export type Scenario = {
   languageServer?: {
     stderr?: string[];
@@ -56,6 +57,7 @@ export type Scenario = {
   notes?: Record<string, Note[]>;
   failedNoteReads?: number;
   windowFile?: WindowFile;
+  heldFiles?: boolean;
 };
 export type Call = { cmd: string; args: Record<string, unknown> };
 declare global {
@@ -78,6 +80,8 @@ declare global {
     agentEditsNotes: (project: string, list: string, edit: NoteEdit) => Note[];
     /** `ide desktop open-file` names the window's file again, at `place`. */
     openWindowFileAgain: (place: WindowFile["place"]) => void;
+    /** With `heldFiles`: read_file answers from now on. */
+    releaseFiles: () => void;
   }
 }
 
@@ -104,7 +108,13 @@ const {
   notes = {},
   failedNoteReads = 0,
   windowFile,
+  heldFiles,
 } = window.scenario;
+const filesReleased = heldFiles
+  ? new Promise<void>((release) => {
+      window.releaseFiles = release;
+    })
+  : Promise.resolve();
 let noteReads = 0;
 window.openWindowFileAgain = (place) => {
   windowFile!.place = place;
@@ -331,7 +341,7 @@ mockIPC(
         if (!(args.path in files)) {
           throw "The system cannot find the file specified. (os error 2)";
         }
-        return files[args.path];
+        return filesReleased.then(() => files[args.path]);
       case "missing_files":
         return args.paths.filter((path: string) => !(path in files));
       case "write_file": {

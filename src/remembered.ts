@@ -1,5 +1,5 @@
 /* A project's state in localStorage (shared by the windows), so it outlives its window and goes along on a move. */
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 
 /** `restore` fixes up a stored value that no longer holds. Another key (the editor gone to another checkout) reads its
     own value, one render after. */
@@ -10,7 +10,8 @@ export function useRemembered<T>(key: string, initial: T, restore = (value: T) =
   };
   const [value, setValue] = useState<T>(read);
   const readFrom = useRef(key);
-  useEffect(() => {
+  // Not useEffect: it waits for a paint, and a reload before that would lose the last edit.
+  useLayoutEffect(() => {
     if (readFrom.current === key) {
       return localStorage.setItem(key, JSON.stringify(value));
     }
