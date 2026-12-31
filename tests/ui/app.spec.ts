@@ -506,7 +506,20 @@ test("an emoji takes two cells, as programs count it: a redraw after one lands i
   await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
   await waitForSettledShell(page);
   await page.evaluate(() => window.printTerminal("t7", "\x1b[2J\x1b[H🤖 Opus 5.5\x1b[1;11H6"));
-  await expect(page.locator(".panes:not([inert]) .xterm-rows > div").first()).toHaveText(/^🤖 Opus 5\.6\s*$/);
+  const row = page.locator(".panes:not([inert]) .xterm-rows > div").first();
+  // Fails now and then on CI only, the old text still drawn: the places tell whether the screen was out of view.
+  await expect(row)
+    .toHaveText(/^🤖 Opus 5\.6\s*$/)
+    .catch(async (error: Error) => {
+      const places = await row.evaluate((element) => {
+        const screen = element.closest<HTMLElement>(".xterm-screen")!;
+        const [host, drawn, first] = [screen.closest(".terminal")!, screen, element].map((shown) =>
+          shown.getBoundingClientRect(),
+        );
+        return { host, drawn, first, transform: screen.style.transform, rows: element.parentElement!.children.length };
+      });
+      throw new Error(`${error.message}\n${JSON.stringify(places)}`);
+    });
 });
 
 test("a shell with one line still draws after its window shrinks past that line", async ({ page }) => {
@@ -2582,6 +2595,23 @@ test("stacked: search uncovers the terminal while it has the keys (Ctrl+Enter), 
   await expect.poll(searchCovers).toBe(false);
   await searchBar(page).click();
   await expect.poll(searchCovers).toBe(true);
+});
+
+test("a file read once Ctrl+Enter left the search for the shell leaves the shell the keys", async ({ page }) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n" }, heldFiles: true },
+    { [`last-file:${alpha}`]: file },
+  );
+  await waitForSettledShell(page);
+  await page.keyboard.press("Control+Shift+KeyF");
+  await page.keyboard.type("one");
+  await expect(commandLine(page)).toHaveValue("call_rg one");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await page.evaluate(() => window.releaseFiles());
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
 });
 
 for (const [width, right] of [
