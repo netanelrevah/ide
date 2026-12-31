@@ -25,18 +25,31 @@ const PULL_REQUEST_LINE: &str = r#".[] | {
 
 /// The open ones of a group, 100 at most.
 pub fn build_pull_request_list_pipeline(group: PullRequests) -> Vec<Vec<String>> {
-    let search = match group {
-        PullRequests::Review => "review-requested:@me",
-        PullRequests::Assigned => "assignee:@me",
-        PullRequests::Mine => "author:@me",
-        PullRequests::All => "",
-    };
+    build_list_pipeline(match group {
+        PullRequests::Review => "--search=review-requested:@me",
+        PullRequests::Assigned => "--search=assignee:@me",
+        PullRequests::Mine => "--search=author:@me",
+        PullRequests::All => "--search=",
+    })
+}
+
+/// The open ones that merge `branch`.
+pub fn build_branch_pull_request_list_pipeline(branch: &str) -> Vec<Vec<String>> {
+    build_list_pipeline(&format!("--head={branch}"))
+}
+
+/// Opens GitHub's page for a new pull request from the checked-out branch, in the user's browser.
+pub fn build_pull_request_create_pipeline() -> Vec<Vec<String>> {
+    gh(["pr", "create", "--web"])
+}
+
+fn build_list_pipeline(filter: &str) -> Vec<Vec<String>> {
     gh([
         "pr",
         "list",
         "--state=open",
         "--limit=100",
-        &format!("--search={search}"),
+        filter,
         "--json=number,title,url,isDraft,author,baseRefName,baseRefOid,headRefName,headRefOid,updatedAt,reviewDecision,statusCheckRollup",
         "--jq",
         PULL_REQUEST_LINE,

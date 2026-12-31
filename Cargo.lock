@@ -1702,6 +1702,8 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "ide-macros",
+ "inventory",
  "minisign-verify",
  "notify-debouncer-mini",
  "portable-pty",
@@ -1736,6 +1738,15 @@ dependencies = [
  "tokio",
  "toml",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "ide-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1813,6 +1824,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c033f80b2c113cdf91ab7a33faa9cbc014726dcad99880c8609af2a370edf37d"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "inventory"
+version = "0.3.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]

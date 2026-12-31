@@ -1,6 +1,7 @@
 // Git's runs, each built here and never from the webview: only the operations the IDE uses, with these flags. A path
 // comes after `--` (or inside `HEAD:./…`), so none reads as an option. `--no-optional-locks`: a status's index.lock
 // would wake the watcher, which runs the status again.
+use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::process::Command;
@@ -79,9 +80,39 @@ pub fn build_reset_pipeline(path: Option<&str>) -> Vec<Vec<String>> {
     }
 }
 
-/// Commits what's staged; `--message` takes the next argument whole, so a message never reads as an option.
-pub fn build_commit_pipeline(message: &str) -> Vec<Vec<String>> {
-    git(["commit", "--message", message])
+/// Drops a file's unstaged changes: what's staged of it stays.
+pub fn build_restore_pipeline(path: &str) -> Vec<Vec<String>> {
+    git(["restore", "--", path])
+}
+
+/// Commits what's staged, into the last commit when `amend`; `message: None` keeps the last commit's, or the one git
+/// wrote for a merge. `--message` takes the next argument whole, so a message never reads as an option.
+pub fn build_commit_pipeline(message: Option<&str>, amend: bool) -> Vec<Vec<String>> {
+    git(["commit"]
+        .into_iter()
+        .chain(amend.then_some("--amend"))
+        .chain(message.map_or(vec!["--no-edit"], |message| vec!["--message", message])))
+}
+
+/// What stopped halfway for the user to settle, on conflicts mostly.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Operation {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+/// Leaves the operation, back to where it started.
+pub fn build_abort_pipeline(operation: Operation) -> Vec<Vec<String>> {
+    let command = match operation {
+        Operation::Merge => "merge",
+        Operation::Rebase => "rebase",
+        Operation::CherryPick => "cherry-pick",
+        Operation::Revert => "revert",
+    };
+    git([command, "--abort"])
 }
 
 /// A stash per line: its hash, age and message, tab-separated, newest first.
@@ -97,13 +128,15 @@ pub fn build_stash_push_pipeline(message: Option<&str>, untracked: bool) -> Vec<
         .chain(message.into_iter().flat_map(|message| ["--message", message])))
 }
 
-/// `arguments` (`show --patch`, `apply`, `pop`, `drop`) on the stash `index` places from the newest.
-pub fn build_stash_pipeline(arguments: &[&str], index: u32) -> Vec<Vec<String>> {
-    let stash = format!("stash@{{{index}}}");
-    git(["stash"]
-        .into_iter()
-        .chain(arguments.iter().copied())
-        .chain([stash.as_str()]))
+/// `command` (`apply`, `pop`, `drop`) on the stash `index` places from the newest.
+pub fn build_stash_pipeline(command: &str, index: u32) -> Vec<Vec<String>> {
+    git(["stash", command, &format!("stash@{{{index}}}")])
+}
+
+/// Prints the hashes of commit `hash`'s parents, a line each. A stash's: the commit it was made on, its index, then a
+/// commit of only its untracked files when it took them.
+pub fn build_parents_pipeline(hash: &CommitHash) -> Vec<Vec<String>> {
+    git(["rev-parse", &format!("{}^@", hash.0)])
 }
 
 /// A branch per line, the local or the `remote` ones, the latest commit's first: `*` or a space for the checked-out one,
@@ -160,27 +193,47 @@ pub fn build_hash_pipeline(revision: &str) -> Vec<Vec<String>> {
     git(["rev-parse", "--verify", "--end-of-options", revision])
 }
 
-/// The files changed from `base` to `head`, the worktree when none: a `:… <status>\t<path>` line each, then a
-/// `<added>\t<deleted>\t<path>` line each.
-pub fn build_compare_pipeline(base: &str, head: Option<&str>) -> Vec<Vec<String>> {
-    git(["diff", "--raw", "--numstat", "--no-renames", "--relative", base]
-        .into_iter()
-        .chain(head)
-        .chain(["--"]))
+/// The files changed from `base` to `head`: a `:… <status>\t<path>` line each, then a `<added>\t<deleted>\t<path>` line
+/// each.
+pub fn build_compare_pipeline(base: &CommitHash, head: &str) -> Vec<Vec<String>> {
+    git([
+        "diff",
+        "--raw",
+        "--numstat",
+        "--no-renames",
+        "--relative",
+        base,
+        head,
+        "--",
+    ])
 }
 
 /// Gets commits by their hashes (a pull request's base and head) with no branch or ref made for them.
-pub fn build_fetch_commits_pipeline(hashes: &[&str]) -> Vec<Vec<String>> {
+pub fn build_fetch_commits_pipeline(hashes: &[CommitHash]) -> Vec<Vec<String>> {
     git(["fetch", "--no-tags", "--no-write-fetch-head", "origin"]
         .into_iter()
-        .chain(hashes.iter().copied()))
+        .chain(hashes.iter().map(|hash| &**hash)))
 }
 
-/// `hash` when it's one: the webview's goes where git would read an option or another revision.
-pub fn check_hash(hash: &str) -> Result<&str, String> {
-    match hash.len() >= 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        true => Ok(hash),
-        false => Err(format!("{hash}: not a commit's hash")),
+/// A commit's full hash, checked as it's parsed: the webview's goes where git would read an option or another revision.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "String")]
+pub struct CommitHash(String);
+
+impl TryFrom<String> for CommitHash {
+    type Error = String;
+    fn try_from(hash: String) -> Result<Self, String> {
+        match hash.len() >= 40 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            true => Ok(Self(hash)),
+            false => Err(format!("{hash}: not a commit's hash")),
+        }
+    }
+}
+
+impl std::ops::Deref for CommitHash {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
     }
 }
 
@@ -204,7 +257,7 @@ pub fn build_worktree_add_pipeline(path: &str, branch: &str) -> Vec<Vec<String>>
 }
 
 /// A new checkout at `path` of the commit `hash`, on no branch.
-pub fn build_worktree_add_detached_pipeline(path: &str, hash: &str) -> Vec<Vec<String>> {
+pub fn build_worktree_add_detached_pipeline(path: &str, hash: &CommitHash) -> Vec<Vec<String>> {
     git(["worktree", "add", "--detach", "--", path, hash])
 }
 
@@ -289,6 +342,20 @@ impl Repository {
         self.read_output(&["merge-base", "--end-of-options", head, against])
             .map(|base| base.trim_end().to_string())
             .ok_or_else(|| format!("{against}: not found, or it shares no commit with this branch"))
+    }
+
+    /// Read from the git folder's own marks, as `git status` does: its porcelain format doesn't tell.
+    pub fn read_operation(&self) -> Option<Operation> {
+        let folder = PathBuf::from(self.read_output(&["rev-parse", "--absolute-git-dir"])?.trim_end());
+        [
+            ("rebase-merge", Operation::Rebase),
+            ("rebase-apply", Operation::Rebase),
+            ("MERGE_HEAD", Operation::Merge),
+            ("CHERRY_PICK_HEAD", Operation::CherryPick),
+            ("REVERT_HEAD", Operation::Revert),
+        ]
+        .into_iter()
+        .find_map(|(mark, operation)| folder.join(mark).exists().then_some(operation))
     }
 
     /// The paths of its checkouts, as git writes them (forward slashes on Windows); none outside a repository.

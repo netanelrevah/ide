@@ -1,3 +1,3 @@
 [workspace]
-members = ["core", "cli", "desktop"]
+members = ["core", "cli", "desktop", "macros"]
 resolver = "3"

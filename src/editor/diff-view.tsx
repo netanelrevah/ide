@@ -1,5 +1,5 @@
-/* A file's diff between two commits, or a commit and the worktree, read-only: over the open file in
-   the editing pane (app.tsx), nothing is checked out to see it. */
+/* The diff of a file the editor can't show it on, read-only: between two commits (a stash's, a pull request's) or of a
+   deleted one. In the editing pane (app.tsx), nothing is checked out to see it. */
 import { syntaxHighlighting } from "@codemirror/language";
 import { unifiedMergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
@@ -8,12 +8,15 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { Change } from "../git/git";
 import { git } from "../git/git-output";
 import { read_file } from "../ipc/files";
-import { call_git_show_commit } from "../ipc/git";
+import { call_git_show_commit, call_git_show_head } from "../ipc/git";
 import { onGitChanged } from "../ipc/watcher";
 import { editorTheme, Header, highlightStyle, loadLanguage } from "./editor";
 
-/** `base`, `head`: hashes; the worktree when `head` is null. */
-export type Diff = { cwd: string; base: string; head: string | null; change: Change };
+/** `base`, `head`: hashes; the last commit when `base` is null, the worktree when `head` is. */
+export type Diff = { cwd: string; base: string | null; head: string | null; change: Change };
+
+/** Its new side is the worktree's file, so the editor on it shows the diff (editor.tsx) rather than this view. */
+export const showsInEditor = ({ head, change }: Diff) => head === null && change.status !== "D";
 
 type DiffViewProps = { diff: Diff; onOpen: (path: string) => void; onClose: () => void };
 
@@ -30,8 +33,10 @@ export function DiffView({ diff, onOpen, onClose }: DiffViewProps) {
       setError("A binary file: no text to compare.");
       return;
     }
-    const readCommit = (hash: string) =>
-      git(cwd, call_git_show_commit(hash, change.path)).then((lines) => lines.join("\n"));
+    const readCommit = (hash: string | null) =>
+      git(cwd, hash ? call_git_show_commit(hash, change.path) : call_git_show_head(change.path)).then((lines) =>
+        lines.join("\n"),
+      );
     // git's lines come without the last line break: the worktree's text drops its own.
     const readNow = () => (head ? readCommit(head) : read_file(cwd, path).then((text) => text.replace(/\r?\n$/, "")));
     const load = () =>
@@ -85,7 +90,7 @@ export function DiffView({ diff, onOpen, onClose }: DiffViewProps) {
     >
       <Header cwd={cwd} path={path}>
         <span class="original-revision">
-          {base.slice(0, 7)} → {head?.slice(0, 7) ?? "now"}
+          {base?.slice(0, 7) ?? "HEAD"} → {head?.slice(0, 7) ?? "now"}
         </span>
         <button onClick={() => onOpen(path)}>Open the file</button>
         <button aria-label="Close the diff" title="Close (Esc)" onClick={onClose}>

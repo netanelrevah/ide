@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { type CaretHistory, CaretHistoryBox, mapCarets, reachableCaret, recordCaret } from "./context/caret-history";
 import { useContextPages } from "./context/context";
 import { outputIcon } from "./context/git-section";
-import { type Diff, DiffView } from "./editor/diff-view";
+import { type Diff, DiffView, showsInEditor } from "./editor/diff-view";
 import { EditingPane } from "./editor/editing-pane";
 import {
   type Caret,
@@ -77,7 +77,8 @@ function useHandoff(cwd: string, root: string) {
   return handedTo.current ? handoff : undefined;
 }
 
-/* `diff` shows over the file until one opens. `folder`: with no file open, the one the files tree goes to. */
+/* `diff` shows on the file, or over it (diff-view.tsx), until one opens. `folder`: with no file open, the one the files
+   tree goes to. */
 function useOpenFile(root: string) {
   const [diff, setDiff] = useState<Diff>();
   const [opened, setOpened] = useState<{ root: string; path: string; folder?: string }>();
@@ -274,7 +275,7 @@ function Project(props: ProjectProps) {
       return;
     }
     const { path } = fileRequest;
-    if (!file.diff && path === withForwardSlashes(file.path)) {
+    if (!coveringDiff && path === withForwardSlashes(file.path)) {
       file.open("");
     } else {
       openFile(path);
@@ -286,10 +287,12 @@ function Project(props: ProjectProps) {
     path: file.path,
     onOpen: openFile,
     onDiff: (diff) => {
+      if (showsInEditor(diff)) {
+        file.open(`${root}/${diff.change.path}`);
+      }
       file.setDiff(diff);
       onShowEditor();
     },
-    onShowOutputs: showGitOutputs,
     actions: (
       <button
         aria-pressed={view === "git-outputs"}
@@ -301,8 +304,10 @@ function Project(props: ProjectProps) {
       </button>
     ),
   });
+  const editorDiff = file.diff && showsInEditor(file.diff) ? file.diff : undefined;
+  const coveringDiff = editorDiff ? undefined : file.diff;
   // The top bar lights the chip of the file on screen.
-  const showing = file.diff ? "" : withForwardSlashes(file.path);
+  const showing = coveringDiff ? "" : withForwardSlashes(file.path);
   useEffect(() => {
     if (current) {
       onShowing(showing);
@@ -335,9 +340,11 @@ function Project(props: ProjectProps) {
       <section
         class="editing"
         aria-label="Editing pane"
-        onFocusIn={({ target }) => (target as Element).closest(".diff-view") || file.setDiff(undefined)}
+        onFocusIn={({ target }) =>
+          coveringDiff && !(target as Element).closest(".diff-view") && file.setDiff(undefined)
+        }
       >
-        {file.diff && <DiffView diff={file.diff} onOpen={file.open} onClose={() => file.setDiff(undefined)} />}
+        {coveringDiff && <DiffView diff={coveringDiff} onOpen={file.open} onClose={() => file.setDiff(undefined)} />}
         <EditingPane
           key={root}
           project={cwd}
@@ -348,6 +355,7 @@ function Project(props: ProjectProps) {
           restore={handoff?.editor}
           folder={file.folder}
           goTo={file.goTo}
+          diff={editorDiff}
           onOpen={file.open}
           onGone={carets.leaveGone}
           onCaret={carets.record}

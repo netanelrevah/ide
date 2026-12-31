@@ -810,6 +810,14 @@ button.note {
 [data-view="stacked"] .sidebar {
   .sidebar-halves {
     display: flex;
+    flex-wrap: nowrap;
+    > .tab {
+      min-width: 0;
+      overflow: hidden;
+    }
+    > .tab > button:first-child {
+      padding: 0 8px;
+    }
   }
   .sidebar-context {
     display: contents;

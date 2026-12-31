@@ -18,5 +18,5 @@ fn main() {
         }
         runner::adopt_login_environment();
     }
-    ide_core::cli::Cli::parse().run(|_| application::run_desktop())
+    ide_core::cli::Cli::parse().run(|_| application::Desktop::run())
 }

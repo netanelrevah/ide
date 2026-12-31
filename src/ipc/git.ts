@@ -24,14 +24,23 @@ export const call_git_init = call("call_git_init");
 export const call_git_add = (path: string | null) => call("call_git_add", { path });
 /** `path: null`: everything. */
 export const call_git_reset = (path: string | null) => call("call_git_reset", { path });
-export const call_git_commit = (message: string) => call("call_git_commit", { message });
+/** `amend`: into the last commit; `message: null` keeps that one's, or the one git wrote for a merge. */
+export const call_git_commit = (message: string | null, amend: boolean) => call("call_git_commit", { message, amend });
+/** Drops the file's unstaged changes; what's staged of it stays. */
+export const call_git_restore = (path: string) => call("call_git_restore", { path });
+
+/** What stopped halfway, on conflicts mostly. */
+export type GitOperation = "merge" | "rebase" | "cherry-pick" | "revert";
+export const read_git_operation = (cwd: string) => invoke<GitOperation | null>("read_git_operation", { cwd });
+export const call_git_abort = (operation: GitOperation) => call("call_git_abort", { operation });
 /** `hash<TAB>age<TAB>message` lines, newest first. */
 export const call_git_stash_list = call("call_git_stash_list");
 /** `message: null`: git's own. */
 export const call_git_stash_push = (message: string | null, untracked: boolean) =>
   call("call_git_stash_push", { message, untracked });
+/** Prints the hashes of a commit's parents. A stash's: its base, its index, and its untracked files' commit if any. */
+export const call_git_parents = (hash: string) => call("call_git_parents", { hash });
 /* `index`: `stash@{index}`, which moves as stashes come and go: check it holds the stash meant (context.tsx). */
-export const call_git_stash_show = (index: number) => call("call_git_stash_show", { index });
 export const call_git_stash_apply = (index: number) => call("call_git_stash_apply", { index });
 export const call_git_stash_pop = (index: number) => call("call_git_stash_pop", { index });
 export const call_git_stash_drop = (index: number) => call("call_git_stash_drop", { index });
@@ -67,6 +76,11 @@ export const call_git_fetch_commits = (hashes: string[]) => call("call_git_fetch
 export type PullRequestGroup = "review" | "assigned" | "mine" | "all";
 /** The group's open pull requests, a JSON line each: parsePullRequests reads them. These run the user's `gh`. */
 export const call_gh_pull_request_list = (group: PullRequestGroup) => call("call_gh_pull_request_list", { group });
+/** The open pull requests that merge `branch`, as `call_gh_pull_request_list`. */
+export const call_gh_branch_pull_request_list = (branch: string) =>
+  call("call_gh_branch_pull_request_list", { branch });
+/** Opens GitHub's page for a new pull request from the checked-out branch. */
+export const call_gh_pull_request_create = call("call_gh_pull_request_create");
 /** Prints the branch this branch's pull request goes into; fails when it has none. */
 export const call_gh_pull_request_base = call("call_gh_pull_request_base");
 export const call_gh_pull_request_checkout = (number: number) => call("call_gh_pull_request_checkout", { number });

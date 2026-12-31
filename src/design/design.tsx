@@ -153,6 +153,7 @@ pub fn parse_expr(&mut self, min_bp: u8) -> Result<Expr, ParseError> {
 const sampleStatus: Status = {
   branch: "feat/FER-142-spans",
   upstream: { ahead: 2, behind: 1 },
+  conflicts: [{ status: "C", path: "src/ast.rs" }],
   staged: [{ status: "M", path: "src/parser.rs", added: 38, deleted: 12 }],
   changes: [
     { status: "M", path: "src/lexer.rs", added: 4, deleted: 1 },
@@ -160,7 +161,15 @@ const sampleStatus: Status = {
     { status: "U", path: "src/error.rs" },
   ],
 };
-const gitCallbacks = { onOpen: noop, onInit: noop, onGit: succeed, onStash: succeed, onShowOutputs: noop };
+const gitCallbacks = {
+  cwd: "C:/data/ferrite",
+  onOpen: noop,
+  onDiff: noop,
+  onInit: noop,
+  onGit: succeed,
+  onDiscard: succeed,
+  onStash: succeed,
+};
 
 const sampleProject: Project = {
   kind: "Tauri app",
@@ -398,27 +407,34 @@ function Design() {
       <h3>Context: Git</h3>
       <p>
         Context is the sidebar's tabs: Changes (a badge counts its files, its hint says of which branch), Branches and
-        Pull requests; they have no ×. "Compare with" lists, in place of the commit view, every file since the branch's
-        start, its pull request's base or a branch; one opens its diff. Caret history has no tab: Alt+← / Alt+→ step
-        through it; double Alt opens a box in the window's middle, the current entry highlighted. It shows while the
-        second Alt is held: ← / → step, an entry clicked goes there, releasing Alt closes it. Esc goes back to where it
-        opened. The Changes tab: staged and unstaged files with their counts; the open file is highlighted; untracked
-        files are U, without counts. Hovering a file (or a list's label) shows + to stage it (or all), − to unstage. ⋮
-        groups the files under their directories. The commit box at the bottom runs <code>git commit --message</code>{" "}
-        (Ctrl+Enter too); Commit is disabled with nothing staged or no message. A failed commit, stage or unstage keeps
-        the message and shows git's error over the box until the next one or an edit. Push, beside Commit, counts the
-        commits to push (↑) and those on the remote the branch lacks (↓), and is disabled with none to push; a branch
-        with no upstream has Publish. Its ▾ holds Force push, which asks first, then runs{" "}
-        <code>git push --force-with-lease</code>. Stashes list under the changes, each its message and age: a click
-        shows its diff in git outputs, hovering shows apply, pop and drop (drop asks); each finds the stash's index by
-        its hash first. "Stash" on Changes' label asks for a message and whether untracked files go too. Outside a
-        repository it offers <code>git init</code> (after a Yes / No question); a status git can't read shows its error
-        in place of the lists. The header's icon opens git outputs.
+        Pull requests; they have no ×. "Compare with" adds a Committed list under the staged and unstaged ones: the
+        files committed since the branch's start, its pull request's base (the branch's start when there's none) or a
+        branch. A file in any of the lists opens in the editor; its ± shows its diff there, against the last commit or,
+        for a committed one, where the list starts, until Esc. Only a deleted file's diff covers the editor. Caret
+        history has no tab: Alt+← / Alt+→ step through it; double Alt opens a box in the window's middle, the current
+        entry highlighted. It shows while the second Alt is held: ← / → step, an entry clicked goes there, releasing Alt
+        closes it. Esc goes back to where it opened. The Changes tab: staged and unstaged files with their counts; the
+        open file is highlighted; untracked files are U and files in conflict C, without counts, the latter in a list of
+        their own until marked resolved. A merge, a rebase or the like that stopped midway shows over the lists, with
+        Abort. Hovering a file (or a list's label) shows + to stage it (or all), − to unstage, ↶ to discard its changes
+        after a question. The header's toggle groups the files under their directories; a list of over 500 gets a
+        filter. The commit box at the bottom commits what's staged, or everything when nothing is (Ctrl+Enter too), its
+        message kept until then; its ▾ amends the last commit, and a line says why Commit is disabled. A failed
+        operation keeps the message and shows git's error over the box until the next one or an edit. Push, beside
+        Commit, counts the commits to push (↑); it's Pull while the remote has some the branch lacks (↓), and Publish on
+        a branch with no upstream. Its ▾ holds Force push, which asks first, then runs{" "}
+        <code>git push --force-with-lease</code>. Stashes list under the changes, each its message and age: one opens to
+        its files, each with a ± for its diff; hovering shows apply, pop and drop (drop asks); each finds the stash's
+        index by its hash first. "Stash…" on Changes' label asks for a message and whether untracked files go too. Arrow
+        keys move in the lists and open or close a row. Outside a repository it offers <code>git init</code> (after a
+        Yes / No question); a status git can't read shows its error in place of the lists. The header's icon opens git
+        outputs.
       </p>
       <div class="side-by-side">
         <div class="layer" style={{ width: "456px", height: "420px", background: "var(--bg-panel)" }}>
           <Git
             status={sampleStatus}
+            operation="merge"
             open="src/parser.rs"
             stashes={[
               { hash: "a1", age: "2 hours ago", message: "On feat/FER-142-spans: half-done spans" },
@@ -449,10 +465,10 @@ function Design() {
       <h3>Context: Branches</h3>
       <p>
         Local and remote branches (the remote ones listed once opened or searched), each with how far it is ahead of /
-        behind its upstream and its last commit's age. A click only selects; the hovered or selected row has Switch,
-        which runs <code>git switch</code> (a remote branch gets a local one that follows it), and ×, which deletes it
-        after a question. Git's refusal, with changes in the way, shows as it is. The header fetches, pulls and makes a
-        new branch.
+        behind its upstream and its last commit's age; ✓ marks the checked-out one. A click only selects; the hovered or
+        selected row has Switch, which runs <code>git switch</code> (a remote branch gets a local one that follows it),
+        and ×, which deletes it after a question. Git's refusal, with changes in the way, shows as it is. The header
+        fetches, pulls and makes a new branch.
       </p>
       <div class="layer" style={{ width: "456px", height: "240px", background: "var(--bg-panel)" }}>
         <Branches
@@ -474,9 +490,10 @@ function Design() {
 
       <h3>Context: Pull requests</h3>
       <p>
-        GitHub's open ones through the user's <code>gh</code>, each group asked for once opened. One opens to its files
-        and its buttons (check out, in a worktree, open on GitHub); a file opens its diff in the "Diff" tab, read-only,
-        without a checkout. Without gh, a login or a GitHub remote, the group says what to do.
+        GitHub's open ones through the user's <code>gh</code>, each group asked for once opened; the checked-out
+        branch's is first, or a link that creates it. The filter opens every group. One opens to its files and its
+        buttons (check out and in a worktree, which ask first, and open on GitHub); a file opens its diff in the "Diff"
+        tab, read-only, without a checkout. Without gh, a login or a GitHub remote, the group says what to do.
       </p>
 
       <h3>Tray: Terminals</h3>
