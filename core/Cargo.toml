@@ -12,7 +12,7 @@ serde_json = "=1.0.157"
 [dependencies]
 ide-macros = { path = "../macros" }
 # The list the commands' attributes add to (ipc/commands.rs).
-inventory = "=0.3.25"
+inventory = "=0.3.27"
 # The `ide` command line (cli.rs), as uv's; no colours, so no terminal-styling crates.
 clap = { version = "=4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -35,9 +35,9 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["sin
 form_urlencoded = "=1.2.3"
 # Already in the tree (Tauri's): uv's `members`, and an edit of `pyproject.toml` that keeps its comments.
 glob = "=0.3.4"
-toml_edit = "=0.25.17"
+toml_edit = "=0.25.18"
 # The project of a `claude` that connects: its process's environment, by pid. Newer ones need a newer Rust.
-sysinfo = { version = "=0.38.4", default-features = false, features = ["system"] }
+sysinfo = { version = "=0.40.3", default-features = false, features = ["system"] }
 # Already in the tree (the updater plugin's): whether `ide self update` has a newer version.
 semver = "=1.0.28"
 
