@@ -1,4 +1,5 @@
-/* Changes' stashes: one opens to its files, and a file to its diff; its hover buttons and its menu apply, pop or drop it. */
+/* Changes' stashes: one opens to its files; its hover buttons and its menu apply, pop or drop it. A file opens in the
+   editor, its button shows its diff; one the stash adds or deletes, likely not on the disk, opens its diff. */
 import { useEffect, useState } from "preact/hooks";
 import { answerYesOnEnter, ask } from "../ask";
 import type { Diff } from "../editor/diff-view";
@@ -123,6 +124,7 @@ export function StashRow({ cwd, stash: { hash, message, age }, onStash, onDiff, 
               changes={diffs.map((diff) => diff.change)}
               onDiff={(change) => onDiff(diffs.find((diff) => diff.change === change)!)}
               onOpenFile={onOpenFile}
+              opensFile={({ status }) => status !== "A" && status !== "D"}
             />
           )}
         </div>

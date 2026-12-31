@@ -179,10 +179,10 @@ fn call_git_compare_base(cwd: &str, against: Option<String>, head: Option<Commit
     Ok(build_hash_pipeline(&base))
 }
 
-/// The worktree when no `head`.
+/// The last commit when no `head`.
 #[call]
 fn call_git_compare(base: CommitHash, head: Option<CommitHash>) -> Pipeline {
-    build_compare_pipeline(&base, head.as_ref())
+    build_compare_pipeline(&base, head.as_deref().unwrap_or("HEAD"))
 }
 
 #[call]

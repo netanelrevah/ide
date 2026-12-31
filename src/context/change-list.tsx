@@ -166,29 +166,46 @@ export function ChangeList({
   );
 }
 
+export function DiffButton({ path, onDiff }: { path: string; onDiff: () => void }) {
+  return (
+    <button class="stage" title="Show the diff" aria-label={`Show the diff of ${path}`} onClick={onDiff}>
+      ±
+    </button>
+  );
+}
+
 type DiffListProps = TreeProps & {
   name: string;
   changes: Change[];
   onDiff: (change: Change) => void;
   onOpenFile: (path: string) => void;
+  /** The files a click opens, a button showing their diff; without it a click shows the diff. */
+  opensFile?: (change: Change) => boolean;
 };
 
-/* Files that differ between two points, each opening its diff. */
-export function DiffList({ onDiff, onOpenFile, ...list }: DiffListProps) {
+/* Files that differ between two commits. */
+export function DiffList({ onDiff, onOpenFile, opensFile, ...list }: DiffListProps) {
   const [open, setOpen] = useState<string>();
-  const show = (change: Change) => {
+  const showDiff = (change: Change) => {
     setOpen(change.path);
     onDiff(change);
+  };
+  const openFile = (change: Change) => {
+    setOpen(change.path);
+    onOpenFile(change.path);
   };
   return (
     <ChangeList
       {...list}
       open={open}
-      onOpen={show}
+      onOpen={(change) => (opensFile?.(change) ? openFile(change) : showDiff(change))}
       listActions={(change) => [
-        { label: "Show the diff", action: () => show(change) },
-        { label: "Open the file", action: () => onOpenFile(change.path) },
+        { label: "Show the diff", action: () => showDiff(change) },
+        { label: "Open the file", action: () => openFile(change) },
       ]}
+      renderButtons={
+        opensFile && ((path, change) => change && <DiffButton path={path} onDiff={() => showDiff(change)} />)
+      }
     />
   );
 }

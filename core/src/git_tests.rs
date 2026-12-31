@@ -352,17 +352,10 @@ fn a_comparison_starts_where_the_branch_left_the_other_and_lists_each_file_with_
     assert!(repository.read_compare_base(Some("--all"), "HEAD").is_err());
     let read = |pipeline: Vec<Vec<String>>| repository.read_output(&pipeline[0][1..]).unwrap();
     assert_eq!(read(build_hash_pipeline(&left)).trim_end(), left);
-    let head = run(&["rev-parse", "HEAD"]).unwrap();
-    let left = parse_hash(&left);
-    let committed = read(build_compare_pipeline(&left, Some(&parse_hash(&head))));
+    // first.txt's edit isn't committed.
+    let committed = read(build_compare_pipeline(&parse_hash(&left), "HEAD"));
     assert!(committed.ends_with(" A\tnew.txt\n2\t0\tnew.txt\n"), "{committed}");
-    let output = read(build_compare_pipeline(&left, None));
-    let lines: Vec<&str> = output.lines().collect();
-    assert!(
-        lines[0].ends_with(" M\tfirst.txt") && lines[1].ends_with(" A\tnew.txt"),
-        "{output}"
-    );
-    assert_eq!(lines[2..], ["1\t1\tfirst.txt", "2\t0\tnew.txt"]);
+    assert!(!committed.contains("first.txt"), "{committed}");
     assert!(CommitHash::try_from("--output=evil".to_owned()).is_err());
 }
 

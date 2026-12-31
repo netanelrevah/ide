@@ -193,13 +193,19 @@ pub fn build_hash_pipeline(revision: &str) -> Vec<Vec<String>> {
     git(["rev-parse", "--verify", "--end-of-options", revision])
 }
 
-/// The files changed from `base` to `head`, the worktree when none: a `:… <status>\t<path>` line each, then a
-/// `<added>\t<deleted>\t<path>` line each.
-pub fn build_compare_pipeline(base: &CommitHash, head: Option<&CommitHash>) -> Vec<Vec<String>> {
-    git(["diff", "--raw", "--numstat", "--no-renames", "--relative", base]
-        .into_iter()
-        .chain(head.map(|head| &**head))
-        .chain(["--"]))
+/// The files changed from `base` to `head`: a `:… <status>\t<path>` line each, then a `<added>\t<deleted>\t<path>` line
+/// each.
+pub fn build_compare_pipeline(base: &CommitHash, head: &str) -> Vec<Vec<String>> {
+    git([
+        "diff",
+        "--raw",
+        "--numstat",
+        "--no-renames",
+        "--relative",
+        base,
+        head,
+        "--",
+    ])
 }
 
 /// Gets commits by their hashes (a pull request's base and head) with no branch or ref made for them.

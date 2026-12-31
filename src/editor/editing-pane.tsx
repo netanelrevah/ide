@@ -7,6 +7,7 @@ import { useBinding } from "../keymap";
 import { Search } from "../search/search";
 import { withForwardSlashes } from "../window/topbar";
 import { Diagram, type DiagramHighlight, isDiagram } from "./diagram";
+import type { Diff } from "./diff-view";
 import {
   type Caret,
   Editor,
@@ -154,6 +155,8 @@ type PaneProps = {
   folder?: string;
   restore?: EditorSnapshot;
   goTo?: { path: string; line: number; column: number };
+  /** The diff to show in its file's editor. */
+  diff?: Diff;
   onOpen: (path: string, at?: { line: number; column: number }) => void;
   /** `path`, the open file, isn't on the disk any more: something else has to open. */
   onGone: (path: string) => void;
@@ -177,6 +180,7 @@ export function EditingPane({
   folder,
   restore,
   goTo,
+  diff,
   onOpen,
   onGone,
   onCaret,
@@ -268,6 +272,12 @@ export function EditingPane({
       }
     };
   }, [active, !tour]);
+  // The preview would cover it.
+  useEffect(() => {
+    if (diff) {
+      setPreviewing(false);
+    }
+  }, [diff]);
   // A call can come before an effect would re-register its listener with the new file.
   const tools = { showHighlight, showDiagramHighlight, startTour, endTour, setPreviewing };
   const latest = useRef<Latest>({ active, cwd, file, view, onOpen, ...tools });
@@ -384,6 +394,7 @@ export function EditingPane({
                 restore={restoring.current?.path === file.path ? restoring.current : undefined}
                 onSave={save}
                 goTo={goTo?.path === file.path ? goTo : undefined}
+                diffAgainst={diff && shows(`${cwd}/${diff.change.path}`) ? diff : undefined}
                 onCaret={(moved) => {
                   setCaret(moved);
                   onCaret(moved);

@@ -85,8 +85,10 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       language-server-settings.tsx: its per-project language servers (on / off, command, environment, JSON)
   window/             Project window: topbar.tsx (project tabs, "+", own buttons, drag strip), project.css (layout, panes)
   context/            Context's sidebar tabs (context.tsx): git-section.tsx (its commit-box.tsx and stashes.tsx),
-                      compared-files.tsx ("Compare with"), branches-section.tsx, pull-requests-section.tsx (through `gh`), change-list.tsx (files that open
-                      their diff, editor/diff-view.tsx) and section.tsx (the rows it shares with the search tree); watches its project (ipc/watcher.ts);
+                      compared-files.tsx ("Compare with"), branches-section.tsx, pull-requests-section.tsx (through `gh`),
+                      change-list.tsx (files, and ± for their diff: in the editor, or editor/diff-view.tsx when its file
+                      isn't the new side) and section.tsx (the rows it shares with the search tree); watches its project
+                      (ipc/watcher.ts);
                       caret-history.tsx (the held-Alt box)
   editor/             Editing pane (editing-pane.tsx): the editor (editor.tsx: CodeMirror 6, 120 columns, save,
                       highlighting, git change bars and diff against the branch's base, search match marks) and its status line

@@ -208,7 +208,7 @@ export function useContextPages({ cwd, path, onOpen, onDiff, actions }: Props): 
                 against={against}
                 branch={status.branch}
                 refreshed={refreshed}
-                untracked={status.changes.filter((change) => change.status === "U")}
+                open={open}
                 onDiff={onDiff}
                 onOpenFile={openRelative}
                 byDirectory={byDirectory}
