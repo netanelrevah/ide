@@ -389,7 +389,12 @@ export function Terminal({
     if (onTitle) {
       term.onTitleChange(onTitle);
     }
-    let state: ProgramStatus["state"] | undefined;
+    let status: ProgramStatus | null = null;
+    // Done is for a user who hasn't looked yet: with the keys here, in the window in front, it shows as idle.
+    const showStatus = () => {
+      const seen = document.hasFocus() && document.activeElement === term.textarea;
+      onStatus?.(status?.state === "done" && seen ? { ...status, state: "idle" } : status);
+    };
     let followingSize = false;
     const print = (message: TerminalMessage) => {
       if (!("kind" in message)) {
@@ -405,10 +410,10 @@ export function Terminal({
       if (message.kind === "unreachable") {
         return;
       }
-      const status = message.kind === "status" ? message.status : null;
-      playStatusChange(state, status?.state);
-      state = status?.state;
-      onStatus?.(status);
+      const before = status?.state;
+      status = message.kind === "status" ? message.status : null;
+      playStatusChange(before, status?.state);
+      showStatus();
       if (message.kind !== "exit") {
         return;
       }
@@ -468,6 +473,7 @@ export function Terminal({
     term.onResize(({ cols, rows }) => !followingSize && opened.then((id) => resize_terminal(id, cols, rows)));
     // The window in use has its own size again.
     term.textarea?.addEventListener("focus", fit);
+    term.textarea?.addEventListener("focus", showStatus);
     // A full-screen program redraws on every resize: the size goes once a drag (of the window, or a pane) ends.
     let settling: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {

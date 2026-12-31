@@ -863,6 +863,28 @@ test("a shell running agy shows its icon, its status and its tasks", async ({ pa
   await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
 });
 
+test("a done agent turns idle once its shell has the keys, and stays so after; one needing input doesn't", async ({
+  page,
+}) => {
+  await launch(page, { projects: [alpha], terminals: { [alpha]: ["t7"] } });
+  await expect.poll(() => calls(page, "attach_terminal")).toHaveLength(1);
+  const report = (state: string) => page.evaluate((state) => window.reportStatus("t7", "claude-code", state), state);
+  const dot = page.locator(".panes:not([inert]) .pane-header .program-status");
+  const keys = page.locator("[data-shell=t7] textarea");
+  await keys.blur();
+  await report("done");
+  await expect(dot).toHaveAttribute("data-state", "done");
+  await keys.focus();
+  await expect(dot).toHaveAttribute("data-state", "idle");
+  await keys.blur();
+  await expect(dot).toHaveAttribute("data-state", "idle");
+  await report("blocked");
+  await keys.focus();
+  await expect(dot).toHaveAttribute("data-state", "blocked");
+  await report("done");
+  await expect(dot).toHaveAttribute("data-state", "idle");
+});
+
 test("a selection goes to the shown agent's prompt from the editor's menu, only while one runs", async ({ page }) => {
   await launch(
     page,
