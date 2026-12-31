@@ -36,7 +36,7 @@ export function DiffView({ diff, review, onOpen, onClose }: DiffViewProps) {
   const { cwd, base, head, change } = diff;
   const path = `${cwd}/${change.path}`;
   const [shown, setShown] = useState<EditorView>();
-  const linesOf = (view: EditorView) => ({ ...selectedLines(view, path), revision: head?.slice(0, 7) });
+  const linesOf = (view: EditorView) => ({ ...selectedLines(view, path), revision: head ?? undefined });
   const comment = (view: EditorView) => review.comment(linesOf(view));
   useEffect(() => {
     let stale = false;

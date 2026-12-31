@@ -18,7 +18,7 @@ export function pasteToAgent(from: Element, text: string) {
 export type CodeLines = { path: string; first: number; last: number; code: string; revision?: string };
 
 export const describeLines = ({ path, first, last, revision }: CodeLines) =>
-  `${path}:${first}${last > first ? `-${last}` : ""}${revision ? ` at ${revision}` : ""}`;
+  `${path}:${first}${last > first ? `-${last}` : ""}${revision ? ` at ${revision.slice(0, 7)}` : ""}`;
 
 export function quoteCode(lines: CodeLines) {
   const longestRun = Math.max(2, ...(lines.code.match(/`+/g) ?? []).map((run) => run.length));
