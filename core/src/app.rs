@@ -4,7 +4,7 @@ use crate::claude_code::OpenFiles;
 use crate::file_to_open::WindowFile;
 use crate::ipc::{Channel, ChannelId};
 use crate::language_servers::LanguageServers;
-use crate::mcp_server::{Relay, Token};
+use crate::mcp_server::{Relay, Server, Token};
 use crate::modules::Modules;
 use crate::notes::Notes;
 use crate::runner::Runs;
@@ -118,6 +118,15 @@ impl App {
             shell_integration: ShellIntegration::install(data_folder.join("shell-integration"))?,
             data_folder,
         })
+    }
+
+    pub fn build_mcp_server(&self) -> Server {
+        Server {
+            token: self.token.0.clone(),
+            relay: self.relay.clone(),
+            notes: self.notes.clone(),
+            open_files: self.open_files.clone(),
+        }
     }
 
     pub fn data_file(&self, name: &str) -> PathBuf {
