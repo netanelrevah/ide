@@ -22,6 +22,8 @@ at the side, so you rely on where things are instead of finding them again.</p>
 - **One colour, one meaning.** Amber is your work, blue is computed or running, green passes and red is a problem.
 - **Claude Code sees your editor.** In the IDE's shells it can read your open file and selection, point at lines in the
   editor instead of quoting them, and keep its task list beside the shell. Add it once, in the tray panel's Settings.
+- **Antigravity CLI too.** An `agy` in the IDE's shells gets the same: your open file, the editor tools, a task list.
+- **Review the agent's work.** Comment on lines of a file or a diff, or select code, and send it to the agent's prompt.
 - **In a browser too.** `ide server run` serves the IDE to browser tabs, from a Linux machine or a container.
 - **Lives in the tray**, with a window per project, CodeMirror, language servers and silent updates.
 

@@ -4,6 +4,7 @@
 // The commands' attributes name this crate the same way in here and in the desktop app.
 extern crate self as ide_core;
 
+pub mod agy;
 pub mod app;
 mod checked_command;
 pub mod claude_code;
@@ -23,6 +24,7 @@ mod linux_install;
 #[cfg(target_os = "linux")]
 mod linux_update;
 pub mod mcp_server;
+pub mod mcp_stdio;
 pub mod modules;
 pub mod notes;
 pub mod project;

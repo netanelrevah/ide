@@ -4,9 +4,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-export const agent_registered = () => invoke<boolean>("agent_registered");
-/** Registers them for the user, every project: fails with what `claude` said. */
-export const register_agent = () => invoke<void>("register_agent");
+export type Agent = "claude" | "agy";
+export const agent_registered = (agent: Agent) => invoke<boolean>("agent_registered", { agent });
+export const register_agent = (agent: Agent) => invoke<void>("register_agent", { agent });
 
 /** Lines and columns from 1. */
 type Position = { line: number; column: number };

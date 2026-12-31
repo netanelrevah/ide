@@ -1,6 +1,7 @@
 // The MCP server agents in the IDE's shells call (streamable HTTP, request/response only): one listener, one endpoint
 // per shell, `/projects/<the project's path in hex>/shells/<the shell's key>/mcp` (shells from before keys have the
 // project's, without `/shells/<key>`). Shells find it in `IDE_MCP_URL` / `IDE_MCP_TOKEN`.
+use crate::agy;
 use crate::claude_code::{self, OpenFiles};
 use crate::git::Repository;
 use crate::notes::{Edit, Item, Notes};
@@ -9,10 +10,12 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, ORIGIN, SEC_WEBSOCKET_PROTOCOL};
 use hyper::{Method, Request, Response, StatusCode};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::path::Path;
+use std::env::consts::EXE_SUFFIX;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -110,32 +113,55 @@ pub fn check_shell_key(key: &str) -> Result<(), String> {
 }
 
 /// The name Claude Code knows these tools by, and the server's own: `ide` and the like are other IDEs' integrations.
-const AGENT_SERVER_NAME: &str = "netanelrevah-ide";
+pub const AGENT_SERVER_NAME: &str = "netanelrevah-ide";
 
-/// `claude mcp add`, user scope, reading a shell's `IDE_MCP_*`; outside the IDE's shells the defaults reach `/mcp`
-/// (no tools), so Claude Code doesn't report the entry invalid there.
-pub fn build_agent_registration() -> Vec<String> {
-    let url = format!("${{IDE_MCP_URL:-http://127.0.0.1:{PORT}/mcp}}");
-    let header = "Authorization: Bearer ${IDE_MCP_TOKEN:-none}";
-    let add = [
-        "claude",
-        "mcp",
-        "add",
-        "--scope",
-        "user",
-        "--transport",
-        "http",
-        AGENT_SERVER_NAME,
-    ];
-    add.into_iter()
-        .chain([url.as_str(), "--header", header])
-        .map(String::from)
-        .collect()
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum Agent {
+    Claude,
+    Agy,
 }
 
-/// `claude mcp get`: succeeds once the tools are registered.
-pub fn build_agent_lookup() -> Vec<String> {
-    ["claude", "mcp", "get", AGENT_SERVER_NAME].map(String::from).into()
+impl Agent {
+    pub fn build_registration(self, agy_plugin: &str) -> Vec<String> {
+        let url = format!("${{IDE_MCP_URL:-http://127.0.0.1:{PORT}/mcp}}");
+        let header = "Authorization: Bearer ${IDE_MCP_TOKEN:-none}";
+        let name = AGENT_SERVER_NAME;
+        match self {
+            Self::Claude => {
+                let add = ["claude", "mcp", "add", "--scope", "user", "--transport", "http", name];
+                add.into_iter()
+                    .chain([url.as_str(), "--header", header])
+                    .map(String::from)
+                    .collect()
+            }
+            Self::Agy => ["agy", "plugin", "install", agy_plugin].map(String::from).into(),
+        }
+    }
+
+    pub fn build_lookup(self) -> Vec<String> {
+        match self {
+            Self::Claude => ["claude", "mcp", "get", AGENT_SERVER_NAME].map(String::from).into(),
+            Self::Agy => ["agy", "plugin", "list"].map(String::from).into(),
+        }
+    }
+
+    pub fn is_registered(self, printed: &str) -> bool {
+        match self {
+            Self::Claude => printed.contains(AGENT_SERVER_NAME),
+            Self::Agy => printed.contains(&agy::list_plugin_as_enabled()),
+        }
+    }
+}
+
+pub fn find_ide_command(executable: &Path) -> PathBuf {
+    let command = format!("ide{EXE_SUFFIX}");
+    let folders = executable.ancestors().skip(1).take(2);
+    folders
+        .map(|folder| folder.join("bin").join(&command))
+        .chain([executable.with_file_name("cli"), executable.with_file_name(&command)])
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| executable.into())
 }
 
 pub fn hex(bytes: &[u8]) -> String {
@@ -270,7 +296,7 @@ const EDITOR_TOOLS: [&str; 6] = [
 const NOTE_LISTS: [(&str, &str); 3] = [
     (
         "task",
-        "this shell's task list, shown to the user beside the shell while Claude runs in it",
+        "this shell's task list, shown to the user beside the shell while an agent runs in it",
     ),
     (
         "snippet",
@@ -406,7 +432,7 @@ async fn read_notes_hidden_reason(server: &Server, endpoint: &Endpoint, name: &s
 /// What `initialize` tells the agent about using the tools at all; each tool's own description says how. Claude Code
 /// loads only this and the tools' names upfront (the rest on a search, its first 4096 characters at most): each line
 /// opens with when, so the agent reaches for the tool.
-const INSTRUCTIONS: &str = include_str!("mcp_instructions.md");
+pub const INSTRUCTIONS: &str = include_str!("mcp_instructions.md");
 
 /// The long form of INSTRUCTIONS, as a skill (MCP's skills extension) Claude Code loads when its description fits.
 /// Its URI ends in its folder's name, which is its name.
@@ -569,6 +595,10 @@ async fn call(
             "instructions": INSTRUCTIONS,
         }))),
         (Some("ping"), _) => Ok(json!({})),
+        (Some(agy::TURN_CONTEXT), Some(endpoint)) => {
+            let conversation = params["conversation"].as_str().unwrap_or_default();
+            Ok(json!({"text": server.open_files.tell_turn(&endpoint.project, conversation)}))
+        }
         (Some("tools/list"), None) => Ok(cacheable(json!({"tools": []}))),
         (Some("tools/list"), Some(_)) => Ok(cacheable(json!({"tools": list_tools()}))),
         (Some("skills/list"), None) => Ok(cacheable(json!({"skills": []}))),

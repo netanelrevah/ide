@@ -1,5 +1,6 @@
 /* A shell's icon for its terminal tab, one colour like Devicon's "-plain" font icons: Devicon shapes, Simple Icons
    where Devicon has none, a ">_" prompt otherwise. A tech's icon (project badge, config chip): Devicon's colour one. */
+import antigravity from "devicon/icons/antigravity/antigravity-original.svg";
 import bash from "devicon/icons/bash/bash-plain.svg";
 import biome from "devicon/icons/biome/biome-original.svg";
 import css from "devicon/icons/css3/css3-original.svg";
@@ -131,6 +132,9 @@ export function ShellIcon({ name }: { name: string }) {
         <path fill="currentColor" d={path} />
       </svg>
     );
+  }
+  if (name === "antigravity") {
+    return <img class="icon" src={antigravity} alt="" />;
   }
   if (name === "cmd") {
     return cmd;

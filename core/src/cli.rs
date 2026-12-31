@@ -1,6 +1,8 @@
 // The `ide` command line, `ide <group> <command>` as uv's. A launch parses it before Tauri starts; the running desktop
 // app parses a second launch's arguments with it too (tray::on_launch), which that launch parsed first, so they parse.
+use crate::agy;
 use crate::file_to_open::{Place, split_place};
+use crate::mcp_stdio;
 use crate::self_update::{self, UpdateOptions};
 use crate::update_lane::Lane;
 use crate::webapp_server;
@@ -69,6 +71,10 @@ enum Server {
         #[arg(long)]
         data: Option<PathBuf>,
     },
+    #[command(hide = true)]
+    Mcp,
+    #[command(hide = true)]
+    AgyHook,
 }
 
 #[derive(Subcommand, Debug)]
@@ -112,6 +118,8 @@ impl Cli {
             Some(Command::Server(Server::Run { listen, port, data })) => {
                 exit_on_error("server run", webapp_server::run(listen, port, data))
             }
+            Some(Command::Server(Server::Mcp)) => exit_on_error("server mcp", mcp_stdio::run()),
+            Some(Command::Server(Server::AgyHook)) => exit_on_error("server agy-hook", agy::run_hook()),
             Some(Command::Itself(Itself::Version)) => println!("ide {}", crate::VERSION),
             #[cfg(target_os = "linux")]
             Some(Command::Desktop(Desktop::InstallLauncher)) => {

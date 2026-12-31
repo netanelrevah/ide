@@ -836,12 +836,66 @@ test("the settings page's third-party notices come only with a built app", async
   await expect(page.getByText("Only in a built app.")).toBeVisible();
 });
 
-test("the settings page registers the editor tools with Claude Code", async ({ page }) => {
-  await launch(page, { projects: [alpha], listed: [] });
-  await openSettings(page);
-  await page.getByRole("button", { name: "Add the editor tools to Claude Code" }).click();
-  await expect.poll(() => calls(page, "register_agent")).toHaveLength(1);
-  await expect(page.getByRole("button", { name: "Claude Code has the editor tools" })).toBeDisabled();
+for (const [agent, name] of [
+  ["claude", "Claude Code"],
+  ["agy", "Antigravity CLI"],
+]) {
+  test(`the settings page registers the editor tools with ${name}`, async ({ page }) => {
+    await launch(page, { projects: [alpha], listed: [] });
+    await openSettings(page);
+    await page.getByRole("button", { name: `Add the editor tools to ${name}` }).click();
+    await expect.poll(() => calls(page, "register_agent")).toEqual([{ agent }]);
+    await expect(page.getByRole("button", { name: `${name} has the editor tools` })).toBeDisabled();
+  });
+}
+
+test("a shell running agy shows its icon, its status and its tasks", async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1080 });
+  await launch(page, {
+    projects: [alpha],
+    terminals: { [alpha]: [{ id: "t7", checkout: alpha, key: "k7" }] },
+  });
+  await expect.poll(() => calls(page, "attach_terminal")).toHaveLength(1);
+  await page.evaluate(() => window.reportStatus("t7", "antigravity", "blocked"));
+  const tab = page.getByRole("tab", { name: "antigravity" });
+  await expect(tab.locator("img.icon")).toHaveAttribute("src", /antigravity-original/);
+  await expect(tab.getByRole("img", { name: "antigravity: needs input" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Tasks" })).toBeVisible();
+});
+
+test("a selection goes to the shown agent's prompt from the editor's menu, only while one runs", async ({ page }) => {
+  await launch(
+    page,
+    {
+      projects: [alpha],
+      files: { [file]: "one\ntwo\nthree\n" },
+      terminals: { [alpha]: [{ id: "t7", checkout: alpha, key: "k7" }] },
+    },
+    { [`last-file:${alpha}`]: file },
+  );
+  await expect.poll(() => calls(page, "attach_terminal")).toHaveLength(1);
+  const editor = page.locator(".editing .cm-content");
+  await editor.click();
+  await page.keyboard.press("Control+a");
+  const send = page.getByRole("menuitem", { name: "Send to the agent" });
+  await editor
+    .locator(".cm-line")
+    .first()
+    .click({ button: "right", position: { x: 8, y: 8 } });
+  await expect(page.getByRole("menuitem", { name: "Copy" })).toBeVisible();
+  await expect(send).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.reportStatus("t7", "antigravity"));
+  await page.keyboard.press("Control+a");
+  await editor
+    .locator(".cm-line")
+    .first()
+    .click({ button: "right", position: { x: 8, y: 8 } });
+  await send.click();
+  await expect
+    .poll(async () => (await calls(page, "write_terminal")).map(({ data }) => data).join(""))
+    .toContain(`${file}:1-3\r\`\`\`\rone\rtwo\rthree`);
+  await expect(page.locator("[data-shell=t7] textarea")).toBeFocused();
 });
 
 test("the settings page saves a project's language server: off, its command, environment and JSON settings", async ({
@@ -1981,6 +2035,49 @@ for (const { why, stdout, stderr } of [
     await expect(page.getByRole("alert")).toHaveCount(0);
   });
 }
+
+test("comments on a file's diff in the editor and on a deleted file's gather in one list and go to the shown agent together; without one they stay", async ({
+  page,
+}) => {
+  await launch(page, {
+    projects: [alpha],
+    files: { [`${alpha}/src/main.ts`]: "one\nnow\n" },
+    terminals: { [alpha]: [{ id: "t7", checkout: alpha, key: "k7" }] },
+    stdout: {
+      [status]: ["## main", " M src/main.ts", " D gone.ts"],
+      call_git_diff_numstat: ["1\t1\tsrc/main.ts", "0\t1\tgone.ts"],
+      "call_git_show_head src/main.ts": ["one", "before"],
+      "call_git_show_head gone.ts": ["the last text"],
+    },
+  });
+  const question = page.getByRole("dialog");
+  const diff = page.getByRole("region", { name: "Diff" });
+  await page.locator(".section-row", { hasText: "gone.ts" }).click();
+  await diff.getByRole("button", { name: "Comment…" }).click();
+  await question.getByRole("textbox", { name: "Comment on gone.ts:1" }).fill("rename it");
+  await page.keyboard.press("Enter");
+  await expect(diff.getByRole("listitem")).toHaveCount(1);
+  await page.locator(".section-row", { hasText: "main.ts" }).hover();
+  await page.getByRole("button", { name: "Show the diff of src/main.ts" }).click();
+  await expect(diff).toHaveCount(0);
+  const review = page.getByRole("region", { name: "Review comments" });
+  await page.locator(".editing .cm-changedLine").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Comment…" }).click();
+  await question.getByRole("textbox", { name: "Comment on src/main.ts:2" }).fill("why now?");
+  await page.keyboard.press("Enter");
+  await expect(review.getByRole("listitem")).toHaveCount(2);
+  await expect(review).toBeInViewport({ ratio: 1 });
+  await review.getByRole("button", { name: "Remove rename it" }).click();
+  const send = review.getByRole("button", { name: "Send 1 to the agent" });
+  await send.click();
+  await expect(review.getByRole("alert")).toContainText("Show a shell with an agent");
+  await page.evaluate(() => window.reportStatus("t7", "claude-code"));
+  await send.click();
+  await expect(review).toHaveCount(0);
+  await expect
+    .poll(async () => (await calls(page, "write_terminal")).map(({ data }) => data).join(""))
+    .toContain(`${alpha}/src/main.ts:2\r\`\`\`\rnow\r\`\`\`\rwhy now?`);
+});
 
 test("pull requests: a group is asked for once opened, all by the filter; one lists its files without a checkout; Check out asks, then runs gh; the branch without one offers to create it", async ({
   page,

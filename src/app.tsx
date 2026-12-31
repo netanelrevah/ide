@@ -18,6 +18,7 @@ import {
   useSaveOnWindowClose,
 } from "./editor/editor";
 import { FileWindow } from "./editor/file-window";
+import { useReview } from "./editor/review-comments";
 import { list_dir, missing_files } from "./ipc/files";
 import { open_checkout } from "./ipc/git";
 import { close_project, detect_project, move_project, window_projects } from "./ipc/projects";
@@ -260,6 +261,7 @@ function Project(props: ProjectProps) {
   const { cwd, root, current, minimap, fileRequest, onShowing, onShowEditor, projects, onStatus } = props;
   const handoff = useHandoff(cwd, root);
   const file = useOpenFile(root);
+  const review = useReview(root);
   const carets = useCaretHistory(root, file, current);
   // A shell's number doesn't outlive its window, so a remembered shell view becomes the first shell.
   const [view, setView] = useRemembered<TerminalView>(`terminal-view:${cwd}`, 0, (remembered) =>
@@ -344,7 +346,9 @@ function Project(props: ProjectProps) {
           coveringDiff && !(target as Element).closest(".diff-view") && file.setDiff(undefined)
         }
       >
-        {coveringDiff && <DiffView diff={coveringDiff} onOpen={file.open} onClose={() => file.setDiff(undefined)} />}
+        {coveringDiff && (
+          <DiffView diff={coveringDiff} review={review} onOpen={file.open} onClose={() => file.setDiff(undefined)} />
+        )}
         <EditingPane
           key={root}
           project={cwd}
@@ -356,6 +360,7 @@ function Project(props: ProjectProps) {
           folder={file.folder}
           goTo={file.goTo}
           diff={editorDiff}
+          review={review}
           onOpen={file.open}
           onGone={carets.leaveGone}
           onCaret={carets.record}

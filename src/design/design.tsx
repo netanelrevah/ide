@@ -6,6 +6,7 @@ import { Question } from "../ask";
 import { Branches } from "../context/branches-section";
 import { Git, outputIcon } from "../context/git-section";
 import { Editor, Header } from "../editor/editor";
+import { ReviewComments } from "../editor/review-comments";
 import type { Status } from "../git/git";
 import type { Project } from "../ipc/projects";
 import type { Terminal } from "../ipc/runner";
@@ -517,10 +518,23 @@ function Design() {
         ))}
       </div>
 
+      <h3>Review comments</h3>
+      <p>
+        Under a diff once its lines have comments, from any of the checkout's files: sent together to the shown agent.
+      </p>
+      <ReviewComments
+        cwd="C:/data/quill"
+        comments={[
+          { id: "1", path: "C:/data/quill/src/app.ts", first: 3, last: 5, code: "", text: "Reuse the helper above." },
+          { id: "2", path: "C:/data/quill/src/ink.ts", first: 9, last: 9, code: "", text: "Can this be null?" },
+        ]}
+        onChange={noop}
+      />
+
       <h3>Tray: Settings</h3>
       <p>
         The gear menu's Settings… opens it in the panel, Back returns: the update lane, the config.toml updates folder
-        (read-only, "none" when unset) and the editor tools' registration with Claude Code.
+        (read-only, "none" when unset) and the editor tools' registration with Claude Code and the Antigravity CLI.
       </p>
       <div class="panel" style={{ width: "380px", height: "auto" }}>
         <Settings onBack={noop} />

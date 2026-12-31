@@ -81,7 +81,7 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
   shell-icon.tsx      A shell's tab icon (Devicon plain, Simple Icons, drawn cmd, ">_"), a tech's icon
   ipc/                Typed `invoke` wrappers, one file per core/src/ipc module
   panel/              Tray panel: Projects (recents, search, open) | Terminals (every IDE shell: Show, Kill; restart, update the core);
-                      settings.tsx: its Settings page (update lane and folder, Claude Code registration);
+                      settings.tsx: its Settings page (update lane and folder, the agents' registration: agent-tools.tsx);
                       language-server-settings.tsx: its per-project language servers (on / off, command, environment, JSON)
   window/             Project window: topbar.tsx (project tabs, "+", own buttons, drag strip), project.css (layout, panes)
   context/            Context's sidebar tabs (context.tsx): git-section.tsx (its commit-box.tsx and stashes.tsx),
@@ -95,6 +95,7 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       (caret, the file's git state from Context, language, indentation, line ending) over the search bar;
                       language-servers.tsx: `@codemirror/lsp-client` per checkout and language, its keys (F12,
                       Shift+F12, Alt+Shift+F) and status part; file-uri.ts: paths ↔ `file:///` URIs;
+                      review-comments.tsx: comments on the editor's and a diff's lines, kept per checkout until sent to the agent;
                       diagram.tsx: a mermaid file's Preview (mermaid loaded on first use). An agent's (MCP) highlights
                       (lines, a diagram's elements, a tooltip above) stay until a click or a key there, or their timeout,
                       then blink and go; its tour steps through them under a bar (editing-pane.tsx). The open file
@@ -102,8 +103,9 @@ src/                  UI (Preact + TS): a folder per feature; a module several f
                       files tree on the nearest folder left (app.tsx leaveGone); with unsaved edits it stays open
   terminal/           Terminal pane: the sidebar beside a shell or the git outputs (terminal-pane.tsx;
                       its cards: the shell's commands, newest
-                      last, pasted back on click, or its tasks while Claude runs there; snippets, copied on click;
-                      bookmarks, files or URLs); terminal.tsx: xterm.js; program-status.tsx: Claude's dot and sounds
+                      last, pasted back on click, or its tasks while an agent runs there; snippets, copied on click;
+                      bookmarks, files or URLs); terminal.tsx: xterm.js; agent-shell.ts: pastes code and
+                      comments in the shown agent's prompt; program-status.tsx: Claude's dot and sounds
   sounds/             Claude finished, Claude needs input (NotificationSounds.com, CC BY 4.0: keep the credit)
   git/                git.ts: git's machine output parsed (pure; git.test.ts runs in Node); git-output.tsx: git()
                       runs and logs a git operation (ipc/git.ts), Git outputs shows each run
@@ -157,10 +159,15 @@ core/                 ide-core: the IDE's Rust without Tauri (a library); build.
                       events; notify drops an overflow silently, so the webview also refreshes on focus
   src/mcp_server.rs   The MCP server the shells' agents call (an endpoint per shell): project and notes tools answered
                       here, editor tools (open, highlight, tour) relayed to the project's window
+  src/mcp_stdio.rs    `ide server mcp`: that server over stdio, for an agent whose MCP config expands no variables but
+                      whose stdio servers inherit the shell's `IDE_MCP_*` (the Antigravity CLI, `agy`)
+  src/agy.rs          agy's plugin, written to the app data folder and installed by `agy plugin install`: that stdio server,
+                      and a hook (`ide server agy-hook`) that tells each user message the open file and selection when they
+                      changed. Raise PLUGIN_VERSION when its files change: Settings then offers it again
   src/claude_code.rs  Claude Code's own IDE connection, a WebSocket on the MCP server's port: a `claude` in a shell finds it
                       by a lock file and the shell's environment, and is told its project's open file and selection
   src/notes.rs        A project's notes in the app data folder (`projects/<hex>.json`): snippets, bookmarks and each
-                      Claude shell's tasks, edited item by item by id under the file's lock; `notes-changed` after each
+                      agent shell's tasks, edited item by item by id under the file's lock; `notes-changed` after each
   src/project.rs      Project detection: the kind (Tauri app, Rust crate, Go service or workspace, Python CLI) from the manifests
 cli/                  ide-cli: the `ide` command without Tauri: a terminal's (it starts the desktop app beside it), and all
                       a machine with no desktop needs (`ide server run`)
