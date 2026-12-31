@@ -19,7 +19,7 @@ writeFileSync(join(userConfig, "herdr-core", "config.toml"), 'headless = "80x120
 
 export default defineConfig({
   testDir: "tests/server",
-  use: { baseURL: url, channel: "msedge", viewport: { width: 1920, height: 1080 } },
+  use: { baseURL: url, channel: "msedge", viewport: { width: 1920, height: 1080 }, trace: "retain-on-failure" },
   webServer: {
     command: `npm run build && npm run server -- --port ${port} --data "${data}"`,
     url: `${url}/?token=test`,

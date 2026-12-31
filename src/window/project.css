@@ -941,7 +941,7 @@ button.note {
 }
 
 /* A program's status (program-status.tsx): grey idle, blue working, a ringed yellow when it waits on the user, green
-   done, red failed. In the sidebar it sits at the row's end. */
+   done and not looked at yet, red failed. In the sidebar it sits at the row's end. */
 .program-status {
   display: inline-block;
   flex: none;

@@ -56,11 +56,12 @@ impl Bridge {
         let mut stream = TcpStream::connect(address)?;
         stream.set_read_timeout(Some(ANSWER_TIMEOUT))?;
         let length = message.len();
-        write!(
-            stream,
+        // In one write: a refusal closes the connection, and a body still on its way would reset it, the answer lost.
+        let request = format!(
             "POST /{path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\n\
              Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n{message}"
-        )?;
+        );
+        stream.write_all(request.as_bytes())?;
         let mut response = String::new();
         stream.read_to_string(&mut response)?;
         match response.split_once("\r\n\r\n") {
