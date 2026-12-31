@@ -2465,6 +2465,23 @@ test("stacked: search uncovers the terminal while it has the keys (Ctrl+Enter), 
   await expect.poll(searchCovers).toBe(true);
 });
 
+test("a file read once Ctrl+Enter left the search for the shell leaves the shell the keys", async ({ page }) => {
+  await launch(
+    page,
+    { projects: [alpha], terminals: { [alpha]: ["t7"] }, files: { [file]: "one\n" }, heldFiles: true },
+    { [`last-file:${alpha}`]: file },
+  );
+  await waitForSettledShell(page);
+  await page.keyboard.press("Control+Shift+KeyF");
+  await page.keyboard.type("one");
+  await expect(commandLine(page)).toHaveValue("call_rg one");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+  await page.evaluate(() => window.releaseFiles());
+  await expect(page.locator(".cm-content")).toHaveText("one");
+  await expect(page.locator(".xterm-helper-textarea")).toBeFocused();
+});
+
 for (const [width, right] of [
   [1280, ".minimap"],
   [960, ".editing"],
